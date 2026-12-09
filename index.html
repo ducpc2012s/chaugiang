@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nội Thất Châu Giang — Thiết kế &amp; Thi công Nội thất Trọn gói</title>
+  <meta
+    name="description"
+    content="Châu Giang Interior Atelier — Đơn vị thiết kế và thi công nội thất trọn gói theo phong cách Warm Minimalist &amp; Japandi. Chuẩn xác từ bản vẽ kỹ thuật đến không gian bàn giao."
+  />
+  <meta name="theme-color" content="#F5F1EA" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Nội Thất Châu Giang — Thiết kế &amp; Thi công Nội thất Trọn gói" />
+  <meta
+    property="og:description"
+    content="Trải nghiệm so sánh bản vẽ kiến trúc CAD và không gian bàn giao thực tế theo phong cách Warm Minimalist &amp; Japandi."
+  />
+  <meta property="og:image" content="assets/images/showcase-living-1440.webp" />
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="assets/svg/favicon.svg" />
+
+  <!-- Performance: Preconnect Fonts & Preload LCP Hero Visual -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="preload"
+    as="image"
+    type="image/webp"
+    href="assets/images/hero-living-1200.webp"
+    imagesrcset="assets/images/hero-living-720.webp 720w, assets/images/hero-living-1200.webp 864w"
+    imagesizes="(max-width: 960px) 92vw, 42vw"
+  />
+
+  <!-- Vanilla Modular CSS -->
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/sections.css" />
+
+  <!-- Structured Data (SEO) -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "HomeAndConstructionBusiness",
+      "name": "Nội Thất Châu Giang — Chau Giang Interior Atelier",
+      "description": "Thiết kế và thi công nội thất trọn gói theo phong cách Warm Minimalist & Japandi tại Hà Nội và TP.HCM.",
+      "email": "studio@chaugianginterior.vn",
+      "telephone": "+84-912-345-678",
+      "areaServed": ["Hanoi", "Ho Chi Minh City"],
+      "priceRange": "$$$"
+    }
+  </script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link" data-i18n="nav.skip">Chuyển đến nội dung chính</a>
+
+  <!-- ==================== STICKY ARCHITECTURAL HEADER ==================== -->
+  <header id="site-header" class="site-header">
+    <div class="container header-inner">
+      <a href="#hero" class="brand-mark" aria-label="Nội Thất Châu Giang">
+        <svg class="brand-mark__svg" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="3.25" stroke="currentColor" stroke-width="1.2" opacity="0.22" />
+          <path d="M26 10H14C11.7909 10 10 11.7909 10 14V26C10 28.2091 11.7909 30 14 30H27C29.2091 30 31 28.2091 31 26V21H21" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+          <path d="M16 15V25H26" stroke="#9C6B43" stroke-width="1.5" stroke-linecap="square" />
+          <rect x="28" y="9" width="3" height="3" fill="#9C6B43" />
+        </svg>
+        <span class="brand-mark__text">
+          <span class="brand-mark__name">Châu Giang</span>
+          <span class="brand-mark__sub">Interior Atelier</span>
+        </span>
+      </a>
+
+      <nav class="nav-desktop" aria-label="Điều hướng chính">
+        <a href="#showcase" class="nav-link" data-i18n="nav.showcase">Trình diễn</a>
+        <a href="#projects" class="nav-link" data-i18n="nav.projects">Dự án</a>
+        <a href="#process" class="nav-link" data-i18n="nav.process">Quy trình</a>
+        <a href="#craft" class="nav-link" data-i18n="nav.craft">Vật liệu</a>
+        <a href="#contact" class="nav-link" data-i18n="nav.contact">Dự toán</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" id="lang-vi-header" class="lang-switch__btn" data-lang-btn="vi" aria-pressed="true">VI</button>
+          <button type="button" id="lang-en-header" class="lang-switch__btn" data-lang-btn="en" aria-pressed="false">EN</button>
+        </div>
+
+        <a href="#contact" id="header-cta-btn" class="btn btn--primary btn--sm header-cta" data-i18n="nav.cta">
+          Đặt lịch tư vấn
+        </a>
+
+        <button
+          type="button"
+          id="mobile-menu-toggle"
+          class="menu-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+          data-i18n-aria="nav.menuOpen"
+          aria-label="Mở menu điều hướng"
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <line x1="2" y1="6" x2="18" y2="6" stroke="currentColor" stroke-width="1.5" />
+            <line x1="2" y1="14" x2="18" y2="14" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Editorial Navigation Drawer -->
+  <div id="mobile-drawer" class="mobile-drawer" aria-hidden="true">
+    <nav class="mobile-drawer__nav" aria-label="Menu di động">
+      <a href="#showcase" class="mobile-drawer__link"><span data-i18n="nav.showcase">Trình diễn</span><span>01</span></a>
+      <a href="#projects" class="mobile-drawer__link"><span data-i18n="nav.projects">Dự án</span><span>02</span></a>
+      <a href="#process" class="mobile-drawer__link"><span data-i18n="nav.process">Quy trình</span><span>03</span></a>
+      <a href="#craft" class="mobile-drawer__link"><span data-i18n="nav.craft">Vật liệu</span><span>04</span></a>
+      <a href="#contact" class="mobile-drawer__link"><span data-i18n="nav.contact">Dự toán</span><span>05</span></a>
+    </nav>
+    <div>
+      <a href="#contact" class="btn btn--primary" style="width: 100%;" data-i18n="nav.cta">Đặt lịch tư vấn</a>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main id="main-content">
+
+    <!-- 1. EDITORIAL HERO SECTION -->
+    <section id="hero" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow" data-i18n="hero.eyebrow">Thiết kế &amp; Thi công Trọn gói · Design &amp; Build</span>
+          <h1 class="display-title hero__title" data-i18n-html="hero.titleHtml">
+            Kiến tạo không gian sống <em>tĩnh tại</em> &amp; vượt thời gian.
+          </h1>
+          <p class="hero__lead" data-i18n="hero.lead">
+            Từ những nét vẽ mặt bằng đầu tiên đến từng mạch gỗ, thớ đá bàn giao chìa khóa trao tay — Châu Giang kết hợp tư duy kiến trúc tối giản ấm áp với xưởng sản xuất kiểm soát sai số dưới 2mm.
+          </p>
+
+          <div class="hero__actions">
+            <a href="#showcase" id="hero-cta-primary" class="btn btn--primary">
+              <span data-i18n="hero.ctaPrimary">Trải nghiệm Blueprint ↔ Thực tế</span>
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 8H13M13 8L9 4M13 8L9 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
+              </svg>
+            </a>
+            <a href="#projects" id="hero-cta-secondary" class="btn btn--secondary" data-i18n="hero.ctaSecondary">
+              Xem hồ sơ dự án
+            </a>
+          </div>
+
+          <div class="hero-metrics" aria-label="Chỉ số năng lực">
+            <div>
+              <div class="metric__num" data-count-to="12" data-count-suffix="+">12+</div>
+              <span class="metric__label" data-i18n="hero.metric1Label">Năm kinh nghiệm thiết kế &amp; thi công</span>
+            </div>
+            <div>
+              <div class="metric__num" data-count-to="180" data-count-suffix="+">180+</div>
+              <span class="metric__label" data-i18n="hero.metric2Label">Công trình căn hộ, biệt thự bàn giao</span>
+            </div>
+            <div>
+              <div class="metric__num" data-count-to="98" data-count-suffix="%">98%</div>
+              <span class="metric__label" data-i18n="hero.metric3Label">Dự án hoàn thiện đúng tiến độ &amp; dự toán</span>
+            </div>
+          </div>
+        </div>
+
+        <figure class="hero-visual">
+          <!-- Architectural Registration Marks & Scale Frame (Inline SVG, < 1.2 KB) -->
+          <svg class="hero-visual__svg" viewBox="0 0 560 720" fill="none" preserveAspectRatio="none" aria-hidden="true">
+            <!-- Corner crop registration marks -->
+            <path d="M1 26V1H26" stroke="#9C6B43" stroke-width="1.25" />
+            <path d="M534 1H559V26" stroke="#9C6B43" stroke-width="1.25" />
+            <path d="M1 694V719H26" stroke="#9C6B43" stroke-width="1.25" />
+            <path d="M534 719H559V694" stroke="#9C6B43" stroke-width="1.25" />
+            <!-- Subtle right-edge elevation ticks -->
+            <line x1="559" y1="180" x2="550" y2="180" stroke="#9C6B43" stroke-width="1" opacity="0.6" />
+            <line x1="559" y1="360" x2="546" y2="360" stroke="#9C6B43" stroke-width="1.2" opacity="0.85" />
+            <line x1="559" y1="540" x2="550" y2="540" stroke="#9C6B43" stroke-width="1" opacity="0.6" />
+          </svg>
+
+          <div class="hero-visual__frame">
+            <picture>
+              <source
+                type="image/webp"
+                srcset="assets/images/hero-living-720.webp 720w, assets/images/hero-living-1200.webp 864w"
+                sizes="(max-width: 960px) 92vw, 42vw"
+              />
+              <img
+                src="assets/images/hero-living-1200.webp"
+                alt="Phòng khách phong cách Warm Minimalist với sofa vải linen, bàn trà gỗ sồi và vách lam gỗ đón ánh sáng tự nhiên"
+                width="864"
+                height="1152"
+                fetchpriority="high"
+                decoding="async"
+              />
+            </picture>
+          </div>
+
+          <figcaption class="hero-visual__caption">
+            <span data-i18n="hero.captionLeft">CG-01 · Phòng khách Warm Minimalist</span>
+            <span data-i18n="hero.captionRight">Ánh sáng tự nhiên · Tỷ lệ 1:50</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 2. SIGNATURE SHOWCASE: BEFORE/AFTER BLUEPRINT ↔ REALITY -->
+    <section id="showcase" class="showcase-section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <div class="section-header__copy">
+            <span class="eyebrow eyebrow--dark" data-i18n="showcase.eyebrow">Trình diễn tương tác · Blueprint ↔ Thực tế</span>
+            <h2 class="display-title display-title--dark section-heading" data-i18n-html="showcase.titleHtml">
+              Chuẩn xác từ <em>bản vẽ kỹ thuật</em> đến công trình hoàn thiện.
+            </h2>
+          </div>
+          <p class="section-lead section-lead--dark" data-i18n="showcase.lead">
+            Kéo thanh trượt để đối chiếu trực tiếp hồ sơ khai triển CAD với không gian đã bàn giao. Mọi tỷ lệ kiến trúc, đường ánh sáng và vật liệu được kiểm soát đồng bộ giữa đội ngũ kiến trúc sư và xưởng mộc.
+          </p>
+        </div>
+
+        <!-- 3-Room Interactive Switcher -->
+        <div class="showcase-tabs" role="tablist" aria-label="Chọn không gian trình diễn">
+          <button type="button" id="scene-tab-living" class="showcase-tab" role="tab" aria-selected="true" data-scene-tab="living">
+            <span class="showcase-tab__num">01</span>
+            <span data-i18n="showcase.tabLiving">Phòng khách Penthouse</span>
+          </button>
+          <button type="button" id="scene-tab-kitchen" class="showcase-tab" role="tab" aria-selected="false" data-scene-tab="kitchen">
+            <span class="showcase-tab__num">02</span>
+            <span data-i18n="showcase.tabKitchen">Bếp &amp; Phòng ăn Biệt thự</span>
+          </button>
+          <button type="button" id="scene-tab-bedroom" class="showcase-tab" role="tab" aria-selected="false" data-scene-tab="bedroom">
+            <span class="showcase-tab__num">03</span>
+            <span data-i18n="showcase.tabBedroom">Phòng ngủ Master</span>
+          </button>
+        </div>
+
+        <!-- Interactive Comparator Stage -->
+        <div class="comparator-frame" data-reveal>
+          <div id="comparator-stage" class="comparator-stage">
+            <!-- AFTER Layer (3 Declarative Completed Reality Photos for Instant Crossfade) -->
+            <div class="comparator-layer comparator-layer--after">
+              <picture class="comparator-scene is-active" data-scene-after="living">
+                <source type="image/webp" srcset="assets/images/showcase-living-768.webp 768w, assets/images/showcase-living-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-living-1440.webp" alt="Phòng khách Penthouse The Horizon hoàn thiện thực tế" width="1344" height="756" decoding="async" />
+              </picture>
+              <picture class="comparator-scene" data-scene-after="kitchen">
+                <source type="image/webp" srcset="assets/images/showcase-kitchen-768.webp 768w, assets/images/showcase-kitchen-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-kitchen-1440.webp" alt="Không gian bếp và đảo đá travertine biệt thự Lumina Villa hoàn thiện thực tế" width="1344" height="756" decoding="async" />
+              </picture>
+              <picture class="comparator-scene" data-scene-after="bedroom">
+                <source type="image/webp" srcset="assets/images/showcase-bedroom-768.webp 768w, assets/images/showcase-bedroom-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-bedroom-1440.webp" alt="Phòng ngủ Master phong cách Japandi tĩnh tại hoàn thiện thực tế" width="1344" height="756" decoding="async" />
+              </picture>
+              <span class="comparator-badge comparator-badge--after" data-i18n="showcase.badgeAfter">
+                Hoàn thiện thực tế
+              </span>
+            </div>
+
+            <!-- BEFORE Layer (3 Pixel-Matched CAD Blueprints + Live Bilingual Inline SVG Dimensions) -->
+            <div class="comparator-layer comparator-layer--before">
+              <picture class="comparator-scene is-active" data-scene-before="living">
+                <source type="image/webp" srcset="assets/images/showcase-living-blueprint-768.webp 768w, assets/images/showcase-living-blueprint-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-living-blueprint-1440.webp" alt="" width="1344" height="756" decoding="async" />
+              </picture>
+              <picture class="comparator-scene" data-scene-before="kitchen">
+                <source type="image/webp" srcset="assets/images/showcase-kitchen-blueprint-768.webp 768w, assets/images/showcase-kitchen-blueprint-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-kitchen-blueprint-1440.webp" alt="" width="1344" height="756" decoding="async" />
+              </picture>
+              <picture class="comparator-scene" data-scene-before="bedroom">
+                <source type="image/webp" srcset="assets/images/showcase-bedroom-blueprint-768.webp 768w, assets/images/showcase-bedroom-blueprint-1440.webp 1344w" sizes="(max-width: 768px) 96vw, 1280px" />
+                <img src="assets/images/showcase-bedroom-blueprint-1440.webp" alt="" width="1344" height="756" decoding="async" />
+              </picture>
+              <svg
+                id="blueprint-svg-overlay"
+                class="blueprint-svg"
+                viewBox="0 0 1600 900"
+                preserveAspectRatio="xMidYMid slice"
+                aria-hidden="true"
+              ></svg>
+              <span class="comparator-badge comparator-badge--before" data-i18n="showcase.badgeBefore">
+                Bản vẽ kỹ thuật CAD
+              </span>
+            </div>
+
+            <!-- Precision Vertical Line & Accessible Drag Handle -->
+            <div class="comparator-divider" aria-hidden="true"></div>
+            <button
+              type="button"
+              id="comparator-handle"
+              class="comparator-handle"
+              role="slider"
+              aria-valuemin="5"
+              aria-valuemax="95"
+              aria-valuenow="50"
+              data-i18n-aria="showcase.sliderAria"
+              aria-label="Thanh trượt so sánh bản vẽ kiến trúc và ảnh hoàn thiện thực tế"
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M9 7L4 12L9 17" stroke="currentColor" stroke-width="1.65" stroke-linecap="square" />
+                <path d="M15 7L20 12L15 17" stroke="currentColor" stroke-width="1.65" stroke-linecap="square" />
+                <line x1="12" y1="5" x2="12" y2="19" stroke="currentColor" stroke-width="1" opacity="0.4" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Quick Presets & Hint Toolbar -->
+          <div class="comparator-toolbar">
+            <div class="comparator-presets" role="group" aria-label="Vị trí so sánh nhanh">
+              <button type="button" id="preset-15" class="preset-btn" data-preset-split="15" data-i18n="showcase.presetBlueprint">Bản vẽ 15%</button>
+              <button type="button" id="preset-50" class="preset-btn is-active" data-preset-split="50" data-i18n="showcase.presetSplit">Cân bằng 50%</button>
+              <button type="button" id="preset-85" class="preset-btn" data-preset-split="85" data-i18n="showcase.presetReality">Thực tế 85%</button>
+            </div>
+            <div class="comparator-hint">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M5 4L1.5 8L5 12M11 4L14.5 8L11 12" stroke="#CE9F76" stroke-width="1.3" stroke-linecap="square" />
+              </svg>
+              <span data-i18n="showcase.hint">Kéo ngang hoặc dùng phím mũi tên ← →</span>
+            </div>
+          </div>
+
+          <!-- Architectural Metadata Strip -->
+          <div class="comparator-specs">
+            <div class="spec-cell">
+              <span class="spec-cell__label" data-i18n="showcase.specArea">Diện tích</span>
+              <span id="spec-area" class="spec-cell__value">68 m² (Phòng khách)</span>
+            </div>
+            <div class="spec-cell">
+              <span class="spec-cell__label" data-i18n="showcase.specDuration">Thi công</span>
+              <span id="spec-duration" class="spec-cell__value">58 ngày trọn gói</span>
+            </div>
+            <div class="spec-cell">
+              <span class="spec-cell__label" data-i18n="showcase.specMaterial">Vật liệu chủ đạo</span>
+              <span id="spec-material" class="spec-cell__value">Gỗ Sồi trắng · Đá Travertine · Linen</span>
+            </div>
+            <div class="spec-cell">
+              <span class="spec-cell__label" data-i18n="showcase.specPrecision">Độ chuẩn xác</span>
+              <span id="spec-precision" class="spec-cell__value">Sai số &lt; 1.5 mm</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SELECTED PORTFOLIO SECTION -->
+    <section id="projects" class="projects-section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <div class="section-header__copy">
+            <span class="eyebrow" data-i18n="projects.eyebrow">Hồ sơ dự án chọn lọc · Selected Works</span>
+            <h2 class="display-title section-heading" data-i18n-html="projects.titleHtml">
+              Những không gian mang <em>dấu ấn tĩnh lặng</em>.
+            </h2>
+          </div>
+
+          <div class="filter-bar" role="group" aria-label="Lọc danh mục dự án">
+            <button type="button" id="filter-all" class="filter-btn" data-project-filter="all" aria-pressed="true" data-i18n="projects.filterAll">Tất cả</button>
+            <button type="button" id="filter-penthouse" class="filter-btn" data-project-filter="penthouse" aria-pressed="false" data-i18n="projects.filterPenthouse">Căn hộ &amp; Penthouse</button>
+            <button type="button" id="filter-villa" class="filter-btn" data-project-filter="villa" aria-pressed="false" data-i18n="projects.filterVilla">Biệt thự</button>
+            <button type="button" id="filter-residence" class="filter-btn" data-project-filter="residence" aria-pressed="false" data-i18n="projects.filterResidence">Nhà phố</button>
+            <button type="button" id="filter-commercial" class="filter-btn" data-project-filter="commercial" aria-pressed="false" data-i18n="projects.filterCommercial">Thương mại</button>
+          </div>
+        </div>
+
+        <div id="projects-grid" class="projects-grid" data-reveal></div>
+      </div>
+    </section>
+
+    <!-- 4. DESIGN & BUILD PROCESS (SCROLL-DRAWN ARCHITECTURAL SVGs) -->
+    <section id="process" class="process-section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <div class="section-header__copy">
+            <span class="eyebrow" data-i18n="process.eyebrow">Quy trình Design &amp; Build · 4 Giai đoạn</span>
+            <h2 class="display-title section-heading" data-i18n-html="process.titleHtml">
+              Minh bạch từng cột mốc, <em>không phát sinh ẩn</em>.
+            </h2>
+          </div>
+          <p class="section-lead" data-i18n="process.lead">
+            Một đầu mối duy nhất từ bản phác thảo mặt bằng đến ngày trao chìa khóa — giúp gia chủ tiết kiệm thời gian điều phối và đảm bảo chất lượng đồng nhất 100%.
+          </p>
+        </div>
+
+        <div class="process-grid">
+          <!-- Step 01 -->
+          <article class="process-card" data-process-draw data-reveal>
+            <div class="process-card__top">
+              <span class="process-card__step">STEP 01</span>
+              <span class="process-card__duration" data-i18n="process.s1Duration">05 – 07 ngày</span>
+            </div>
+            <svg class="process-svg" viewBox="0 0 240 80" aria-hidden="true">
+              <rect class="draw-path" pathLength="1" x="18" y="12" width="128" height="56" />
+              <line class="draw-path" pathLength="1" x1="18" y1="44" x2="88" y2="44" />
+              <line class="draw-path" pathLength="1" x1="106" y1="12" x2="106" y2="68" />
+              <path class="draw-accent" pathLength="1" d="M88 44 A18 18 0 0 1 106 26" />
+              <line class="draw-accent" pathLength="1" x1="168" y1="14" x2="222" y2="14" />
+              <line class="draw-accent" pathLength="1" x1="168" y1="66" x2="222" y2="66" />
+              <line class="draw-accent" pathLength="1" x1="195" y1="14" x2="195" y2="66" />
+            </svg>
+            <h3 class="process-card__title" data-i18n="process.s1Title">Khảo sát &amp; Mặt bằng công năng</h3>
+            <p class="process-card__desc" data-i18n="process.s1Desc">
+              Đo đạc laser hiện trạng, phân tích hướng nắng gió và tối ưu mặt bằng bố trí phù hợp nếp sinh hoạt gia đình.
+            </p>
+            <div class="process-card__deliverable" data-i18n="process.s1Deliv">
+              Bàn giao: Hồ sơ đo đạc &amp; 02 phương án mặt bằng 2D
+            </div>
+          </article>
+
+          <!-- Step 02 -->
+          <article class="process-card" data-process-draw data-reveal data-reveal-delay="1">
+            <div class="process-card__top">
+              <span class="process-card__step">STEP 02</span>
+              <span class="process-card__duration" data-i18n="process.s2Duration">12 – 15 ngày</span>
+            </div>
+            <svg class="process-svg" viewBox="0 0 240 80" aria-hidden="true">
+              <polygon class="draw-path" pathLength="1" points="28,14 212,14 176,34 64,34" />
+              <polygon class="draw-path" pathLength="1" points="64,34 176,34 176,60 64,60" />
+              <line class="draw-path" pathLength="1" x1="28" y1="14" x2="28" y2="68" />
+              <line class="draw-path" pathLength="1" x1="212" y1="14" x2="212" y2="68" />
+              <line class="draw-path" pathLength="1" x1="28" y1="68" x2="64" y2="60" />
+              <line class="draw-path" pathLength="1" x1="212" y1="68" x2="176" y2="60" />
+              <rect class="draw-accent" pathLength="1" x="88" y="46" width="64" height="14" />
+              <line class="draw-accent" pathLength="1" x1="88" y1="24" x2="152" y2="24" />
+            </svg>
+            <h3 class="process-card__title" data-i18n="process.s2Title">Ý tưởng 3D &amp; Bảng vật liệu thật</h3>
+            <p class="process-card__desc" data-i18n="process.s2Desc">
+              Diễn họa không gian chuẩn tỷ lệ ánh sáng thực tế, kèm hộp mẫu gỗ, đá, vải thật để gia chủ chạm và duyệt trực tiếp.
+            </p>
+            <div class="process-card__deliverable" data-i18n="process.s2Deliv">
+              Bàn giao: Phối cảnh 3D &amp; Hộp mẫu vật liệu (Material Box)
+            </div>
+          </article>
+
+          <!-- Step 03 -->
+          <article class="process-card" data-process-draw data-reveal data-reveal-delay="2">
+            <div class="process-card__top">
+              <span class="process-card__step">STEP 03</span>
+              <span class="process-card__duration" data-i18n="process.s3Duration">20 – 30 ngày</span>
+            </div>
+            <svg class="process-svg" viewBox="0 0 240 80" aria-hidden="true">
+              <path class="draw-path" pathLength="1" d="M26 22 H112 V38 H134 V22 H214 V58 H134 V46 H112 V58 H26 Z" />
+              <line class="draw-accent" pathLength="1" x1="112" y1="12" x2="134" y2="12" />
+              <line class="draw-accent" pathLength="1" x1="112" y1="8" x2="112" y2="16" />
+              <line class="draw-accent" pathLength="1" x1="134" y1="8" x2="134" y2="16" />
+              <line class="draw-accent" pathLength="1" x1="48" y1="30" x2="92" y2="30" />
+              <line class="draw-accent" pathLength="1" x1="154" y1="50" x2="196" y2="50" />
+            </svg>
+            <h3 class="process-card__title" data-i18n="process.s3Title">Khai triển kỹ thuật &amp; Sản xuất xưởng</h3>
+            <p class="process-card__desc" data-i18n="process.s3Desc">
+              Xuất bản vẽ thi công M&amp;E chi tiết từng milimet, gia công CNC đồ gỗ tại xưởng riêng của Châu Giang với kiểm định 3 bước.
+            </p>
+            <div class="process-card__deliverable" data-i18n="process.s3Deliv">
+              Bàn giao: Bản vẽ Shopdrawing &amp; Dự toán chốt khối lượng
+            </div>
+          </article>
+
+          <!-- Step 04 -->
+          <article class="process-card" data-process-draw data-reveal data-reveal-delay="3">
+            <div class="process-card__top">
+              <span class="process-card__step">STEP 04</span>
+              <span class="process-card__duration" data-i18n="process.s4Duration">15 – 25 ngày</span>
+            </div>
+            <svg class="process-svg" viewBox="0 0 240 80" aria-hidden="true">
+              <path class="draw-path" pathLength="1" d="M48 68 V34 A26 26 0 0 1 100 34 V68" />
+              <line class="draw-path" pathLength="1" x1="24" y1="68" x2="216" y2="68" />
+              <circle class="draw-accent" pathLength="1" cx="156" cy="36" r="11" />
+              <path class="draw-accent" pathLength="1" d="M167 36 H204 V44 M192 36 V42" />
+              <path class="draw-accent" pathLength="1" d="M68 44 L74 50 L86 36" />
+            </svg>
+            <h3 class="process-card__title" data-i18n="process.s4Title">Lắp đặt, Nghiệm thu &amp; Bảo hành</h3>
+            <p class="process-card__desc" data-i18n="process.s4Desc">
+              Giám sát kỹ sư trực tiếp tại công trình, nghiệm thu ánh sáng &amp; chi tiết hoàn thiện, bàn giao sổ bảo hành kết cấu 5 năm.
+            </p>
+            <div class="process-card__deliverable" data-i18n="process.s4Deliv">
+              Bàn giao: Chìa khóa trao tay &amp; Bảo hành 5 năm
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. CRAFT & MATERIAL LIBRARY SECTION -->
+    <section id="craft" class="craft-section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <div class="section-header__copy">
+            <span class="eyebrow" data-i18n="craft.eyebrow">Vật liệu &amp; Tay nghề xưởng · Material Library</span>
+            <h2 class="display-title section-heading" data-i18n-html="craft.titleHtml">
+              Chạm vào sự <em>chân thực của chất liệu</em>.
+            </h2>
+          </div>
+          <p class="section-lead" data-i18n="craft.lead">
+            Chúng tôi ưu tiên vật liệu tự nhiên có khả năng lão hóa đẹp theo thời gian và đạt chứng nhận an toàn khí thải nội thất cho sức khỏe gia đình.
+          </p>
+        </div>
+
+        <div class="craft-grid" data-reveal>
+          <div>
+            <div class="craft-visual">
+              <picture>
+                <source
+                  type="image/webp"
+                  srcset="assets/images/craft-materials-768.webp 768w, assets/images/craft-materials-1200.webp 1200w"
+                  sizes="(max-width: 960px) 96vw, 56vw"
+                />
+                <img
+                  src="assets/images/craft-materials-1200.webp"
+                  alt="Bộ mẫu vật liệu kiến trúc gồm gỗ sồi trắng, đá travertine Ý, vải linen thô và vữa khoáng limewash"
+                  width="1200"
+                  height="675"
+                  decoding="async"
+                />
+              </picture>
+
+              <!-- Interactive SVG Material Spec Brackets calibrated to exact flatlay swatches -->
+              <svg class="craft-svg-overlay" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <!-- MAT-01: White Oak Plank (Top-Left) -->
+                <g class="craft-bracket is-active" data-craft-bracket="oak">
+                  <rect x="304" y="132" width="462" height="212" fill="rgba(156,107,67,0.08)" stroke="#9C6B43" stroke-width="2" stroke-dasharray="6 4" />
+                  <path d="M304 166 V132 H338 M732 132 H766 V166 M304 310 V344 H338 M732 344 H766 V310" stroke="#221E1A" stroke-width="3.2" fill="none" />
+                  <rect x="304" y="96" width="128" height="28" rx="2" fill="#221E1A" />
+                  <text x="368" y="115" fill="#F5F1EA" font-family="IBM Plex Mono, monospace" font-size="14" text-anchor="middle">MAT-01 · OAK</text>
+                </g>
+
+                <!-- MAT-02: Italian Travertine Slab (Top-Right) -->
+                <g class="craft-bracket" data-craft-bracket="travertine">
+                  <rect x="816" y="116" width="486" height="296" fill="rgba(156,107,67,0.08)" stroke="#9C6B43" stroke-width="2" stroke-dasharray="6 4" />
+                  <path d="M816 150 V116 H850 M1268 116 H1302 V150 M816 378 V412 H850 M1268 412 H1302 V378" stroke="#221E1A" stroke-width="3.2" fill="none" />
+                  <rect x="816" y="80" width="188" height="28" rx="2" fill="#221E1A" />
+                  <text x="910" y="99" fill="#F5F1EA" font-family="IBM Plex Mono, monospace" font-size="14" text-anchor="middle">MAT-02 · TRAVERTINE</text>
+                </g>
+
+                <!-- MAT-03: Raw Linen Swatch (Middle-Left) -->
+                <g class="craft-bracket" data-craft-bracket="linen">
+                  <rect x="282" y="384" width="496" height="258" fill="rgba(156,107,67,0.08)" stroke="#9C6B43" stroke-width="2" stroke-dasharray="6 4" />
+                  <path d="M282 418 V384 H316 M744 384 H778 V418 M282 608 V642 H316 M744 642 H778 V608" stroke="#221E1A" stroke-width="3.2" fill="none" />
+                  <rect x="282" y="348" width="144" height="28" rx="2" fill="#221E1A" />
+                  <text x="354" y="367" fill="#F5F1EA" font-family="IBM Plex Mono, monospace" font-size="14" text-anchor="middle">MAT-03 · LINEN</text>
+                </g>
+
+                <!-- MAT-04: Mineral Limewash Tile (Bottom-Right) -->
+                <g class="craft-bracket" data-craft-bracket="limewash">
+                  <rect x="816" y="454" width="346" height="338" fill="rgba(156,107,67,0.08)" stroke="#9C6B43" stroke-width="2" stroke-dasharray="6 4" />
+                  <path d="M816 488 V454 H850 M1128 454 H1162 V488 M816 758 V792 H850 M1128 792 H1162 V758" stroke="#221E1A" stroke-width="3.2" fill="none" />
+                  <rect x="816" y="418" width="174" height="28" rx="2" fill="#221E1A" />
+                  <text x="903" y="437" fill="#F5F1EA" font-family="IBM Plex Mono, monospace" font-size="14" text-anchor="middle">MAT-04 · LIMEWASH</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="craft-guarantees">
+              <div>
+                <div class="guarantee__val" data-i18n="craft.g1Val">05 năm</div>
+                <div class="guarantee__lbl" data-i18n="craft.g1Lbl">Bảo hành kết cấu &amp; bản lề</div>
+              </div>
+              <div>
+                <div class="guarantee__val" data-i18n="craft.g2Val">&lt; 2 mm</div>
+                <div class="guarantee__lbl" data-i18n="craft.g2Lbl">Dung sai thi công xưởng</div>
+              </div>
+              <div>
+                <div class="guarantee__val" data-i18n="craft.g3Val">Chuẩn E0</div>
+                <div class="guarantee__lbl" data-i18n="craft.g3Lbl">An toàn phát thải Formaldehyde</div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p class="mono-meta" style="color: var(--ink-muted); margin-bottom: 0.9rem;" data-i18n="craft.hint">
+              Chọn từng chất liệu để định vị mẫu vật liệu trên bảng flatlay:
+            </p>
+            <div id="craft-list" class="craft-list" role="tablist" aria-label="Thư viện vật liệu"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. CLIENT TESTIMONIALS -->
+    <section id="testimonials" class="testimonials-section">
+      <div class="container">
+        <div class="testimonial-stage" data-reveal>
+          <span class="eyebrow" data-i18n="testimonials.eyebrow">Cảm nhận chủ đầu tư · Client Stories</span>
+          <svg class="testimonial-quote-icon" viewBox="0 0 44 32" fill="none" aria-hidden="true">
+            <path d="M18 2C9.5 4.2 4 10.6 4 19.2V30H17.5V16.8H11C11.4 11.4 14.3 7.6 19 6.2L18 2ZM41 2C32.5 4.2 27 10.6 27 19.2V30H40.5V16.8H34C34.4 11.4 37.3 7.6 42 6.2L41 2Z" stroke="currentColor" stroke-width="1.4" />
+          </svg>
+          <blockquote id="testimonial-quote" class="testimonial-text"></blockquote>
+          <div>
+            <div id="testimonial-author" class="testimonial-author"></div>
+            <div id="testimonial-project" class="testimonial-project"></div>
+          </div>
+          <div class="testimonial-controls" role="tablist" aria-label="Chọn đánh giá khách hàng">
+            <button type="button" id="testi-dot-0" class="testimonial-dot" role="tab" aria-selected="true" data-testimonial-idx="0" aria-label="Cảm nhận 1"></button>
+            <button type="button" id="testi-dot-1" class="testimonial-dot" role="tab" aria-selected="false" data-testimonial-idx="1" aria-label="Cảm nhận 2"></button>
+            <button type="button" id="testi-dot-2" class="testimonial-dot" role="tab" aria-selected="false" data-testimonial-idx="2" aria-label="Cảm nhận 3"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. ROUGH ESTIMATOR & CONSULTATION FORM -->
+    <section id="contact" class="contact-section">
+      <div class="container">
+        <div class="section-header" data-reveal>
+          <div class="section-header__copy">
+            <span class="eyebrow" data-i18n="contact.eyebrow">Dự toán sơ bộ &amp; Tư vấn · Consultation</span>
+            <h2 class="display-title section-heading" data-i18n-html="contact.titleHtml">
+              Bắt đầu câu chuyện <em>không gian của bạn</em>.
+            </h2>
+          </div>
+          <p class="section-lead" data-i18n="contact.lead">
+            Ước tính nhanh ngân sách đầu tư dự kiến hoặc gửi mặt bằng căn hộ để kiến trúc sư chủ trì của Châu Giang liên hệ tư vấn trong vòng 24 giờ làm việc.
+          </p>
+        </div>
+
+        <div class="contact-grid">
+          <!-- Left: Interactive Rough Investment Estimator + Studio Contacts -->
+          <div data-reveal>
+            <div class="estimator-box">
+              <h3 class="display-title" style="font-size: 1.55rem;" data-i18n="contact.estTitle">Ước tính dự toán sơ bộ</h3>
+
+              <div>
+                <span class="field__label" style="display: block; margin-bottom: 0.5rem;" data-i18n="contact.estTypeLabel">Loại hình công trình</span>
+                <div class="seg-group" role="group" aria-label="Loại hình công trình">
+                  <button type="button" id="est-type-apt" class="seg-btn" data-est-type="apartment" aria-pressed="true" data-i18n="contact.estTypeApt">Căn hộ</button>
+                  <button type="button" id="est-type-town" class="seg-btn" data-est-type="townhouse" aria-pressed="false" data-i18n="contact.estTypeTown">Nhà phố</button>
+                  <button type="button" id="est-type-villa" class="seg-btn" data-est-type="villa" aria-pressed="false" data-i18n="contact.estTypeVilla">Biệt thự</button>
+                </div>
+              </div>
+
+              <div>
+                <div class="range-header">
+                  <label for="est-area-slider" class="field__label" data-i18n="contact.estAreaLabel">Diện tích dự kiến</label>
+                  <span id="est-area-readout" class="range-value">120 m²</span>
+                </div>
+                <input
+                  id="est-area-slider"
+                  class="range-input"
+                  type="range"
+                  min="50"
+                  max="400"
+                  step="10"
+                  value="120"
+                />
+              </div>
+
+              <div>
+                <span class="field__label" style="display: block; margin-bottom: 0.5rem;" data-i18n="contact.estTierLabel">Phạm vi dịch vụ</span>
+                <div class="seg-group" role="group" aria-label="Phạm vi dịch vụ">
+                  <button type="button" id="est-tier-design" class="seg-btn" data-est-tier="design" aria-pressed="false" data-i18n="contact.estTierDesign">Chỉ thiết kế</button>
+                  <button type="button" id="est-tier-std" class="seg-btn" data-est-tier="standard" aria-pressed="true" data-i18n="contact.estTierStd">Trọn gói Tiêu chuẩn</button>
+                  <button type="button" id="est-tier-prem" class="seg-btn" data-est-tier="premium" aria-pressed="false" data-i18n="contact.estTierPrem">Trọn gói Cao cấp</button>
+                </div>
+              </div>
+
+              <div class="estimator-output" aria-live="polite">
+                <div>
+                  <span class="estimator-output__label" data-i18n="contact.estBudgetLabel">Khoảng đầu tư tham khảo</span>
+                  <div id="est-price-readout" class="estimator-output__price">780 tr – 1.06 tỷ VNĐ</div>
+                </div>
+                <div>
+                  <span class="estimator-output__label" data-i18n="contact.estTimeLabel">Thời gian dự kiến</span>
+                  <div id="est-time-readout" class="estimator-output__time">52 – 67 ngày</div>
+                </div>
+              </div>
+
+              <p style="font-size: 0.76rem; color: var(--ink-muted);" data-i18n="contact.estNote">
+                * Mức dự toán tham khảo theo đơn giá hoàn thiện năm 2026, chưa bao gồm thiết bị điện tử rời.
+              </p>
+            </div>
+
+            <div class="contact-info-list">
+              <div>
+                <span class="contact-info__label" data-i18n="contact.studioHanoiLabel">Studio Hà Nội</span>
+                <span class="contact-info__val" data-i18n="contact.studioHanoiVal">Tầng 4, Số 28 Quảng An, Tây Hồ, Hà Nội</span>
+              </div>
+              <div>
+                <span class="contact-info__label" data-i18n="contact.studioHcmLabel">Studio &amp; Xưởng TP.HCM</span>
+                <span class="contact-info__val" data-i18n="contact.studioHcmVal">Số 14 Đường số 11, Thảo Điền, TP. Thủ Đức</span>
+              </div>
+              <div>
+                <span class="contact-info__label" data-i18n="contact.hotlineLabel">Hotline Kiến trúc sư</span>
+                <a href="tel:+84912345678" class="contact-info__val">0912 345 678</a>
+              </div>
+              <div>
+                <span class="contact-info__label" data-i18n="contact.emailLabel">Email hồ sơ dự án</span>
+                <a href="mailto:studio@chaugianginterior.vn" class="contact-info__val">studio@chaugianginterior.vn</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Consultation Request Form -->
+          <div data-reveal data-reveal-delay="1">
+            <form id="consultation-form" class="contact-form" novalidate>
+              <h3 class="display-title" style="font-size: 1.55rem;" data-i18n="contact.formTitle">
+                Đặt lịch tư vấn thiết kế &amp; thi công
+              </h3>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label for="lead-name" class="field__label" data-i18n="contact.formName">Họ và tên *</label>
+                  <input
+                    id="lead-name"
+                    name="name"
+                    type="text"
+                    class="field__input"
+                    autocomplete="name"
+                    required
+                    data-i18n-placeholder="contact.formNamePh"
+                    placeholder="Nguyễn Minh Anh"
+                  />
+                  <span class="field__error" aria-live="polite"></span>
+                </div>
+
+                <div class="field">
+                  <label for="lead-phone" class="field__label" data-i18n="contact.formPhone">Số điện thoại / Zalo *</label>
+                  <input
+                    id="lead-phone"
+                    name="phone"
+                    type="tel"
+                    class="field__input"
+                    autocomplete="tel"
+                    required
+                    data-i18n-placeholder="contact.formPhonePh"
+                    placeholder="0912 345 678"
+                  />
+                  <span class="field__error" aria-live="polite"></span>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <div class="field">
+                  <label for="lead-email" class="field__label" data-i18n="contact.formEmail">Email</label>
+                  <input
+                    id="lead-email"
+                    name="email"
+                    type="email"
+                    class="field__input"
+                    autocomplete="email"
+                    data-i18n-placeholder="contact.formEmailPh"
+                    placeholder="minhanh@email.com"
+                  />
+                  <span class="field__error" aria-live="polite"></span>
+                </div>
+
+                <div class="field">
+                  <label for="lead-type" class="field__label" data-i18n="contact.formType">Loại hình dự án</label>
+                  <select id="lead-type" name="type" class="field__select">
+                    <option value="apartment" data-i18n="contact.estTypeApt">Căn hộ</option>
+                    <option value="townhouse" data-i18n="contact.estTypeTown">Nhà phố</option>
+                    <option value="villa" data-i18n="contact.estTypeVilla">Biệt thự</option>
+                  </select>
+                  <span class="field__error"></span>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="lead-notes" class="field__label" data-i18n="contact.formNotes">
+                  Ghi chú mặt bằng / Phong cách mong muốn
+                </label>
+                <textarea
+                  id="lead-notes"
+                  name="notes"
+                  class="field__textarea"
+                  data-i18n-placeholder="contact.formNotesPh"
+                  placeholder="Ví dụ: Căn hộ 140m² nhận bàn giao thô tháng 8, mong muốn phong cách Warm Minimalist..."
+                ></textarea>
+              </div>
+
+              <button type="submit" id="lead-submit-btn" class="btn btn--primary" style="width: 100%;">
+                <span data-i18n="contact.formSubmit">Gửi yêu cầu tư vấn</span>
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M3 8H13M13 8L9 4M13 8L9 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
+                </svg>
+              </button>
+            </form>
+
+            <div id="form-success" class="form-success" role="status" aria-live="polite">
+              <div class="form-success__title" data-i18n="contact.successTitle">Đã tiếp nhận yêu cầu tư vấn</div>
+              <p id="form-success-body" class="form-success__body"></p>
+              <div style="margin-top: 0.75rem;">
+                <button type="button" id="form-reset-btn" class="btn btn--secondary btn--sm" data-i18n="contact.successReset">
+                  Gửi yêu cầu khác
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== ARCHITECTURAL FOOTER ==================== -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div>
+          <a href="#hero" class="brand-mark" aria-label="Nội Thất Châu Giang">
+            <svg class="brand-mark__svg" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="3.25" stroke="#F5F1EA" stroke-width="1.2" opacity="0.22" />
+              <path d="M26 10H14C11.7909 10 10 11.7909 10 14V26C10 28.2091 11.7909 30 14 30H27C29.2091 30 31 28.2091 31 26V21H21" stroke="#F5F1EA" stroke-width="1.8" stroke-linecap="square" />
+              <path d="M16 15V25H26" stroke="#CE9F76" stroke-width="1.5" stroke-linecap="square" />
+              <rect x="28" y="9" width="3" height="3" fill="#CE9F76" />
+            </svg>
+            <span class="brand-mark__text">
+              <span class="brand-mark__name">Châu Giang</span>
+              <span class="brand-mark__sub" style="color: var(--ink-on-dark-muted);">Interior Atelier</span>
+            </span>
+          </a>
+          <p class="footer-tagline" data-i18n="footer.tagline">
+            Studio thiết kế và thi công nội thất trọn gói theo tinh thần tối giản ấm áp — chú trọng ánh sáng tự nhiên, vật liệu bản địa &amp; độ chuẩn xác kỹ thuật.
+          </p>
+        </div>
+
+        <div>
+          <div class="footer-col__title" data-i18n="footer.colNav">Khám phá</div>
+          <ul class="footer-links">
+            <li><a href="#showcase" data-i18n="nav.showcase">Trình diễn</a></li>
+            <li><a href="#projects" data-i18n="nav.projects">Dự án</a></li>
+            <li><a href="#process" data-i18n="nav.process">Quy trình</a></li>
+            <li><a href="#craft" data-i18n="nav.craft">Vật liệu</a></li>
+            <li><a href="#contact" data-i18n="nav.contact">Dự toán</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="footer-col__title" data-i18n="footer.colServices">Dịch vụ</div>
+          <ul class="footer-links">
+            <li data-i18n="footer.srv1">Thiết kế nội thất căn hộ &amp; Penthouse</li>
+            <li data-i18n="footer.srv2">Thiết kế &amp; Thi công Biệt thự trọn gói</li>
+            <li data-i18n="footer.srv3">Cải tạo kiến trúc &amp; Nhà phố</li>
+            <li data-i18n="footer.srv4">Không gian thương mại &amp; Atelier</li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="footer-col__title" data-i18n="footer.colLang">Ngôn ngữ</div>
+          <div class="lang-switch lang-switch--dark" role="group" aria-label="Language footer">
+            <button type="button" id="lang-vi-footer" class="lang-switch__btn" data-lang-btn="vi" aria-pressed="true">VI</button>
+            <button type="button" id="lang-en-footer" class="lang-switch__btn" data-lang-btn="en" aria-pressed="false">EN</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span data-i18n="footer.copyright">© 2026 Nội Thất Châu Giang. Bảo lưu mọi quyền.</span>
+        <span class="mono-meta" data-i18n="footer.craftNote">Thiết kế tối giản · Tải siêu nhẹ · Ảnh WebP &amp; Đồ họa SVG</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== PROJECT DETAIL LIGHTBOX MODAL ==================== -->
+  <div id="project-modal" class="project-modal" role="dialog" aria-modal="true" aria-labelledby="modal-project-title" aria-hidden="true">
+    <div class="project-modal__backdrop" data-modal-close></div>
+    <div class="project-modal__dialog">
+      <button
+        type="button"
+        id="modal-close-btn"
+        class="project-modal__close"
+        data-i18n-aria="projects.modalClose"
+        aria-label="Đóng chi tiết dự án"
+      >
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <path d="M4 4L14 14M14 4L4 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" />
+        </svg>
+      </button>
+
+      <div class="project-modal__hero">
+        <img id="modal-project-img" src="" alt="" width="1200" height="675" />
+      </div>
+
+      <div class="project-modal__content">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.75rem;">
+            <span id="modal-project-code" class="mono-meta" style="color: var(--accent-oak);"></span>
+            <span aria-hidden="true" style="color: var(--hairline-strong);">·</span>
+            <span id="modal-project-cat" class="mono-meta" style="color: var(--ink-muted);"></span>
+          </div>
+          <h3 id="modal-project-title" class="display-title" style="font-size: var(--text-2xl); margin-top: 0.4rem;"></h3>
+          <p id="modal-project-summary" style="margin-top: 1rem; color: var(--ink-secondary); line-height: 1.7;"></p>
+
+          <dl class="modal-specs">
+            <div>
+              <dt data-i18n="projects.modalLocation">Địa điểm</dt>
+              <dd id="modal-project-location"></dd>
+            </div>
+            <div>
+              <dt data-i18n="projects.modalArea">Diện tích</dt>
+              <dd id="modal-project-area"></dd>
+            </div>
+            <div>
+              <dt data-i18n="projects.modalScope">Hạng mục</dt>
+              <dd id="modal-project-scope"></dd>
+            </div>
+            <div>
+              <dt data-i18n="projects.modalYear">Bàn giao</dt>
+              <dd id="modal-project-year"></dd>
+            </div>
+          </dl>
+
+          <div>
+            <span class="mono-meta" style="color: var(--ink-muted); display: block;" data-i18n="projects.modalMaterials">Vật liệu chính</span>
+            <p id="modal-project-materials" style="font-size: var(--text-sm); margin-top: 0.35rem;"></p>
+          </div>
+
+          <div style="margin-top: 1.5rem;">
+            <button type="button" id="modal-consult-btn" class="btn btn--oak">
+              <span data-i18n="projects.modalConsultBtn">Tư vấn phong cách tương tự</span>
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 8H13M13 8L9 4M13 8L9 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <aside class="floorplan-card">
+          <div class="floorplan-card__head">
+            <span data-i18n="projects.modalFloorplanTitle">Mặt bằng bố trí công năng</span>
+            <span data-i18n="projects.modalFloorplanScale">Tỷ lệ minh họa 1:100</span>
+          </div>
+          <div id="modal-floorplan-slot"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
