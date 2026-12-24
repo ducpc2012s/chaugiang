@@ -361,3 +361,18 @@ async fn old_databases_are_upgraded() {
     let (r, _) = call(&f.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
     assert_eq!(r.status(), 200);
 }
+
+/// Từ bản 2 (đã có thiết kế 3D) chỉ thêm đồ mới của bản 3; mẫu xưởng đã xoá không tự mọc lại.
+#[test]
+fn upgrade_keeps_deleted_products_deleted() {
+    let mut l = baogia::seed::library();
+    let new = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu-ao-goc", "tran-gc", "led-tran"];
+    l.products.retain(|p| p.id != "dao-bep" && p.id != "giuong" && !new.contains(&p.id.as_str()));
+    l.book.hardware.retain(|h| !["bl-goc", "lua-pt", "lua-gc", "ray-lua"].contains(&h.id.as_str()));
+    let (n, m) = (l.products.len(), l.book.hardware.len());
+    baogia::seed::upgrade(&mut l, 2);
+    assert_eq!((l.products.len(), l.book.hardware.len()), (n + 6, m + 4));
+    assert!(!l.products.iter().any(|p| p.id == "giuong"));
+    baogia::seed::upgrade(&mut l, 3);
+    assert_eq!(l.products.len(), n + 6);
+}

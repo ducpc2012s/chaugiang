@@ -288,14 +288,37 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                     h3 { "Cấu tạo một chiếc" }
                     div.grid3 {
                         (select(&sk("shape"), s.shape.code(), "Kiểu", "", Shape::ALL.iter().map(|u| (u.code(), u.label()))))
-                        @if s.shape == Shape::Box { (select(&sk("carcass"), &s.carcass, "Ván thùng", "", boards(None))) }
-                        @if s.shape != Shape::Free { (select(&sk("front"), &s.front, if s.shape == Shape::Box { "Ván cánh" } else { "Ván ốp" }, "", boards((s.shape == Shape::Box).then_some("Không cánh (kệ hở)")))) }
-                        @if s.shape == Shape::Box { (select(&sk("back"), &s.back, "Ván hậu", "", boards(Some("Không có hậu")))) }
-                        @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.shape == Shape::Box { "Nẹp thùng" } else { "Nẹp dán cạnh" }, "", edges())) }
-                        @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.shape == Shape::Box { "Nẹp cánh" } else { "Nẹp dán cạnh" }, "", edges())) }
+                        @if s.is_cabinet() { (select(&sk("carcass"), &s.carcass, "Ván thùng", "", boards(None))) }
+                        @if s.shape != Shape::Free { (select(&sk("front"), &s.front, if s.is_cabinet() { "Ván cánh" } else { "Ván ốp" }, "", boards(s.is_cabinet().then_some("Không cánh (kệ hở)")))) }
+                        @if s.is_cabinet() { (select(&sk("back"), &s.back, "Ván hậu", "", boards(Some("Không có hậu")))) }
+                        @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.is_cabinet() { "Nẹp thùng" } else { "Nẹp dán cạnh" }, "", edges())) }
+                        @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.is_cabinet() { "Nẹp cánh" } else { "Nẹp dán cạnh" }, "", edges())) }
                     }
                     @if s.shape == Shape::Flat { div.grid3 { (auto("modules", s.modules, "Số tấm theo chiều dài")) } }
+                    @if s.shape == Shape::Corner {
+                        div.grid4 {
+                            (auto("arm", s.arm, "Sâu thân tủ (mm)"))
+                            (int("shelves", s.shelves, "Số đợt"))
+                            (int("end_panels", s.end_panels, "Tấm che hồi"))
+                            (int("plinth", s.plinth, "Chân cao (mm)"))
+                            (auto("upper_h", s.upper_h, "Thùng kịch trần (mm)"))
+                        }
+                        p.mute { "Dài và Sâu là hai cạnh áp tường. Sâu thân tủ tính cả cánh, thường 600 cho tủ dưới và 350 cho tủ treo." }
+                        div.checks { (check(&sk("top_rails"), s.top_rails, "Nóc dùng thanh giằng (có mặt đá)")) }
+                        div.grid4 {
+                            (select(&sk("hinge"), &s.hinge, "Bản lề góc", "", hws(HwKind::Hinge)))
+                            (select(&sk("handle"), &s.handle, "Tay nắm", "", hws(HwKind::Handle)))
+                            (select(&sk("leg"), &s.leg, "Chân tủ", "", hws(HwKind::Leg)))
+                        }
+                    }
                     @if s.shape == Shape::Box {
+                        div.grid4 {
+                            (int("sliding", s.sliding, "Cánh lùa (0 = cánh mở)"))
+                            @if s.slides() {
+                                (select(&sk("slider"), &s.slider, "Bộ cánh lùa", "", hws(HwKind::Slider)))
+                                (select(&sk("track"), &s.track, "Ray cánh lùa", "", hws(HwKind::Track)))
+                            }
+                        }
                         div.grid4 {
                             (auto("modules", s.modules, "Số khoang"))
                             (int("drawer_modules", s.drawer_modules, "Khoang ngăn kéo"))

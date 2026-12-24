@@ -164,7 +164,7 @@ div.c.r small { display: block; line-height: 1.1; }
 .sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 1rem; margin-top: 1rem; }
 figcaption { font-size: .88rem; margin-bottom: .25rem; color: var(--ink2); }
 figure svg { width: 100%; height: auto; display: block; }
-svg .sheet { fill: #efe9df; stroke: #857b70; stroke-width: 6; } svg .pc { fill: #fff; stroke: #6f4628; stroke-width: 4; }
+svg .sheet { fill: #efe9df; stroke: #857b70; stroke-width: 6; } svg .pc { fill: #fff; stroke: #6f4628; stroke-width: 4; } svg .nt { fill: #d8cbb9; stroke: #6f4628; stroke-width: 3; stroke-dasharray: 14 10; }
 svg text { text-anchor: middle; dominant-baseline: central; fill: #221e1a; }
 
 /* Bản in */

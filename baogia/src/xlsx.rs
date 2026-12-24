@@ -206,7 +206,8 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
             ws.write_with_format(row, 0, b.title(), &cell)?;
             ws.write_with_format(row, 1, (n + 1) as u32, &num)?;
             ws.write_with_format(row, 2, &x.item, &cell)?;
-            ws.write_with_format(row, 3, &x.part.name, &cell)?;
+            let note = if banded && x.part.notch != [0, 0] { ", dán nẹp 2 cạnh khoét" } else { "" };
+            ws.write_with_format(row, 3, format!("{}{note}", x.part.name), &cell)?;
             for (c, v) in [(4, x.part.l), (5, x.part.w), (6, x.part.qty), (7, if banded { x.part.edge_l } else { 0 }), (8, if banded { x.part.edge_w } else { 0 })] {
                 ws.write_with_format(row, c, v as f64, &num)?;
             }

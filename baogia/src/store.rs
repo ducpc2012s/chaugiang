@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS designs(
   rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, body TEXT NOT NULL);
 ";
 /// Tăng khi thư viện sản phẩm mẫu có thêm mẫu mới cần bổ sung vào dữ liệu cũ.
-const LIBRARY_VERSION: i64 = 2;
+const LIBRARY_VERSION: i64 = 3;
 const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin";
 
 /// Bỏ dấu tiếng Việt để "chi hoa" tìm được "Chị Hoà".
@@ -95,9 +95,10 @@ impl Store {
     /// Bổ sung bảng và mẫu mới cho dữ liệu lập từ phiên bản cũ.
     fn upgrade(&self) -> Result<()> {
         self.db.execute_batch(SCHEMA)?;
-        if self.get::<i64>("library_version")?.unwrap_or(1) < LIBRARY_VERSION {
+        let from = self.get::<i64>("library_version")?.unwrap_or(1);
+        if from < LIBRARY_VERSION {
             let mut l = self.library()?;
-            seed::upgrade(&mut l);
+            seed::upgrade(&mut l, from);
             self.save_library(&l)?;
             self.put("library_version", &LIBRARY_VERSION)?;
         }

@@ -48,6 +48,10 @@ pub fn library() -> Library {
             hw("gia-bat-nh", "Giá bát nâng hạ inox 304", HwKind::Other, "bộ", 3_200_000),
             hw("gia-gv", "Giá gia vị, dao thớt inox 304", HwKind::Other, "bộ", 1_600_000),
             hw("led", "Đèn LED thanh + nguồn", HwKind::Other, "m", 180_000),
+            hw(crate::edit::CORNER_HINGE, "Bản lề góc cánh gập đôi (165° + 135°)", HwKind::Hinge, "cặp", 170_000),
+            hw("lua-pt", "Bánh xe, dẫn hướng cánh lùa phổ thông", HwKind::Slider, "cánh", 180_000),
+            hw("lua-gc", "Bánh xe cánh lùa giảm chấn", HwKind::Slider, "cánh", 850_000),
+            hw("ray-lua", "Ray nhôm đôi cho cánh lùa", HwKind::Track, "m", 110_000),
             hw("dat-giuong", "Bộ khung sắt + nan đỡ nệm", HwKind::Other, "bộ", 900_000),
         ],
         rates: Rates::default(),
@@ -125,10 +129,18 @@ pub fn library() -> Library {
     add("tu-ho-so", khach, "Tủ sách / hồ sơ có cánh", MEL, Unit::Cai, 0, z, (800, 400, 2000), Some(&Spec { shelves: 4, plinth: 60, ..base.clone() }));
     add("tu-lavabo", "Vệ sinh", "Tủ lavabo treo", MEL, Unit::Cai, 0, z, (800, 480, 500), Some(&vanity));
     add("tu-guong", "Vệ sinh", "Tủ treo phòng vệ sinh", MEL, Unit::Cai, 0, z, (700, 160, 700), Some(&Spec { shelves: 2, ..base.clone() }));
+    let sliding = |s: &Spec| Spec { sliding: 2, slider: "lua-pt".into(), track: "ray-lua".into(), ..s.clone() };
+    add("tu-ao-lua", ngu, "Tủ quần áo cánh lùa", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&sliding(&wardrobe)));
+    let corner = |s: &Spec, arm| Spec { shape: Shape::Corner, arm, drawer_modules: 0, inner_drawers: 0, hinge: crate::edit::CORNER_HINGE.into(), ..s.clone() };
+    add("bep-goc-duoi", bep, "Tủ bếp dưới góc L liền khối", MEL, Unit::Cai, 0, z, (900, 900, 810), Some(&corner(&lower, 600)));
+    add("bep-goc-tren", bep, "Tủ bếp trên góc L liền khối", MEL, Unit::Cai, 0, z, (650, 650, 800), Some(&corner(&upper, 350)));
+    add("tu-ao-goc", ngu, "Tủ quần áo góc L liền khối", MEL, Unit::Cai, 0, z, (1150, 1150, 2400), Some(&corner(&wardrobe, 600)));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("len-chan", ht, "Len chân tường", "", Unit::Md, 0, z, (0, 0, 0), None);
     add("tran", ht, "Trần thạch cao", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("tran-gc", ht, "Trần thạch cao giật cấp", "Khối lượng khai triển: mặt trần, thành đứng và phần viền đua khe hắt", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("led-tran", ht, "Đèn LED hắt trần", "Đèn LED dây và nguồn, đo theo mép viền trần", Unit::Md, 0, z, (0, 0, 0), None);
     add("son-tuong", ht, "Sơn tường", "", Unit::M2, 0, z, (0, 0, 0), None);
     let khac = "Thuê ngoài & dịch vụ";
     add("mat-da", khac, "Mặt đá bếp", "Đá nhân tạo gốc thạch anh, gồm khoét chậu và bếp", Unit::Md, 3_200_000, dec!(1), (3000, 600, 0), None);
@@ -150,7 +162,7 @@ pub fn library() -> Library {
 
 fn elevation(id: &str) -> i64 {
     match id {
-        "bep-tren" | "bep-tren-acr" => 1_450,
+        "bep-tren" | "bep-tren-acr" | "bep-goc-tren" => 1_450,
         "bep-kt" => 2_250,
         "kinh-op" => 850,
         "ke-treo" => 1_400,
@@ -160,10 +172,25 @@ fn elevation(id: &str) -> i64 {
     }
 }
 
-/// Bảng giá lập từ bản chưa có thiết kế 3D: thêm các mẫu mới, không đụng tới giá
-/// và sản phẩm xưởng đã sửa. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
-pub fn upgrade(l: &mut Library) {
-    for p in library().products {
+/// Vật tư và mẫu thêm ở bản 3 (cánh lùa, tủ góc, trần giật cấp).
+const V3_HW: [&str; 4] = [crate::edit::CORNER_HINGE, "lua-pt", "lua-gc", "ray-lua"];
+const V3_PRODUCTS: [&str; 6] = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu-ao-goc", "tran-gc", "led-tran"];
+
+/// Bảng giá lập từ bản `from`: thêm vật tư và mẫu mới của các bản sau, không đụng tới giá
+/// và sản phẩm xưởng đã sửa hay đã xoá. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
+pub fn upgrade(l: &mut Library, from: i64) {
+    let new = library();
+    if from < 3 {
+        for h in new.book.hardware.into_iter().filter(|h| V3_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h);
+            }
+        }
+    }
+    for p in new.products {
+        if from >= 2 && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) {
+            continue;
+        }
         match l.products.iter_mut().find(|q| q.id == p.id) {
             Some(q) => {
                 if q.elev == 0 {
@@ -181,7 +208,7 @@ pub fn upgrade(l: &mut Library) {
                 let known = p.cost_mode != CostMode::Spec
                     || ([&s.carcass, &s.front, &s.back].iter().all(|b| b.is_empty() || l.book.board(b).is_some())
                         && [&s.edge, &s.front_edge].iter().all(|e| l.book.edge(e).is_some())
-                        && [&s.hinge, &s.slide, &s.handle, &s.leg].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
+                        && [&s.hinge, &s.slide, &s.handle, &s.leg, &s.slider, &s.track].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
                         && s.extras.iter().all(|e| l.book.hw(&e.hw).is_some()));
                 // Chỉ thêm mẫu mới của thư viện 3D (chưa có đơn giá); mẫu cũ thiếu là do xưởng đã xoá.
                 if known && p.price == 0 {

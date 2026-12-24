@@ -26,7 +26,23 @@ pub struct Design {
     pub note: String,
     pub rooms: Vec<Room>,
     pub objects: Vec<Object>,
+    /// Tường tự do: vách ngăn, tường lửng… không cần khép thành phòng.
+    pub walls: Vec<FreeWall>,
     pub next_id: u32,
+}
+
+/// Một đoạn tường tự do theo tim tường. Cửa dùng `wall = 0`, đo từ đầu `a`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FreeWall {
+    pub id: u32,
+    pub a: [i64; 2],
+    pub b: [i64; 2],
+    pub h: i64,
+    pub thick: i64,
+    /// Màu sơn, như `Room.wall`.
+    pub wall: String,
+    pub openings: Vec<Opening>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -44,6 +60,17 @@ pub struct Room {
     pub openings: Vec<Opening>,
     /// Hạng mục hoàn thiện đưa vào báo giá.
     pub finish: Finish,
+    pub ceil: Ceil,
+}
+
+/// Trần giật cấp: viền quanh tường hạ xuống `drop`, rộng `border`. `drop` = 0 là trần phẳng.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ceil {
+    pub drop: i64,
+    pub border: i64,
+    /// Có khe hở và đèn LED hắt chạy theo mép viền.
+    pub led: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -120,11 +147,27 @@ impl Object {
             None => scene::decor(&self.kind).map_or(self.kind.clone(), |d| d.name.into()),
         }
     }
-    /// Bốn góc trên mặt bằng, thu vào `inset` mm.
-    fn corners(&self, inset: f64) -> [[f64; 2]; 4] {
+    /// Sâu nhánh nếu là tủ góc chữ L.
+    fn arm(&self) -> Option<i64> {
+        let p = self.product.as_deref().filter(|p| self.kind == PRODUCT && p.cost_mode == CostMode::Spec)?;
+        self.spec.as_ref().unwrap_or(&p.spec).arm_in(self.w, self.d)
+    }
+    /// Chân đế trên mặt bằng, thu vào `inset` mm: một hình chữ nhật, tủ góc là hai.
+    fn feet(&self, inset: f64) -> Vec<[[f64; 2]; 4]> {
         let (s, c) = self.rot.to_radians().sin_cos();
-        let (a, b) = ((self.w as f64 / 2.0 - inset).max(0.5), (self.d.max(8) as f64 / 2.0 - inset).max(0.5));
-        [(-a, -b), (a, -b), (a, b), (-a, b)].map(|(x, z)| [self.x + x * c - z * s, self.y + x * s + z * c])
+        let (a, b) = (self.w as f64 / 2.0, self.d.max(8) as f64 / 2.0);
+        let rects = match self.arm() {
+            Some(m) => vec![(-a, -b, a, m as f64 - b), (-a, -b, m as f64 - a, b)],
+            None => vec![(-a, -b, a, b)],
+        };
+        rects.into_iter().map(|(x0, z0, x1, z1)| {
+            let (i, j) = (inset.min((x1 - x0) / 2.0 - 0.5), inset.min((z1 - z0) / 2.0 - 0.5));
+            [(x0 + i, z0 + j), (x1 - i, z0 + j), (x1 - i, z1 - j), (x0 + i, z1 - j)].map(|(x, z)| [self.x + x * c - z * s, self.y + x * s + z * c])
+        }).collect()
+    }
+    fn hits(&self, other: &Object, inset: f64) -> bool {
+        let b = other.feet(inset);
+        self.feet(inset).iter().any(|p| b.iter().any(|q| overlap(p, q)))
     }
 }
 
@@ -143,8 +186,8 @@ fn overlap(a: &[[f64; 2]; 4], b: &[[f64; 2]; 4]) -> bool {
     true
 }
 
-fn dist_to_segment(p: [f64; 2], a: [i64; 2], b: [i64; 2]) -> f64 {
-    let (ax, ay, dx, dy) = (a[0] as f64, a[1] as f64, (b[0] - a[0]) as f64, (b[1] - a[1]) as f64);
+fn dist_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (ax, ay, dx, dy) = (a[0], a[1], b[0] - a[0], b[1] - a[1]);
     let t = (((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
     (p[0] - ax - t * dx).hypot(p[1] - ay - t * dy)
 }
@@ -165,6 +208,78 @@ struct Hole {
     sill: i64,
 }
 
+type P2 = [f64; 2];
+
+fn poly_contains(poly: &[P2], p: P2) -> bool {
+    let n = poly.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+fn poly_dist(poly: &[P2], p: P2) -> f64 {
+    let n = poly.len();
+    (0..n).map(|i| dist_to_segment(p, poly[i], poly[(i + 1) % n])).fold(f64::MAX, f64::min)
+}
+
+fn poly_area(p: &[P2]) -> f64 {
+    let n = p.len();
+    (0..n).map(|i| p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1]).sum::<f64>().abs() / 2.0
+}
+
+fn poly_len(p: &[P2]) -> f64 {
+    (0..p.len()).map(|i| (p[(i + 1) % p.len()][0] - p[i][0]).hypot(p[(i + 1) % p.len()][1] - p[i][1])).sum()
+}
+
+/// Diện tích phần của `base` (nằm trong `also` nếu có) không bị `cuts` chiếm. Quét ngang từng dải giữa các đỉnh
+/// và giao điểm nên đúng tuyệt đối với cạnh thẳng, kể cả khi các hình chồng lên nhau.
+fn net_area(base: &[P2], also: Option<&[P2]>, cuts: &[&[P2]]) -> f64 {
+    let all: Vec<&[P2]> = std::iter::once(base).chain(also).chain(cuts.iter().copied()).collect();
+    let edges: Vec<(P2, P2)> = all.iter().flat_map(|p| (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()]))).collect();
+    let mut ys: Vec<f64> = edges.iter().map(|e| e.0[1]).collect();
+    for (i, (a, b)) in edges.iter().enumerate() {
+        for (c, d) in &edges[i + 1..] {
+            let (r, q) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let den = r[0] * q[1] - r[1] * q[0];
+            if den.abs() > 1e-9 {
+                let t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den;
+                let v = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&v) {
+                    ys.push(a[1] + r[1] * t);
+                }
+            }
+        }
+    }
+    ys.sort_by(f64::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let spans = |p: &[P2], y: f64| -> Vec<(f64, f64)> {
+        let mut xs: Vec<f64> = (0..p.len()).filter_map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            ((a[1] > y) != (b[1] > y)).then(|| (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])
+        }).collect();
+        xs.sort_by(f64::total_cmp);
+        xs.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    };
+    ys.windows(2).map(|w| {
+        let y = (w[0] + w[1]) / 2.0;
+        let mut keep = spans(base, y);
+        if let Some(p) = also {
+            keep = keep.iter().flat_map(|k| spans(p, y).into_iter().map(move |s| (k.0.max(s.0), k.1.min(s.1)))).filter(|k| k.1 > k.0).collect();
+        }
+        for c in cuts {
+            for (lo, hi) in spans(c, y) {
+                keep = keep.into_iter().flat_map(|(a, b)| [(a, b.min(lo)), (a.max(hi), b)]).filter(|k| k.1 > k.0).collect();
+            }
+        }
+        keep.iter().map(|k| k.1 - k.0).sum::<f64>() * (w[1] - w[0])
+    }).sum()
+}
+
 impl Room {
     fn area2(&self) -> i64 {
         let n = self.pts.len();
@@ -172,6 +287,9 @@ impl Room {
             let (a, b) = (self.pts[i], self.pts[(i + 1) % n]);
             a[0] * b[1] - b[0] * a[1]
         }).sum()
+    }
+    fn poly(&self) -> Vec<P2> {
+        self.pts.iter().map(|p| p.map(|v| v as f64)).collect()
     }
     fn walls(&self) -> Vec<Wall> {
         let n = self.pts.len();
@@ -184,36 +302,190 @@ impl Room {
             Wall { a: [a[0] as f64, a[1] as f64], u, n: [-u[1] * sign, u[0] * sign], len }
         }).collect()
     }
-    fn contains(&self, p: [f64; 2]) -> bool {
-        let n = self.pts.len();
-        let mut inside = false;
-        for i in 0..n {
-            let (a, b) = (self.pts[i], self.pts[(i + 1) % n]);
-            let (ay, by) = (a[1] as f64, b[1] as f64);
-            if (ay > p[1]) != (by > p[1]) && p[0] < (b[0] - a[0]) as f64 * (p[1] - ay) / (by - ay) + a[0] as f64 {
-                inside = !inside;
-            }
-        }
-        inside
+    fn contains(&self, p: P2) -> bool {
+        poly_contains(&self.poly(), p)
     }
-    fn edge_dist(&self, p: [f64; 2]) -> f64 {
-        let n = self.pts.len();
-        (0..n).map(|i| dist_to_segment(p, self.pts[i], self.pts[(i + 1) % n])).fold(f64::MAX, f64::min)
+    fn edge_dist(&self, p: P2) -> f64 {
+        poly_dist(&self.poly(), p)
+    }
+    /// Đa giác thu vào trong `b` mm (âm = nở ra ngoài).
+    fn shifted(&self, b: f64) -> Vec<P2> {
+        let w = self.walls();
+        let n = w.len();
+        self.pts.iter().enumerate().map(|(i, p)| {
+            let (m, q) = (w[(i + n - 1) % n].n, w[i].n);
+            let k = b / (1.0 + m[0] * q[0] + m[1] * q[1]).max(if b < 0.0 { 0.35 } else { 0.02 });
+            [p[0] as f64 + (m[0] + q[0]) * k, p[1] as f64 + (m[1] + q[1]) * k]
+        }).collect()
+    }
+    /// Lòng trần sau khi chừa viền rộng `b`; `None` nếu viền rộng quá nửa phòng.
+    fn inset(&self, b: i64) -> Option<Vec<P2>> {
+        let p = self.shifted(b as f64);
+        let keep = self.walls().iter().enumerate().all(|(i, w)| {
+            let q = p[(i + 1) % p.len()];
+            (q[0] - p[i][0]) * w.u[0] + (q[1] - p[i][1]) * w.u[1] > 1.0
+        });
+        let whole: Vec<[i64; 2]> = p.iter().map(|q| q.map(|v| v.round() as i64)).collect();
+        (keep && !self_crossing(&whole)).then(|| whole.iter().map(|q| q.map(|v| v as f64)).collect())
+    }
+    /// Cao độ thấp nhất của trần sát tường.
+    pub fn low(&self) -> i64 {
+        self.h - self.ceil.drop
+    }
+    /// Lòng trần giật cấp nhìn từ dưới lên; `None` = trần phẳng (hoặc viền không vừa phòng).
+    fn tray(&self) -> Option<Vec<P2>> {
+        (self.ceil.drop > 0).then(|| self.inset(self.ceil.border)).flatten()
+    }
+    /// Phòng `c` nằm trọn trong phòng này (được phép chung mặt tường).
+    fn holds(&self, c: &Room) -> bool {
+        if c.area2().abs() >= self.area2().abs() {
+            return false;
+        }
+        let me = self.poly();
+        // Điểm trên cạnh vẫn tính là trong, nên thử thêm một điểm lọt hẳn vào lòng phòng con.
+        let w = &c.walls()[0];
+        let probe = [w.a[0] + w.u[0] * w.len / 2.0 + w.n[0] * 5.0, w.a[1] + w.u[1] * w.len / 2.0 + w.n[1] * 5.0];
+        poly_contains(&me, probe) && c.poly().iter().all(|p| poly_contains(&me, *p) || poly_dist(&me, *p) <= 2.0)
     }
 }
 
-/// Diện tích, chu vi… của một phòng.
+impl FreeWall {
+    /// Mặt tường bên phải khi đi từ `a` tới `b`; thân tường nằm phía sau mặt này.
+    fn face(&self) -> Wall {
+        let (dx, dy) = ((self.b[0] - self.a[0]) as f64, (self.b[1] - self.a[1]) as f64);
+        let len = dx.hypot(dy).max(1.0);
+        let (u, t) = ([dx / len, dy / len], self.thick as f64 / 2.0);
+        let n = [-u[1], u[0]];
+        Wall { a: [self.a[0] as f64 + n[0] * t, self.a[1] as f64 + n[1] * t], u, n, len }
+    }
+}
+
+/// Chân tường tự do trên mặt bằng: hai đầu nối với tường khác thì kéo dài nửa bề dày cho kín góc.
+fn free_poly(all: &[FreeWall], i: usize) -> Vec<P2> {
+    let (w, f) = (&all[i], all[i].face());
+    let ext = |p: [i64; 2]| all.iter().enumerate()
+        .filter(|(k, o)| *k != i && [o.a, o.b].iter().any(|q| (q[0] - p[0]).abs().max((q[1] - p[1]).abs()) <= 2))
+        .map(|(_, o)| o.thick as f64 / 2.0).fold(0.0, f64::max);
+    let (lo, hi, t) = (-ext(w.a), f.len + ext(w.b), w.thick as f64);
+    [(lo, 0.0), (hi, 0.0), (hi, t), (lo, t)].map(|(s, k)| [f.a[0] + f.u[0] * s - f.n[0] * k, f.a[1] + f.u[1] * s - f.n[1] * k]).to_vec()
+}
+
+/// Khối tường đứng trong lòng một phòng: tường bao của phòng con, hoặc tường tự do.
+struct Block {
+    poly: Vec<P2>,
+    h: i64,
+    thick: f64,
+    openings: Vec<(P2, P2, i64, i64)>,
+}
+
+/// Một mặt tường nhìn từ trong phòng, chỉ gồm những đoạn không bị phòng con hay tường khác che.
+struct Face {
+    wall: Wall,
+    h: i64,
+    spans: Vec<(f64, f64)>,
+    holes: Vec<Hole>,
+}
+
+/// Chỉ số phòng con trực tiếp của phòng `r`.
+fn children(rooms: &[Room], r: usize) -> Vec<usize> {
+    let inside: Vec<usize> = (0..rooms.len()).filter(|c| *c != r && rooms[r].holds(&rooms[*c])).collect();
+    inside.iter().copied().filter(|c| !inside.iter().any(|m| m != c && rooms[*m].holds(&rooms[*c]))).collect()
+}
+
+fn blocks(rooms: &[Room], free: &[FreeWall], r: usize) -> Vec<Block> {
+    let ends = |w: &Wall, o: &Opening| {
+        let p = |t: i64| [w.a[0] + w.u[0] * t as f64, w.a[1] + w.u[1] * t as f64];
+        (p(o.at), p(o.at + o.w), o.h, o.sill)
+    };
+    let mut out: Vec<Block> = children(rooms, r).into_iter().map(|c| {
+        let (room, w) = (&rooms[c], rooms[c].walls());
+        Block { poly: room.shifted(-room.thick as f64), h: i64::MAX, thick: room.thick as f64, openings: room.openings.iter().filter_map(|o| Some(ends(w.get(o.wall)?, o))).collect() }
+    }).collect();
+    let me = rooms[r].poly();
+    out.extend((0..free.len()).filter(|i| net_area(&me, Some(&free_poly(free, *i)), &[]) > 1.0).map(|i| {
+        let f = free[i].face();
+        Block { poly: free_poly(free, i), h: free[i].h, thick: free[i].thick as f64, openings: free[i].openings.iter().map(|o| ends(&f, o)).collect() }
+    }));
+    out
+}
+
+/// Mọi mặt tường của phòng: tường bao và các khối tường đứng bên trong.
+fn faces(rooms: &[Room], r: usize, blocks: &[Block]) -> Vec<Face> {
+    let me = rooms[r].poly();
+    // Dời vào phòng 1 mm rồi xét từng đoạn giữa các giao điểm.
+    let spans = |w: &Wall, skip: usize| -> Vec<(f64, f64)> {
+        let o = [w.a[0] + w.n[0], w.a[1] + w.n[1]];
+        let mut cuts = vec![0.0, w.len];
+        for p in std::iter::once(&me).chain(blocks.iter().map(|b| &b.poly)) {
+            for i in 0..p.len() {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let side = |q: P2| (q[0] - o[0]) * w.n[0] + (q[1] - o[1]) * w.n[1];
+                let along = |q: P2| (q[0] - o[0]) * w.u[0] + (q[1] - o[1]) * w.u[1];
+                // Xét cả lát 1 mm phía sau mặt tường để thấy chỗ hai tường áp phẳng vào nhau.
+                for k in [0.0, 2.0] {
+                    let (sa, sb) = (side(a) + k, side(b) + k);
+                    if (sa > 0.0) != (sb > 0.0) {
+                        cuts.push((along(a) + (along(b) - along(a)) * sa / (sa - sb)).clamp(0.0, w.len));
+                    }
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for c in cuts.windows(2).filter(|c| c[1] - c[0] > 0.01) {
+            let m = (c[0] + c[1]) / 2.0;
+            let p = [o[0] + w.u[0] * m, o[1] + w.u[1] * m];
+            let behind = [p[0] - 2.0 * w.n[0], p[1] - 2.0 * w.n[1]];
+            // Che khuất, hoặc trùng với mặt của tường đứng trước trong danh sách (đã tính ở đó).
+            let hidden = |(k, b): (usize, &Block)| k != skip && (poly_contains(&b.poly, p) || skip != usize::MAX && k < skip && poly_contains(&b.poly, behind));
+            if poly_contains(&me, p) && !blocks.iter().enumerate().any(hidden) {
+                match out.last_mut() {
+                    Some(l) if (l.1 - c[0]).abs() < 0.01 => l.1 = c[1],
+                    _ => out.push((c[0], c[1])),
+                }
+            }
+        }
+        out
+    };
+    let mut out: Vec<Face> = rooms[r].walls().into_iter().enumerate()
+        .map(|(i, wall)| Face { spans: spans(&wall, usize::MAX), h: i64::MAX, holes: holes(rooms, r, i), wall }).collect();
+    for (k, b) in blocks.iter().enumerate() {
+        let n = b.poly.len();
+        let turn: f64 = (0..n).map(|i| b.poly[i][0] * b.poly[(i + 1) % n][1] - b.poly[(i + 1) % n][0] * b.poly[i][1]).sum::<f64>().signum();
+        for i in 0..n {
+            let (a, q) = (b.poly[i], b.poly[(i + 1) % n]);
+            let len = (q[0] - a[0]).hypot(q[1] - a[1]).max(1.0);
+            let u = [(q[0] - a[0]) / len, (q[1] - a[1]) / len];
+            let wall = Wall { a, u, n: [u[1] * turn, -u[0] * turn], len };
+            let s = |p: &P2| (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+            let gap = |p: &P2| ((p[0] - a[0]) * wall.n[0] + (p[1] - a[1]) * wall.n[1]).abs();
+            // Cửa khoét suốt bề dày nên hiện ở cả hai mặt; hai đầu tường thì không.
+            let holes = b.openings.iter().filter(|(p, q, ..)| (s(p) - s(q)).abs() > 1.0 && (gap(p) - gap(q)).abs() < 1.0 && gap(p) <= b.thick + 2.0)
+                .map(|(p, q, h, sill)| Hole { at: s(p).min(s(q)), w: (s(p) - s(q)).abs(), h: *h, sill: *sill }).collect::<Vec<_>>();
+            out.push(Face { spans: spans(&wall, k), h: b.h, holes, wall });
+        }
+    }
+    out
+}
+
+/// Khối lượng hoàn thiện của một phòng.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoomSize {
+    /// Diện tích sàn lọt lòng, đã trừ phòng con và chân tường bên trong.
     pub area: Decimal,
     pub perimeter: Decimal,
-    /// Diện tích tường đã trừ cửa.
+    /// Diện tích tường tới mép dưới trần, đã trừ cửa.
     pub wall: Decimal,
     /// Len chân tường: chu vi trừ các cửa chạm sàn.
     pub skirt: Decimal,
+    /// Diện tích trần khai triển: mặt phẳng, thành đứng và phần khe hắt chồng lên nhau.
+    pub ceiling: Decimal,
+    /// Chiều dài đèn hắt theo mép giật cấp.
+    pub led: Decimal,
 }
 
-/// Cửa trên một mặt tường, gồm cả cửa khai ở phòng bên kia của cùng bức tường.
+/// Cửa trên một mặt tường, gồm cả cửa khai ở phòng bên kia của cùng bức tường,
+/// hoặc ở phòng lớn bao ngoài khi hai phòng chung mặt tường.
 fn holes(rooms: &[Room], r: usize, wall: usize) -> Vec<Hole> {
     let own = rooms[r].openings.iter().filter(|o| o.wall == wall).map(|o| Hole { at: o.at as f64, w: o.w as f64, h: o.h, sill: o.sill });
     let mut out: Vec<Hole> = own.collect();
@@ -225,12 +497,10 @@ fn holes(rooms: &[Room], r: usize, wall: usize) -> Vec<Hole> {
         let ow = other.walls();
         for o in &other.openings {
             let Some(w) = ow.get(o.wall) else { continue };
-            // Hai mặt tường quay lưng vào nhau và cách nhau đúng một bề dày tường.
-            if w.n[0] * me.n[0] + w.n[1] * me.n[1] > -0.999 {
-                continue;
-            }
             let gap = (w.a[0] - me.a[0]) * -me.n[0] + (w.a[1] - me.a[1]) * -me.n[1];
-            if !(-2.0..=MAX_SHARED_WALL).contains(&gap) {
+            // Quay lưng vào nhau và cách nhau một bề dày tường, hoặc cùng một mặt tường.
+            let dot = w.n[0] * me.n[0] + w.n[1] * me.n[1];
+            if !(dot < -0.999 && (-2.0..=MAX_SHARED_WALL).contains(&gap) || dot > 0.999 && gap.abs() <= 2.0 && (other.holds(&rooms[r]) || rooms[r].holds(other))) {
                 continue;
             }
             let s = |t: f64| (w.a[0] + w.u[0] * t - me.a[0]) * me.u[0] + (w.a[1] + w.u[1] * t - me.a[1]) * me.u[1];
@@ -244,30 +514,46 @@ fn holes(rooms: &[Room], r: usize, wall: usize) -> Vec<Hole> {
     out
 }
 
-pub fn room_size(rooms: &[Room], r: usize) -> RoomSize {
+/// Phần khe hắt sáng mà viền trần đua ra khỏi thành đứng.
+const COVE: i64 = 120;
+
+pub fn room_size(rooms: &[Room], free: &[FreeWall], r: usize) -> RoomSize {
     let room = &rooms[r];
     let mm = |v: f64| Decimal::from_f64(v.round()).unwrap_or_default();
-    let (mut per, mut wall, mut skirt) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
-    for (i, w) in room.walls().iter().enumerate() {
-        let len = mm(w.len);
-        per += len;
-        skirt += len;
-        wall += len * Decimal::from(room.h);
-        for o in holes(rooms, r, i) {
-            let ow = mm(o.w);
-            wall -= ow * Decimal::from((o.sill + o.h).min(room.h) - o.sill.min(room.h));
-            if o.sill == 0 {
-                skirt -= ow;
+    let blocks = blocks(rooms, free, r);
+    let (mut wall, mut skirt) = (Decimal::ZERO, Decimal::ZERO);
+    for f in faces(rooms, r, &blocks) {
+        let top = f.h.min(room.low());
+        for (a, b) in &f.spans {
+            skirt += mm(b - a);
+            wall += mm(b - a) * Decimal::from(top);
+            for o in &f.holes {
+                let w = mm((o.at + o.w).min(*b) - o.at.max(*a)).max(Decimal::ZERO);
+                wall -= w * Decimal::from((o.sill + o.h).min(top) - o.sill.min(top));
+                if o.sill == 0 {
+                    skirt -= w;
+                }
             }
         }
     }
-    let k = Decimal::ONE_THOUSAND;
-    RoomSize {
-        area: round_half_up(Decimal::from(room.area2().abs()) / Decimal::from(2_000_000), 2),
-        perimeter: round_half_up(per / k, 2),
-        wall: round_half_up((wall / k / k).max(Decimal::ZERO), 2),
-        skirt: round_half_up((skirt / k).max(Decimal::ZERO), 2),
+    let me = room.poly();
+    let net = |tall: bool| {
+        let cuts: Vec<&[P2]> = blocks.iter().filter(|b| !tall || b.h >= room.low()).map(|b| b.poly.as_slice()).collect();
+        if cuts.is_empty() { Decimal::from(room.area2().abs()) / Decimal::TWO } else { mm(net_area(&me, None, &cuts)) }
+    };
+    let (mut ceiling, mut led) = (net(true), Decimal::ZERO);
+    if let Some(edge) = room.tray() {
+        // Có khe hắt: thành đứng lùi vào sau mép viền, phần trần trên và viền dưới chồng lên nhau.
+        let face = if room.ceil.led { room.inset((room.ceil.border - COVE).max(1)).unwrap_or_else(|| edge.clone()) } else { edge.clone() };
+        ceiling += mm(poly_area(&face) - poly_area(&edge)) + mm(poly_len(&face)) * Decimal::from(room.ceil.drop);
+        if room.ceil.led {
+            led = mm(poly_len(&edge));
+        }
     }
+    let k = Decimal::ONE_THOUSAND;
+    let m2 = |v: Decimal| round_half_up((v / k / k).max(Decimal::ZERO), 2);
+    let m = |v: Decimal| round_half_up((v / k).max(Decimal::ZERO), 2);
+    RoomSize { area: m2(net(false)), perimeter: m(room.walls().iter().map(|w| mm(w.len)).sum()), wall: m2(wall), skirt: m(skirt), ceiling: m2(ceiling), led: m(led) }
 }
 
 /// Kiểm tra bản thiết kế giao diện gửi lên trước khi lưu.
@@ -279,9 +565,14 @@ pub fn check(d: &mut Design) -> Res {
     for s in [&mut c.name, &mut c.phone, &mut c.email, &mut c.address, &mut c.tax_code] {
         clean(s, 300);
     }
-    if d.rooms.len() > 60 || d.objects.len() > 1_500 {
-        return Err("Mỗi thiết kế tối đa 60 phòng và 1.500 đồ vật".into());
+    if d.rooms.len() > 60 || d.objects.len() > 1_500 || d.walls.len() > 300 {
+        return Err("Mỗi thiết kế tối đa 60 phòng, 300 đoạn tường tự do và 1.500 đồ vật".into());
     }
+    let paint = |c: &mut String| {
+        if !(c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())) {
+            *c = "#f2efe9".into();
+        }
+    };
     let size = |v: i64, what: &str| if (1..=MAX_MM).contains(&v) { Ok(()) } else { Err(format!("{what} phải từ 1 đến {MAX_MM} mm")) };
     for r in &mut d.rooms {
         clean(&mut r.name, 100);
@@ -294,13 +585,30 @@ pub fn check(d: &mut Design) -> Res {
         if !(1_000..=12_000).contains(&r.h) || !(30..=600).contains(&r.thick) {
             return Err(format!("Phòng “{}”: trần cao 1.000–12.000 mm, tường dày 30–600 mm", r.name));
         }
-        let hex = r.wall.len() == 7 && r.wall.starts_with('#') && r.wall[1..].bytes().all(|b| b.is_ascii_hexdigit());
-        if !hex {
-            r.wall = "#f2efe9".into();
+        if r.ceil.drop != 0 && (!(20..=1_000).contains(&r.ceil.drop) || r.low() < 1_000 || !(150..=5_000).contains(&r.ceil.border)) {
+            return Err(format!("Phòng “{}”: trần giật cấp hạ 20–1.000 mm, viền rộng 150–5.000 mm", r.name));
         }
+        paint(&mut r.wall);
         for o in &r.openings {
             if o.wall >= r.pts.len() || o.at < -MAX_MM || o.at > MAX_MM * 2 || !(0..=MAX_MM).contains(&o.sill) {
                 return Err(format!("Cửa trong “{}” đặt sai vị trí", r.name));
+            }
+            size(o.w, "Bề rộng cửa")?;
+            size(o.h, "Chiều cao cửa")?;
+        }
+    }
+    for w in &mut d.walls {
+        if [w.a, w.b].iter().flatten().any(|v| v.abs() > MAX_POS as i64) || w.a == w.b {
+            return Err("Tường tự do đặt sai vị trí".into());
+        }
+        size(w.h, "Chiều cao tường")?;
+        if !(30..=600).contains(&w.thick) {
+            return Err("Tường tự do dày từ 30 đến 600 mm".into());
+        }
+        paint(&mut w.wall);
+        for o in &w.openings {
+            if o.wall != 0 || o.at < -MAX_MM || o.at > MAX_MM * 2 || !(0..=MAX_MM).contains(&o.sill) {
+                return Err("Cửa trên tường tự do đặt sai vị trí".into());
             }
             size(o.w, "Bề rộng cửa")?;
             size(o.h, "Chiều cao cửa")?;
@@ -327,7 +635,8 @@ pub fn check(d: &mut Design) -> Res {
             return Err(format!("Không có mẫu “{}” trong thư viện", o.kind));
         }
     }
-    let mut ids: Vec<u32> = d.rooms.iter().flat_map(|r| std::iter::once(r.id).chain(r.openings.iter().map(|o| o.id))).chain(d.objects.iter().map(|o| o.id)).collect();
+    let mut ids: Vec<u32> = d.rooms.iter().flat_map(|r| std::iter::once(r.id).chain(r.openings.iter().map(|o| o.id))).chain(d.objects.iter().map(|o| o.id))
+        .chain(d.walls.iter().flat_map(|w| std::iter::once(w.id).chain(w.openings.iter().map(|o| o.id)))).collect();
     ids.sort();
     if ids.windows(2).any(|w| w[0] == w[1]) {
         return Err("Dữ liệu thiết kế bị trùng mã, hãy tải lại trang".into());
@@ -448,6 +757,8 @@ fn self_crossing(p: &[[i64; 2]]) -> bool {
 fn same_materials(a: &Spec, b: &Spec) -> bool {
     (a.shape, &a.carcass, &a.front, &a.back, &a.edge, &a.front_edge) == (b.shape, &b.carcass, &b.front, &b.back, &b.edge, &b.front_edge)
         && (&a.hinge, &a.slide, &a.handle, &a.leg, &a.parts, &a.extras) == (&b.hinge, &b.slide, &b.handle, &b.leg, &b.parts, &b.extras)
+        // Cánh lùa và cánh mở là hai loại tủ khác giá.
+        && a.slides() == b.slides() && (!a.slides() || (&a.slider, &a.track) == (&b.slider, &b.track))
 }
 
 /// Hạng mục báo giá của một sản phẩm đã đặt. Đơn giá lấy theo bảng giá hiện hành.
@@ -468,7 +779,7 @@ pub fn item_of(o: &Object, lib: &Library) -> Option<Item> {
         let glass = lib.book.board(&i.spec.front).is_some_and(|b| b.by_area);
         let front = scene::finish_name(&o.color).filter(|_| !i.spec.front.is_empty() && !glass);
         let colors: Vec<String> = match i.spec.shape {
-            Shape::Box => [front.map(|c| format!("cánh {}", c.to_lowercase())), scene::finish_name(&o.color2).map(|c| format!("thùng {}", c.to_lowercase()))].into_iter().flatten().collect(),
+            Shape::Box | Shape::Corner => [front.map(|c| format!("cánh {}", c.to_lowercase())), scene::finish_name(&o.color2).map(|c| format!("thùng {}", c.to_lowercase()))].into_iter().flatten().collect(),
             _ => front.map(|c| c.to_lowercase()).into_iter().collect(),
         };
         let code = |c: &String| if scene::finish_name(c).is_some() { c.clone() } else { String::new() };
@@ -488,12 +799,24 @@ pub struct RoomItems {
 }
 
 pub const STONE: &str = "mat-da";
-/// (ô chọn, sản phẩm trong bảng giá)
-pub const FINISHING: [(&str, &str); 4] = [("floor", "san-go"), ("skirt", "len-chan"), ("ceiling", "tran"), ("paint", "son-tuong")];
 
+/// Hạng mục hoàn thiện của một phòng: (mã ô chọn, sản phẩm trong bảng giá, khối lượng).
+fn finishing(d: &Design, n: usize) -> Vec<(&'static str, &'static str, Decimal)> {
+    let (r, s) = (&d.rooms[n], room_size(&d.rooms, &d.walls, n));
+    let f = &r.finish;
+    let step = r.tray().is_some();
+    [
+        (f.floor, "floor", "san-go", s.area), (f.skirt, "skirt", "len-chan", s.skirt),
+        // Mã riêng cho trần giật cấp để đổi kiểu trần thì dòng cũ bị thay, không giữ đơn giá cũ.
+        (f.ceiling && !step, "ceiling", "tran", s.ceiling), (f.ceiling && step, "tray", "tran-gc", s.ceiling), (f.ceiling && step, "led", "led-tran", s.led),
+        (f.paint, "paint", "son-tuong", s.wall),
+    ].into_iter().filter(|x| x.0 && !x.3.is_zero()).map(|(_, key, pid, qty)| (key, pid, qty)).collect()
+}
+
+/// Phòng nhỏ nhất chứa vật, để đồ đặt trong phòng con không tính cho phòng bao ngoài.
 fn room_of(d: &Design, o: &Object) -> Option<usize> {
     let p = [o.x, o.y];
-    d.rooms.iter().position(|r| r.contains(p)).or_else(|| {
+    (0..d.rooms.len()).filter(|i| d.rooms[*i].contains(p)).min_by_key(|i| d.rooms[*i].area2().abs()).or_else(|| {
         let near = d.rooms.iter().enumerate().map(|(i, r)| (i, r.edge_dist(p))).min_by(|a, b| a.1.total_cmp(&b.1))?;
         (near.1 <= 600.0).then_some(near.0)
     })
@@ -518,7 +841,8 @@ pub fn items(d: &Design, lib: &Library) -> Vec<RoomItems> {
         }
         if o.stone {
             let e = stone.entry(at).or_default();
-            e.0 += o.w;
+            // Tủ góc: hai cạnh tường, phần góc chung chỉ tính một lần.
+            e.0 += o.arm().map_or(o.w, |a| o.w + o.d - a);
             e.1.push(format!("s{}", o.id));
         }
     }
@@ -530,11 +854,8 @@ pub fn items(d: &Design, lib: &Library) -> Vec<RoomItems> {
         out[at].items.extend(direct(STONE, Decimal::from(w) / Decimal::ONE_THOUSAND, src));
     }
     for (n, r) in d.rooms.iter().enumerate() {
-        let (s, f) = (room_size(&d.rooms, n), &r.finish);
-        for ((key, pid), (on, qty)) in FINISHING.iter().zip([(f.floor, s.area), (f.skirt, s.skirt), (f.ceiling, s.area), (f.paint, s.wall)]) {
-            if on && !qty.is_zero() {
-                out[n].items.extend(direct(pid, qty, vec![format!("r{}.{key}", r.id)]));
-            }
+        for (key, pid, qty) in finishing(d, n) {
+            out[n].items.extend(direct(pid, qty, vec![format!("r{}.{key}", r.id)]));
         }
     }
     out.retain(|r| !r.items.is_empty());
@@ -664,6 +985,13 @@ pub struct Warning {
 pub fn warnings(d: &Design) -> Vec<Warning> {
     let mut out = Vec::new();
     let mut warn = |ids: &[u32], text: String| out.push(Warning { ids: ids.to_vec(), text });
+    // Tính một lần cho mỗi phòng.
+    let trays: Vec<_> = d.rooms.iter().map(Room::tray).collect();
+    let inner: Vec<(Vec<Block>, Vec<Face>)> = (0..d.rooms.len()).map(|n| {
+        let b = blocks(&d.rooms, &d.walls, n);
+        let f = faces(&d.rooms, n, &b);
+        (b, f)
+    }).collect();
     let near = |a: &Object, b: &Object| (a.x - b.x).hypot(a.y - b.y) < ((a.w + a.d + b.w + b.d) as f64);
     for o in &d.objects {
         let solid = o.kind == PRODUCT || !scene::is_soft(&o.kind);
@@ -674,23 +1002,36 @@ pub fn warnings(d: &Design) -> Vec<Warning> {
         let r = &d.rooms[n];
         if o.kind == PRODUCT && o.top() > r.h {
             warn(&[o.id], format!("{} cao hơn trần {} mm", o.label(), o.top() - r.h));
+        } else if o.kind == PRODUCT && o.top() > r.low() && trays[n].as_ref().is_some_and(|t| o.feet(1.0).iter().flatten().any(|c| !poly_contains(t, *c))) {
+            warn(&[o.id], format!("{} cao hơn viền trần giật cấp {} mm: hạ chiều cao tủ, đổi viền trần hoặc khoét trần", o.label(), o.top() - r.low()));
         }
         if o.kind == PRODUCT {
-            let through = o.corners(0.0).iter().filter(|c| !r.contains(**c)).map(|c| r.edge_dist(*c)).fold(0.0, f64::max);
+            let feet = o.feet(0.0);
+            let through = feet.iter().flatten().filter(|c| !r.contains(**c)).map(|c| r.edge_dist(*c)).fold(0.0, f64::max);
+            // Lấn vào phòng con hoặc tường tự do đứng trong phòng.
+            let through = inner[n].0.iter().filter(|b| o.z < b.h).fold(through, |m, b| {
+                let poke = feet.iter().flatten().filter(|c| poly_contains(&b.poly, **c)).map(|c| poly_dist(&b.poly, *c));
+                let wrap = b.poly.iter().flat_map(|v| feet.iter().filter(|f| poly_contains(*f, *v)).map(|f| poly_dist(f, *v)));
+                poke.chain(wrap).fold(m, f64::max)
+            });
             if through > 5.0 {
                 warn(&[o.id], format!("{} xuyên tường {} mm", o.label(), through.round()));
+            } else if inner[n].0.iter().any(|b| o.z < b.h && feet.iter().any(|f| net_area(f, Some(&b.poly), &[]) > 6.0 * (o.w + o.d) as f64)) {
+                // Tường mỏng cắt ngang giữa tủ: không góc nào nằm trong tường.
+                warn(&[o.id], format!("{} nằm đè lên tường ngăn", o.label()));
             }
             // Cửa bị tủ che.
-            let body = o.corners(5.0);
-            for (k, w) in r.walls().iter().enumerate() {
-                for hole in holes(&d.rooms, n, k) {
+            let body = o.feet(5.0);
+            for f in &inner[n].1 {
+                let w = &f.wall;
+                for hole in &f.holes {
                     if o.z >= hole.sill + hole.h - 20 || o.top() <= hole.sill + 20 {
                         continue;
                     }
                     let reach = if hole.sill == 0 { 600.0 } else { 60.0 };
                     let p = |t: f64, m: f64| [w.a[0] + w.u[0] * t + w.n[0] * m, w.a[1] + w.u[1] * t + w.n[1] * m];
                     let zone = [p(hole.at + 10.0, 1.0), p(hole.at + hole.w - 10.0, 1.0), p(hole.at + hole.w - 10.0, reach), p(hole.at + 10.0, reach)];
-                    if overlap(&body, &zone) {
+                    if body.iter().any(|b| overlap(b, &zone)) {
                         warn(&[o.id], format!("{} {}", o.label(), if hole.sill == 0 { "chắn lối cửa đi" } else { "che cửa sổ" }));
                     }
                 }
@@ -700,28 +1041,48 @@ pub fn warnings(d: &Design) -> Vec<Warning> {
             if o.kind == PRODUCT && scene::is_point(&b.kind) && near(o, b) && b.z + b.h > o.z && b.z < o.top() {
                 // Điểm chờ nằm sát tường nên nới vùng xét ra sau lưng tủ.
                 let tip = Object { d: b.d + 60, ..b.clone() };
-                if overlap(&o.corners(3.0), &tip.corners(0.0)) {
+                if o.hits(&tip, 2.0) {
                     warn(&[o.id, b.id], format!("{} nằm sau {}: cần khoét hậu hoặc dời điểm chờ", b.label(), o.label()));
                 }
             }
             let pair = solid && b.id > o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && (o.kind == PRODUCT || b.kind == PRODUCT);
-            if pair && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2 && overlap(&o.corners(1.5), &b.corners(1.5)) {
+            if pair && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2 && o.hits(b, 1.5) {
                 warn(&[o.id, b.id], format!("{} chồng lên {}", o.label(), b.label()));
             }
         }
     }
-    for r in &d.rooms {
+    for (n, r) in d.rooms.iter().enumerate() {
+        if r.ceil.drop > 0 && trays[n].is_none() {
+            warn(&[r.id], format!("Viền trần giật cấp của {} rộng quá nửa phòng nên đang tính như trần phẳng", r.name));
+        } else if trays[n].is_some() && inner[n].0.iter().any(|b| b.h >= r.low()) {
+            warn(&[r.id], format!("{} có phòng hoặc tường bên trong: viền trần giật cấp chỉ tính theo tường bao ngoài", r.name));
+        }
+        for q in &d.rooms[n + 1..] {
+            if !r.holds(q) && !q.holds(r) && net_area(&r.poly(), Some(&q.poly()), &[]) > 20_000.0 {
+                warn(&[r.id, q.id], format!("{} và {} chồng lên nhau nên diện tích bị tính hai lần", r.name, q.name));
+            }
+        }
         let walls = r.walls();
         for o in &r.openings {
             if o.at < 0 || (o.at + o.w) as f64 > walls[o.wall].len + 1.0 {
                 warn(&[o.id], format!("{} trong {} rộng quá bức tường", o.kind.label(), r.name));
             }
-            if o.sill + o.h > r.h {
-                warn(&[o.id], format!("{} trong {} cao hơn trần", o.kind.label(), r.name));
+            if o.sill + o.h > r.low() {
+                warn(&[o.id], format!("{} trong {} cao hơn {}", o.kind.label(), r.name, if o.sill + o.h > r.h { "trần" } else { "viền trần giật cấp" }));
             }
         }
         if self_crossing(&r.pts) {
             warn(&[r.id], format!("Tường của {} cắt chéo nhau nên diện tích chưa đúng", r.name));
+        }
+    }
+    for w in &d.walls {
+        for o in &w.openings {
+            if o.at < 0 || (o.at + o.w) as f64 > w.face().len + 1.0 {
+                warn(&[o.id], format!("{} trên tường tự do rộng quá bức tường", o.kind.label()));
+            }
+            if o.sill + o.h > w.h {
+                warn(&[o.id], format!("{} trên tường tự do cao hơn tường", o.kind.label()));
+            }
         }
     }
     out
@@ -753,16 +1114,23 @@ pub fn info(d: &Design, lib: &Library, set: &Settings) -> Value {
         }).collect();
         lines.push(json!({ "room": s.name, "sum": fmt_money(c.sections[&s.id]), "rows": rows }));
     }
+    let mut area = Decimal::ZERO;
     let rooms: serde_json::Map<String, Value> = d.rooms.iter().enumerate().map(|(n, r)| {
-        let s = room_size(&d.rooms, n);
+        let s = room_size(&d.rooms, &d.walls, n);
+        area += s.area;
         let f = |v: Decimal| fmt_fixed(v, 2);
-        (r.id.to_string(), json!({ "area": f(s.area), "perimeter": f(s.perimeter), "wall": f(s.wall), "skirt": f(s.skirt) }))
+        (r.id.to_string(), json!({ "area": f(s.area), "perimeter": f(s.perimeter), "wall": f(s.wall), "skirt": f(s.skirt), "ceiling": f(s.ceiling), "led": f(s.led) }))
     }).collect();
-    let area: Decimal = (0..d.rooms.len()).map(|n| room_size(&d.rooms, n).area).sum();
-    let missing_stone = d.objects.iter().any(|o| o.stone && !o.skip) && !lib.products.iter().any(|p| p.id == STONE);
+    let has = |id: &str| lib.products.iter().any(|p| p.id == id);
+    let missing_stone = d.objects.iter().any(|o| o.stone && !o.skip) && !has(STONE);
+    let missing: std::collections::BTreeSet<&str> = (0..d.rooms.len()).flat_map(|n| finishing(d, n)).map(|f| f.1).filter(|id| !has(id)).collect();
     let mut warns = warnings(d);
     if missing_stone {
         warns.push(Warning { ids: vec![], text: "Bảng giá không còn mục “Mặt đá bếp” nên mặt đá chưa được tính tiền".into() });
+    }
+    for id in missing {
+        let name = crate::seed::library().products.into_iter().find(|p| p.id == id).map_or(id.into(), |p| p.name);
+        warns.push(Warning { ids: vec![], text: format!("Bảng giá không còn mục “{name}” nên phần này chưa vào báo giá") });
     }
     json!({ "rooms": rooms, "objects": objects, "lines": lines, "subtotal": fmt_money(c.subtotal), "area": fmt_fixed(area, 2), "warnings": warns, "margin": c.margin().map(fmt_dec) })
 }
@@ -779,7 +1147,7 @@ pub fn sample(lib: &Library) -> Design {
         d.rooms.push(Room {
             id: rid, name: name.into(), pts: vec![[x, y], [x + w, y], [x + w, y + l], [x, y + l]], h: 2700, thick: 100, floor: floor.into(), wall: wall.into(),
             openings: doors.iter().map(|&(kind, wall, at, w, h, sill)| Opening { id: next(), kind, wall, at, w, h, sill, flip: false, out: false }).collect(),
-            finish: Finish::default(),
+            finish: Finish::default(), ceil: Ceil::default(),
         });
     };
     use OpeningKind::*;
@@ -788,6 +1156,7 @@ pub fn sample(lib: &Library) -> Design {
     room("Phòng ngủ Master", (0, 3900, 3600, 3400), "go-soi", "#e9e4da", &[(Door, 0, 2600, 800, 2150, 0), (Window, 3, 900, 1600, 1400, 900)]);
     room("Phòng ngủ 2", (3700, 3900, 3300, 3400), "go-soi", "#dfe5e1", &[(Door, 0, 100, 800, 2150, 0), (Window, 2, 1000, 1400, 1400, 900)]);
     room("Vệ sinh", (7100, 0, 1900, 2600), "gach-xam", "#e3e6e6", &[(Door, 3, 150, 700, 2100, 0)]);
+    d.rooms[0].ceil = Ceil { drop: 150, border: 450, led: true };
     let mut oid = 100;
     // (mã, tâm x, tâm y, góc quay, cao độ, dài, sâu, cao, màu cánh)
     let mut put = |kind: &str, x: f64, y: f64, rot: f64, z: Option<i64>, size: Option<[i64; 3]>, color: &str| {
@@ -827,7 +1196,7 @@ pub fn sample(lib: &Library) -> Design {
     put("giuong", 2575.0, 5450.0, 90.0, None, None, "oc-cho");
     put("tab", 3400.0, 6500.0, 90.0, None, None, "oc-cho");
     put("rem", 70.0, 5600.0, 270.0, None, Some([2200, 140, 2600]), "");
-    put("tu-ao", 6700.0, 6300.0, 90.0, None, Some([2000, 600, 2400]), "xanh-bac");
+    put("tu-ao-lua", 6675.0, 6300.0, 90.0, None, Some([2000, 650, 2400]), "xanh-bac");
     put("giuong-12", 4750.0, 6275.0, 180.0, None, None, "tan-bi");
     put("ban", 6300.0, 4200.0, 0.0, None, None, "tan-bi");
     put("ghe-xoay", 6300.0, 4750.0, 180.0, None, None, "");

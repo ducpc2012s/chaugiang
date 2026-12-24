@@ -138,7 +138,8 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         "boards": named(lib.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
         "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),
         "edges": named(lib.book.edges.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
-        "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle),
+        "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
+        "cornerHinge": crate::edit::CORNER_HINGE,
         "company": set.company.name,
     })))
 }

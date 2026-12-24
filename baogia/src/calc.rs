@@ -19,6 +19,12 @@ const DRAWER_BOX_H: i64 = 150;
 const INNER_FRONT_H: i64 = 180;
 /// Hai bên ray bi chiếm khoảng 13 mm mỗi bên.
 const SLIDE_CLEARANCE: i64 = 26;
+/// Cánh lùa: hai cánh kề nhau chồng mép bấy nhiêu khi đóng.
+const LUA_OVERLAP: i64 = 40;
+/// Vùng ray phía trước = hai lớp cánh + khe: 10 mặt trước, 16 giữa hai cánh, 20 tới đồ bên trong.
+const LUA_GAPS: [i64; 3] = [10, 16, 20];
+/// Ray trên, ray dưới và khe nâng cánh chiếm chiều cao lọt lòng.
+const LUA_TRACK: i64 = 40;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
@@ -32,6 +38,8 @@ pub struct Part {
     pub edge_w: i64,
     /// Mặt ngoài (cánh, hồi…) lấy màu cánh; còn lại lấy màu thùng.
     pub front: bool,
+    /// Tấm chữ L: phần khoét ở một góc, đo theo chiều dài và chiều rộng. Hai cạnh khoét được dán nẹp.
+    pub notch: [i64; 2],
 }
 
 impl Part {
@@ -39,7 +47,15 @@ impl Part {
         self.l * self.w * self.qty
     }
     pub fn edge_mm(&self) -> i64 {
-        (self.l * self.edge_l + self.w * self.edge_w) * self.qty
+        (self.l * self.edge_l + self.w * self.edge_w + self.notch[0] + self.notch[1]) * self.qty
+    }
+    /// Cạnh dán nẹp, ghi cho thợ.
+    pub fn edge_note(&self) -> String {
+        match (self.edge_mm(), self.notch) {
+            (0, _) => "—".into(),
+            (_, [0, 0]) => format!("{} dài, {} ngắn", self.edge_l, self.edge_w),
+            _ => "2 cạnh khoét".into(),
+        }
     }
 }
 
@@ -58,6 +74,10 @@ pub enum Motion {
     Swing(i64, bool),
     /// Ngăn kéo trượt ra phía trước.
     Slide(i64),
+    /// Cánh lùa trượt ngang.
+    Shift(i64),
+    /// Cánh thứ hai của tủ góc: gập tại `1` vào cánh thứ nhất có bản lề ở `0`.
+    Fold(i64, i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,12 +138,35 @@ impl Exploded {
             self.warn(format!("{name}: kích thước tính ra {l}×{w} mm, hãy xem lại kích thước và số khoang"));
             return;
         }
-        let p = Part { name: name.into(), board: board.into(), l, w, qty, edge: edge.into(), edge_l, edge_w, front };
-        match self.parts.iter_mut().find(|q| {
-            (q.l, q.w, q.edge_l, q.edge_w, q.front) == (l, w, edge_l, edge_w, front) && q.name == name && q.board == board && q.edge == edge
-        }) {
-            Some(q) => q.qty += qty,
+        self.add(Part { name: name.into(), board: board.into(), l, w, qty, edge: edge.into(), edge_l, edge_w, front, notch: [0, 0] });
+    }
+    /// Chi tiết giống hệt nhau thì cộng dồn số lượng.
+    fn add(&mut self, p: Part) {
+        match self.parts.iter_mut().find(|q| Part { qty: p.qty, ..(**q).clone() } == p) {
+            Some(q) => q.qty += p.qty,
             None => self.parts.push(p),
+        }
+    }
+    /// Tấm nằm ngang hình chữ L: phủ `0..x` × `0..z` tính từ `o`, khoét góc phía trước từ `cx`, `cz`.
+    /// Vừa khổ tấm thì cắt liền một tấm rồi khoét, lớn quá thì ghép hai tấm.
+    #[allow(clippy::too_many_arguments)]
+    fn put_l(&mut self, name: &str, board: &str, t: i64, [x, z]: [i64; 2], [cx, cz]: [i64; 2], edge: &str, o: [i64; 3], book: &PriceBook) {
+        use Axis::*;
+        let along_x = x >= z;
+        let (l, w) = if along_x { (x, z) } else { (z, x) };
+        let max_w = book.board(board).filter(|b| !b.by_area).map_or(i64::MAX, |b| b.sheet_w - 2 * book.rates.trim);
+        let a = if along_x { X } else { Z };
+        let front = [o[0], o[1], o[2] + cz];
+        if w > max_w {
+            self.warn(format!("Tủ góc có cả hai cạnh lớn hơn khổ tấm {max_w} mm nên {} phải ghép hai tấm, cần đố đỡ dưới mối ghép", name.to_lowercase()));
+            self.put(&format!("{name} (tấm chính)"), board, t, x, cz, edge, (0, 0), at(o, X, Z, Role::Carcass));
+            self.put(&format!("{name} (tấm nối)"), board, t, z - cz, cx, edge, (1, 0), at(front, Z, X, Role::Carcass));
+            return;
+        }
+        let notch = if along_x { [x - cx, z - cz] } else { [z - cz, x - cx] };
+        self.add(Part { name: format!("{name}, khoét góc {}×{}", notch[0], notch[1]), board: board.into(), l, w, qty: 1, edge: edge.into(), edge_l: 0, edge_w: 0, front: false, notch });
+        for (o, d) in [(o, [x, t.max(1), cz]), (front, [cx, t.max(1), z - cz])] {
+            self.placed.push(Placed { role: Role::Carcass, board: board.into(), o, d, grain: a, motion: Motion::Fixed });
         }
     }
     /// Thêm một tấm vào bảng cắt và đồng thời đặt nó vào hình 3D.
@@ -181,6 +224,7 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
     let mut x = Exploded::default();
     match s.shape {
         Shape::Box => explode_box(&mut x, s, w, d, h, book),
+        Shape::Corner => explode_corner(&mut x, s, w, d, h, book),
         Shape::Flat => explode_flat(&mut x, s, w, h, book),
         Shape::Bed => explode_bed(&mut x, s, w, d, h, book),
         Shape::Desk => explode_desk(&mut x, s, w, d, h, book),
@@ -305,11 +349,20 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
         return;
     }
     let thick = |id: &str| book.board(id).map_or(0, |b| b.thickness);
-    let n = if s.modules > 0 { s.modules } else { div_ceil(w, MAX_MODULE) };
-    let drawers_m = s.drawer_modules.min(n);
+    // Số cánh lùa; 0 = cánh mở. Hai ray thì phải từ hai cánh trở lên.
+    let lua = if s.slides() && !s.front.is_empty() { s.sliding.max(2) } else { 0 };
+    let n = match (s.modules, lua) {
+        (m, _) if m > 0 => m,
+        (_, 0) => div_ceil(w, MAX_MODULE),
+        // Mỗi cánh che trọn một hoặc vài khoang, để vách ngăn nằm sau chỗ hai cánh chồng nhau.
+        (_, m) => m * div_ceil(w, m * (MAX_MODULE + 20)),
+    };
+    let drawers_m = if lua > 0 { 0 } else { s.drawer_modules.min(n) };
     // Không chọn ván cánh nghĩa là tủ/kệ hở toàn bộ.
-    let open_m = if s.front.is_empty() { n - drawers_m } else { s.open_modules.min(n - drawers_m) };
-    if s.drawer_modules + s.open_modules > n {
+    let open_m = if lua > 0 { 0 } else if s.front.is_empty() { n - drawers_m } else { s.open_modules.min(n - drawers_m) };
+    if lua > 0 && s.drawer_modules + s.open_modules > 0 {
+        x.warn("Tủ cánh lùa không có khoang ngăn kéo ngoài hay khoang hở; muốn có ngăn kéo thì dùng ngăn kéo âm");
+    } else if s.drawer_modules + s.open_modules > n {
         x.warn(format!("Tủ chỉ có {n} khoang, ít hơn số khoang ngăn kéo + khoang hở đã khai"));
     }
     let has_front = n > open_m;
@@ -322,26 +375,24 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
         return;
     }
 
-    let hc = h - s.plinth;
-    let upper = if s.upper_h > 0 && s.upper_h < hc {
-        s.upper_h
-    } else if hc > MAX_BOX_H {
-        (hc - MAX_BOX_H).max(400)
-    } else {
-        0
-    };
-    let tiers: Vec<i64> = if upper > 0 { vec![hc - upper, upper] } else { vec![hc] };
+    let tiers = tiers(s, h);
     let widths = split_even(w, n);
     let starts: Vec<i64> = widths.iter().scan(0, |a, m| { let x = *a; *a += m; Some(x) }).collect();
     let (c, f, e, fe) = (s.carcass.as_str(), s.front.as_str(), s.edge.as_str(), s.front_edge.as_str());
     let band = if s.band_all { (2, 2) } else { (1, 0) };
     let zf = tb + depth; // mặt trước của thùng
-    let level = |n: i64| n * (INNER_FRONT_H + GAP);
+
+    // Các khoang nhận được ngăn kéo âm: (mép trái trong lòng, bề rộng lòng), và mặt trước của đồ bên trong.
+    let mut hosts: Vec<(i64, i64)> = widths.iter().zip(&starts).skip(drawers_m as usize).map(|(mw, x0)| (x0 + t, mw - 2 * t)).collect();
+    let mut inner = depth;
 
     let mut y0 = s.plinth;
     for (ti, &th) in tiers.iter().enumerate() {
         let (lower, last) = (ti == 0, ti + 1 == tiers.len());
-        for (i, (&mw, &x0)) in widths.iter().zip(&starts).enumerate() {
+        if lower && lua > 0 {
+            (hosts, inner) = sliding_body(x, s, [w, d, th], y0, n, lua, book);
+        }
+        for (i, (&mw, &x0)) in widths.iter().zip(&starts).enumerate().take(if lower && lua > 0 { 0 } else { widths.len() }) {
             let i = i as i64;
             let wi = mw - 2 * t;
             let is_drawer = lower && i < drawers_m;
@@ -373,13 +424,7 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
                     x.warn(format!("Khoang cao {th} mm không đủ chỗ cho {in_drawers} ngăn kéo âm"));
                 }
                 let hanging = th > 1700 && s.shelves <= 3 && !is_open;
-                for k in 0..s.shelves {
-                    let y = match (hanging, k) {
-                        (true, 0) => y0 + th - t - 350,
-                        (true, 1) => base + 4,
-                        (true, _) => base + 304,
-                        _ => base + room * (k + 1) / (s.shelves + 1),
-                    };
+                for y in shelf_levels(s.shelves, hanging, base, y0 + th - t) {
                     x.put("Đợt", c, t, wi, depth - 20, e, band, at([x0 + t, y, tb], X, Z, Role::Carcass));
                 }
                 if hanging {
@@ -438,24 +483,256 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
     }
 
     // Ngăn kéo âm: chia lần lượt vào các khoang có cánh / hở.
-    let hosts = &widths[drawers_m as usize..];
     if s.inner_drawers > 0 && hosts.is_empty() {
-        x.warn("Không còn khoang nào để đặt ngăn kéo âm");
+        x.warn(if lua > 0 { "Không khoang nào mở thông sau cánh lùa nên ngăn kéo âm không kéo ra được; hãy đặt số khoang bằng số cánh" } else { "Không còn khoang nào để đặt ngăn kéo âm" });
     } else {
         for i in 0..s.inner_drawers as usize {
-            let h = i % hosts.len();
-            let wi = hosts[h] - 2 * t;
-            let (px, y) = (starts[drawers_m as usize + h] + t, s.plinth + t + level((i / hosts.len()) as i64) + 2);
-            x.put("Mặt ngăn kéo âm", c, t, wi - 2 * GAP, INNER_FRONT_H, e, (2, 2), at([px + GAP, y, zf - t], X, Y, Role::Carcass));
-            drawer_box(x, s, wi, depth - t, DRAWER_BOX_H, t, tb, [px, y + 12, tb], Motion::Fixed);
+            let (px, wi) = hosts[i % hosts.len()];
+            let y = s.plinth + t + level((i / hosts.len()) as i64) + 2;
+            x.put("Mặt ngăn kéo âm", c, t, wi - 2 * GAP, INNER_FRONT_H, e, (2, 2), at([px + GAP, y, tb + inner - t], X, Y, Role::Carcass));
+            drawer_box(x, s, wi, inner - t, DRAWER_BOX_H, t, tb, [px, y + 12, tb], Motion::Fixed);
         }
     }
     if s.plinth > 0 {
-        for (&mw, &x0) in widths.iter().zip(&starts) {
-            x.put("Len chân", c, t, mw, s.plinth, e, (1, 0), at([x0, 0, (zf - 60).max(tb)], X, Y, Role::Carcass));
+        let front = if lua > 0 { d } else { zf };
+        // Thùng cánh lùa liền một khối thì len chân cũng để dài hết khổ tấm.
+        let runs = if lua > 0 { split_even(w, div_ceil(w, book.board(c).map_or(i64::MAX, |b| b.sheet_l - 2 * book.rates.trim).max(1))) } else { widths.clone() };
+        let at_x: Vec<i64> = runs.iter().scan(0, |a, b| { let x = *a; *a += b; Some(x) }).collect();
+        for (&mw, &x0) in runs.iter().zip(&at_x) {
+            x.put("Len chân", c, t, mw, s.plinth, e, (1, 0), at([x0, 0, (front - 60).max(tb)], X, Y, Role::Carcass));
         }
     }
     x.hw(&s.leg, 4 * n);
+}
+
+/// Chiều cao các thùng chồng lên nhau: tủ cao quá khổ tấm thì tách thùng kịch trần.
+fn tiers(s: &Spec, h: i64) -> Vec<i64> {
+    let hc = h - s.plinth;
+    let upper = if s.upper_h > 0 && s.upper_h < hc {
+        s.upper_h
+    } else if hc > MAX_BOX_H {
+        (hc - MAX_BOX_H).max(400)
+    } else {
+        0
+    };
+    if upper > 0 { vec![hc - upper, upper] } else { vec![hc] }
+}
+
+/// Chiều cao `n` tầng ngăn kéo âm.
+fn level(n: i64) -> i64 {
+    n * (INNER_FRONT_H + GAP)
+}
+
+/// Cao độ các đợt giữa `base` và mặt dưới nóc. Khoang treo áo: một đợt trên cùng, còn lại dồn xuống dưới.
+fn shelf_levels(n: i64, hanging: bool, base: i64, top: i64) -> Vec<i64> {
+    (0..n).map(|k| match (hanging, k) {
+        (true, 0) => top - 350,
+        (true, 1) => base + 4,
+        (true, _) => base + 304,
+        _ => base + (top - base) * (k + 1) / (n + 1),
+    }).collect()
+}
+
+/// Thùng cánh lùa: một thùng liền có vách ngăn lùi vào, hai lớp cánh chạy lọt lòng trên hai ray.
+/// Trả về các khoang đặt được ngăn kéo âm (đã trừ vách đệm) và chiều sâu lòng phía sau cánh.
+fn sliding_body(x: &mut Exploded, s: &Spec, [w, d, th]: [i64; 3], y0: i64, n: i64, m: i64, book: &PriceBook) -> (Vec<(i64, i64)>, i64) {
+    use Axis::*;
+    let thick = |id: &str| book.board(id).map_or(0, |b| b.thickness);
+    let (t, tf, tb) = (thick(&s.carcass), thick(&s.front), thick(&s.back));
+    let (c, e) = (s.carcass.as_str(), s.edge.as_str());
+    let band = if s.band_all { (2, 2) } else { (1, 0) };
+    let body = d - tb;
+    let inner = body - 2 * tf - LUA_GAPS.iter().sum::<i64>();
+    let (wi, hi) = (w - 2 * t, th - 2 * t);
+    let bays = split_even(wi - (n - 1) * t, n);
+    if inner < 80 || hi < 300 || bays.iter().any(|b| *b < 100) {
+        x.warn(format!("Kích thước {w}×{d}×{th} mm quá nhỏ cho tủ cánh lùa {n} khoang"));
+        return (vec![], inner);
+    }
+    let xs: Vec<i64> = bays.iter().scan(t, |a, b| { let x = *a; *a += b + t; Some(x) }).collect();
+    // Mép chia đáy, nóc và hậu nằm giữa vách ngăn.
+    let cut = |k: usize, lo: i64, hi: i64| if k == 0 { lo } else if k == bays.len() { hi } else { xs[k] - t + t / 2 };
+
+    for px in [0, w - t] {
+        x.put("Hồi tủ", c, t, th, body, e, band, at([px, y0, tb], Y, Z, Role::Carcass));
+    }
+    let max_l = book.board(c).map_or(i64::MAX, |b| b.sheet_l - 2 * book.rates.trim);
+    let mut k = 0;
+    for run in split_even(n, div_ceil(wi, max_l).clamp(1, n)) {
+        let (a, b) = (cut(k, t, w - t), cut(k + run as usize, t, w - t));
+        for y in [y0, y0 + th - t] {
+            x.put("Đáy / nóc tủ", c, t, b - a, body, e, band, at([a, y, tb], X, Z, Role::Carcass));
+        }
+        k += run as usize;
+    }
+    for px in &xs[1..] {
+        x.put("Vách ngăn", c, t, hi, inner, e, band, at([px - t, y0 + t, tb], Y, Z, Role::Carcass));
+    }
+    if !s.back.is_empty() {
+        for k in 0..bays.len() {
+            let (a, b) = (cut(k, 0, w), cut(k + 1, 0, w));
+            x.put("Hậu tủ", &s.back, tb, th, b - a, "", (0, 0), at([a, y0, 0], Y, X, Role::Back));
+        }
+    }
+
+    // Cánh: `k` cánh chồng mép nhau phủ kín lòng tủ, cánh chẵn chạy ray ngoài.
+    let (dw, dh) = ((wi + (m - 1) * LUA_OVERLAP) / m, hi - LUA_TRACK);
+    let left = |k: i64| if k + 1 == m { wi - dw } else { k * (dw - LUA_OVERLAP) };
+    for k in 0..m {
+        let shift = match k {
+            1 => left(0) - left(1),
+            k if m > 3 && k == m - 2 => left(m - 1) - left(k),
+            _ => 0,
+        };
+        let motion = if shift == 0 { Motion::Fixed } else { Motion::Shift(shift) };
+        let z = d - LUA_GAPS[0] - tf - if k % 2 == 0 { 0 } else { LUA_GAPS[1] + tf };
+        let px = t + left(k);
+        x.put("Cánh lùa", &s.front, tf, dh, dw, &s.front_edge, (2, 2), At { motion, ..at([px, y0 + t + 15, z], Y, X, Role::Front) });
+        if !s.handle.is_empty() {
+            // Tay nắm âm ở mép ngoài cánh, không vướng khi hai cánh lướt qua nhau.
+            let hx = if k * 2 < m { px + 25 } else { px + dw - 50 };
+            x.show(Role::Handle, [hx, y0 + (950 - y0).clamp(60, (dh - 200).max(60)), z + tf], [25, 160.min(dh / 2), 6], motion);
+        }
+    }
+    x.hw(&s.slider, m);
+    x.hw(&s.track, div_ceil(2 * wi, 1000));
+    x.hw(&s.handle, m);
+    if dw > 1200 {
+        x.warn(format!("Cánh lùa rộng {dw} mm vượt khổ tấm và quá nặng, nên tăng số cánh"));
+    } else if dw < 450 {
+        x.warn(format!("Cánh lùa rộng {dw} mm quá hẹp, dễ lật khỏi ray, nên giảm số cánh"));
+    }
+    if s.slider.is_empty() || s.track.is_empty() {
+        x.warn("Chưa chọn bộ cánh lùa và ray cánh lùa nên giá vốn còn thiếu");
+    }
+
+    // Phần lòng tủ lộ ra khi đẩy một cánh (hoặc hai cánh giữa) sang bên.
+    let clear: Vec<(i64, i64)> = (0..m).map(|k| (k, k)).chain((1..m - 2).map(|k| (k, k + 1)))
+        .map(|(a, b)| (if a == 0 { 0 } else { left(a - 1) + dw }, if b + 1 == m { wi } else { left(b + 1) }))
+        .map(|(a, b)| (a + t, b + t)).collect();
+    // Mép cánh lấn vào khoang vài mm: hai vách đệm đẩy ngăn kéo vào trong để kéo ra không chạm cánh.
+    let hosts: Vec<(i64, i64, usize)> = bays.iter().zip(&xs).enumerate()
+        .map(|(k, (b, px))| (px + t, b - 2 * t, k))
+        .filter(|(px, b, _)| clear.iter().any(|(lo, hi)| px >= lo && px + b <= *hi)).collect();
+    let hanging = th > 1700 && s.shelves <= 3;
+    for (k, (&b, &px)) in bays.iter().zip(&xs).enumerate() {
+        let host = hosts.iter().position(|h| h.2 == k).map_or(0, |at| (s.inner_drawers + hosts.len() as i64 - 1 - at as i64).max(0) / hosts.len() as i64);
+        let base = y0 + t + level(host);
+        if y0 + th - t < base {
+            x.warn(format!("Khoang cao {th} mm không đủ chỗ cho {host} ngăn kéo âm"));
+        }
+        if host > 0 {
+            for sx in [px, px + b - t] {
+                x.put("Vách đệm ngăn kéo", c, t, inner, level(host), e, band, at([sx, y0 + t, tb], Z, Y, Role::Carcass));
+            }
+        }
+        for y in shelf_levels(s.shelves, hanging, base, y0 + th - t) {
+            x.put("Đợt", c, t, b, inner - 20, e, band, at([px, y, tb], X, Z, Role::Carcass));
+        }
+        if hanging {
+            x.show(Role::Rod, [px, y0 + th - t - if s.shelves > 0 { 420 } else { 70 }, tb + inner / 2 - 12], [b, 25, 25], Motion::Fixed);
+        }
+        if s.shelves > 0 && b > 900 {
+            x.warn(format!("Đợt dài {b} mm dễ võng, nên chia thêm khoang"));
+        }
+    }
+    if hanging && inner < 500 {
+        x.warn(format!("Lòng tủ sau cánh lùa còn sâu {inner} mm, móc áo dễ cấn cánh, nên làm tủ sâu từ 600 mm"));
+    }
+    (hosts.into_iter().map(|(a, b, _)| (a, b)).collect(), inner)
+}
+
+/// Tủ góc liền khối: chữ L ôm góc tường, lưng ở z = 0 và x = 0, hai nhánh sâu `arm`,
+/// hai cánh gập đôi ở góc trong.
+fn explode_corner(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) {
+    use Axis::*;
+    let thick = |id: &str| book.board(id).map_or(0, |b| b.thickness);
+    let has_front = !s.front.is_empty();
+    let (t, tf, tb) = (thick(&s.carcass), if has_front { thick(&s.front) } else { 0 }, thick(&s.back));
+    let arm = s.arm_in(w, d).unwrap_or(0);
+    let body = arm - tf; // mặt trước thùng của mỗi nhánh
+    if h <= 0 || body - tb < 80 || w - arm < 150 || d - arm < 150 {
+        x.warn(format!("Tủ góc {w}×{d} mm với thân sâu {arm} mm không đủ chỗ cho cánh, mỗi cạnh phải dài hơn thân tủ ít nhất 150 mm"));
+        return;
+    }
+    if s.drawer_modules + s.inner_drawers + s.sliding > 0 {
+        x.warn("Tủ góc liền khối không có ngăn kéo hay cánh lùa");
+    }
+    let (c, f, e, fe) = (s.carcass.as_str(), s.front.as_str(), s.edge.as_str(), s.front_edge.as_str());
+    let band = if s.band_all { (2, 2) } else { (1, 0) };
+    // Lòng tủ: từ mặt trong hậu tới mặt trong hai hồi.
+    let (lx, lz) = (w - t - tb, d - t - tb);
+    let tiers = tiers(s, h);
+    let mut y0 = s.plinth;
+    for (ti, &th) in tiers.iter().enumerate() {
+        let (lower, last) = (ti == 0, ti + 1 == tiers.len());
+        x.put("Hồi tủ", c, t, th, body - tb, e, band, at([w - t, y0, tb], Y, Z, Role::Carcass));
+        x.put("Hồi tủ", c, t, th, body - tb, e, band, at([tb, y0, d - t], Y, X, Role::Carcass));
+        if !s.back.is_empty() {
+            x.put("Hậu tủ", &s.back, tb, th, w, "", (0, 0), at([0, y0, 0], Y, X, Role::Back));
+            x.put("Hậu tủ", &s.back, tb, th, d - tb, "", (0, 0), at([0, y0, tb], Y, Z, Role::Back));
+        }
+        let inner = body - tb;
+        x.put_l("Đáy góc", c, t, [lx, lz], [inner, inner], e, [tb, y0, tb], book);
+        let top = y0 + th - t;
+        if last && s.top_rails {
+            let mut rail = |l, o, along| x.put("Giằng nóc", c, t, l, 100, e, band, at(o, along, if along == X { Z } else { X }, Role::Carcass));
+            rail(lx, [tb, top, tb], X);
+            rail(lz - 100, [tb, top, tb + 100], Z);
+            rail(lx - 100, [tb + 100, top, body - 100], X);
+            rail(d - t - body, [body - 100, top, body], Z);
+        } else {
+            x.put_l("Nóc góc", c, t, [lx, lz], [inner, inner], e, [tb, top, tb], book);
+        }
+        if lower {
+            let hanging = th > 1700 && s.shelves <= 3 && has_front;
+            for y in shelf_levels(s.shelves, hanging, y0 + t, top) {
+                x.put_l("Đợt góc", c, t, [lx, lz], [inner - 20, inner - 20], e, [tb, y, tb], book);
+            }
+            if hanging {
+                let y = top - if s.shelves > 0 { 420 } else { 70 };
+                x.show(Role::Rod, [body, y, tb + inner / 2 - 12], [w - t - body, 25, 25], Motion::Fixed);
+                x.show(Role::Rod, [tb + inner / 2 - 12, y, body], [25, 25, d - t - body], Motion::Fixed);
+            }
+        }
+        if has_front {
+            // Cánh thứ nhất che luôn góc trong; cánh thứ hai gập vào cánh thứ nhất.
+            let (dh, w1, w2) = (th - GAP, w - body - GAP, d - arm - GAP);
+            let hinge = w - 2;
+            x.put("Cánh góc 1", f, tf, dh, w1, fe, (2, 2), At { motion: Motion::Swing(hinge, false), ..at([hinge - w1, y0 + 1, body], Y, X, Role::Front) });
+            let fold = Motion::Fold(hinge, arm);
+            x.put("Cánh góc 2", f, tf, dh, w2, fe, (2, 2), At { motion: fold, ..at([body, y0 + 1, arm + 1], Y, Z, Role::Front) });
+            if !s.handle.is_empty() {
+                let hl = 160.min(dh / 2);
+                let hy = if !lower { y0 + 50 } else if th > 1300 { (1000 - hl / 2).max(y0 + 50) } else if s.plinth > 0 { y0 + dh - hl - 50 } else { y0 + 50 };
+                x.show(Role::Handle, [arm, hy, arm + 1 + w2 - 45], [24, hl, 12], fold);
+            }
+            x.hw(&s.hinge, hinges_for(dh));
+            x.hw(&s.handle, 1);
+            for dw in [w1, w2] {
+                if dw > 600 {
+                    x.warn(format!("Cánh rộng {dw} mm dễ xệ/cong, nên ≤ 600 mm"));
+                }
+            }
+        }
+        let foot = if lower { s.plinth } else { 0 };
+        let (pb, pe) = if f.is_empty() { (c, e) } else { (f, fe) };
+        let tp = thick(pb);
+        for k in 0..s.end_panels {
+            if k % 2 == 0 {
+                x.put("Tấm che hồi", pb, tp, th + foot, arm, pe, (2, 2), at([w + tp * (k / 2), y0 - foot, 0], Y, Z, Role::Front));
+            } else {
+                x.put("Tấm che hồi", pb, tp, th + foot, arm, pe, (2, 2), at([0, y0 - foot, d + tp * (k / 2)], Y, X, Role::Front));
+            }
+        }
+        y0 += th;
+    }
+    if s.plinth > 0 {
+        let z = (body - 60).max(tb);
+        x.put("Len chân", c, t, w - z, s.plinth, e, (1, 0), at([z, 0, z], X, Y, Role::Carcass));
+        x.put("Len chân", c, t, d - z - t, s.plinth, e, (1, 0), at([z, 0, z + t], Z, Y, Role::Carcass));
+    }
+    x.hw(&s.leg, 5);
 }
 
 /// Hộp ngăn kéo trong lòng rộng `inside`; `o` là góc trái – sau – dưới của lòng khoang.
@@ -578,9 +855,11 @@ pub fn quantity(i: &Item, dp: u32) -> Decimal {
     if let Some(q) = i.qty {
         return round_half_up(q * Decimal::from(i.count), dp);
     }
+    // Tủ góc: dài = hai cạnh tường, phần góc chung chỉ tính một lần.
+    let run = i.spec.arm_in(i.w, i.d).filter(|_| i.cost_mode == CostMode::Spec).map_or(i.w, |a| i.w + i.d - a);
     let each = match i.unit {
-        Unit::Md => Decimal::from(i.w) / Decimal::ONE_THOUSAND,
-        Unit::M2 => m2(i.w * i.h),
+        Unit::Md => Decimal::from(run) / Decimal::ONE_THOUSAND,
+        Unit::M2 => m2(run * i.h),
         Unit::M2Plan => m2(i.w * i.d),
         _ => Decimal::ONE,
     };

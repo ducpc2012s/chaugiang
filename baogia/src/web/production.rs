@@ -83,7 +83,7 @@ fn board(b: &BoardPlan) -> Html {
                 tbody { @for (n, r) in b.rows.iter().enumerate() { tr {
                     td { (n + 1) } td { (r.item) } td { (r.part.name) }
                     td.r { (r.part.l) } td.r { (r.part.w) } td.r { (r.part.qty) }
-                    td { @if b.board.by_area || r.part.edge_mm() == 0 { "—" } @else { (r.part.edge_l) " dài, " (r.part.edge_w) " ngắn" } }
+                    td { @if b.board.by_area { "—" } @else { (r.part.edge_note()) } }
                 } } }
             } }
             div.sheets { @for (n, (pieces, count, used)) in groups.iter().enumerate() {
@@ -93,11 +93,17 @@ fn board(b: &BoardPlan) -> Html {
                         rect.sheet width=(sl) height=(sw) {}
                         @for (tag, x, y, l, w) in pieces {
                             rect.pc x=(x) y=(y) width=(l) height=(w) {}
+                            @let [nl, nw] = b.rows[*tag].part.notch;
+                            // Tấm chữ L: gạch phần khoét bỏ ở góc.
+                            @let (a, h) = if *l == b.rows[*tag].part.l { (nl, nw) } else { (nw, nl) };
+                            @if nl > 0 {
+                                rect.nt x=(x + l - a) y=(y + w - h) width=(a) height=(h) {}
+                            }
                             // Chữ chạy theo cạnh dài của chi tiết; chi tiết quá bé thì chỉ ghi mã.
                             @let (long, short) = (*l.max(w), *l.min(w));
                             @let label = if long >= 240 { format!("{} · {l}×{w}", tag + 1) } else { (tag + 1).to_string() };
                             @let size = (short * 7 / 10).min(long * 5 / 3 / label.chars().count() as i64).min(62);
-                            @let (cx, cy) = (x + l / 2, y + w / 2);
+                            @let (cx, cy) = if w > l { (x + (l - a) / 2, y + w / 2) } else { (x + l / 2, y + (w - h) / 2) };
                             text x=(cx) y=(cy) font-size=(size) transform=[(w > l).then(|| format!("rotate(-90 {cx} {cy})"))] { (label) }
                         }
                     }

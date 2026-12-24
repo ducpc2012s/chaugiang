@@ -177,11 +177,20 @@ fn known_board(book: &PriceBook, v: &str) -> Res<String> {
     if v.is_empty() || book.board(v).is_some() { Ok(v.into()) } else { Err("Loại ván không có trong bảng giá".into()) }
 }
 
+/// Bộ bản lề cánh gập đôi trong bảng giá mẫu.
+pub const CORNER_HINGE: &str = "bl-goc";
+
 fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
     let edge = || if v.is_empty() || book.edge(v).is_some() { Ok(v.to_string()) } else { Err("Loại nẹp không có trong bảng giá".to_string()) };
     let hw = || if v.is_empty() || book.hw(v).is_some() { Ok(v.to_string()) } else { Err("Phụ kiện không có trong bảng giá".to_string()) };
     match f {
-        "shape" => s.shape = Shape::from_code(v)?,
+        "shape" => {
+            s.shape = Shape::from_code(v)?;
+            // Tủ góc cần bản lề góc; bản lề thường không mở được cánh gập.
+            if s.shape == Shape::Corner && book.hw(CORNER_HINGE).is_some() {
+                s.hinge = CORNER_HINGE.into();
+            }
+        }
         "carcass" => s.carcass = known_board(book, v)?,
         "front" => s.front = known_board(book, v)?,
         "back" => s.back = known_board(book, v)?,
@@ -198,6 +207,19 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
         "inner_drawers" => s.inner_drawers = parse_int(v, 0, 60)?,
         "shelves" => s.shelves = parse_int(v, 0, 30)?,
         "doors_per_module" => s.doors_per_module = parse_int(v, 0, 6)?,
+        "sliding" => {
+            s.sliding = parse_int(v, 0, 12)?;
+            let first = |k| book.hardware.iter().find(|h| h.kind == k).map(|h| h.id.clone()).unwrap_or_default();
+            if s.sliding > 0 && s.slider.is_empty() {
+                s.slider = first(HwKind::Slider);
+            }
+            if s.sliding > 0 && s.track.is_empty() {
+                s.track = first(HwKind::Track);
+            }
+        }
+        "slider" => s.slider = hw()?,
+        "track" => s.track = hw()?,
+        "arm" => s.arm = mm(v)?,
         "plinth" => s.plinth = parse_int(v, 0, 500)?,
         "upper_h" => s.upper_h = mm(v)?,
         "end_panels" => s.end_panels = parse_int(v, 0, 10)?,
@@ -213,6 +235,7 @@ pub fn check_spec(s: &Spec) -> Res {
     let ok = [
         (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
         (s.plinth, 500), (s.upper_h, MAX_MM), (s.end_panels, 10), (s.drawers_per_module - 1, 11),
+        (s.sliding, 12), (s.arm, MAX_MM),
     ].iter().all(|(v, max)| (0..=*max).contains(v));
     let parts = s.parts.len() <= 200 && s.parts.iter().all(|p| (0..=MAX_MM).contains(&p.l) && (0..=MAX_MM).contains(&p.w) && (0..=500).contains(&p.qty) && (0..=2).contains(&p.edge_l) && (0..=2).contains(&p.edge_w));
     let extras = s.extras.len() <= 100 && s.extras.iter().all(|e| (0..=1_000).contains(&e.qty));
@@ -232,9 +255,9 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
     let h = |id: &str| book.hw(id).map(|b| b.name.clone());
     let mut out: Vec<String> = Vec::new();
     match s.shape {
-        Shape::Box => {
+        Shape::Box | Shape::Corner => {
             out.extend(b(&s.carcass).map(|n| format!("Thùng: {n}")));
-            out.extend(b(&s.front).map(|n| format!("Cánh: {n}")));
+            out.extend(b(&s.front).map(|n| format!("{}: {n}", if s.slides() { "Cánh lùa" } else { "Cánh" })));
             out.extend(b(&s.back).map(|n| format!("Hậu: {n}")));
         }
         Shape::Flat | Shape::Bed | Shape::Desk => out.extend(b(&s.front)),
@@ -247,12 +270,17 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
     }
     let edge = if s.front.is_empty() || s.shape == Shape::Free { &s.edge } else { &s.front_edge };
     out.extend(book.edge(edge).map(|e| e.name.clone()));
-    if s.shape == Shape::Box {
+    if s.is_cabinet() {
         if !s.front.is_empty() {
-            out.extend(h(&s.hinge));
+            if s.slides() {
+                out.extend(h(&s.slider));
+                out.extend(h(&s.track));
+            } else {
+                out.extend(h(&s.hinge));
+            }
             out.extend(h(&s.handle));
         }
-        if s.drawer_modules > 0 || s.inner_drawers > 0 {
+        if s.shape == Shape::Box && ((s.drawer_modules > 0 && !s.slides()) || s.inner_drawers > 0) {
             out.extend(h(&s.slide));
         }
     }

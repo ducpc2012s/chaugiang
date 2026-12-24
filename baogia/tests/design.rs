@@ -42,17 +42,17 @@ fn room_quantities() {
         Opening { id: 3, kind: OpeningKind::Window, wall: 0, at: 1000, w: 1500, h: 1400, sill: 900, flip: false, out: false },
     ];
     let b = room(4, "B", 4100, 0, 3000, 3000);
-    let s = room_size(&[a.clone(), b.clone()], 0);
+    let s = room_size(&[a.clone(), b.clone()], &[], 0);
     assert_eq!((s.area, s.perimeter), (dec!(12.00), dec!(14.00)));
     assert_eq!(s.skirt, dec!(13.10)); // 14 − 0,9
     assert_eq!(s.wall, dec!(33.81)); // 14 × 2,7 − 0,9×2,1 − 1,5×1,4
     // Cửa giữa hai phòng khai ở phòng A cũng là cửa của phòng B.
-    let s = room_size(&[a, b], 1);
+    let s = room_size(&[a, b], &[], 1);
     assert_eq!(s.skirt, dec!(11.10));
     assert_eq!(s.wall, dec!(30.51)); // 12 × 2,7 − 1,89
     // Phòng chữ L: 5×4 trừ góc 2×1
     let l = Room { pts: vec![[0, 0], [5000, 0], [5000, 3000], [3000, 3000], [3000, 4000], [0, 4000]], h: 2700, ..Room::default() };
-    assert_eq!(room_size(&[l], 0).area, dec!(18.00));
+    assert_eq!(room_size(&[l], &[], 0).area, dec!(18.00));
 }
 
 #[test]
@@ -212,4 +212,116 @@ fn different_colours_are_cut_from_different_sheets() {
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].2, two.iter().map(|b| b.2).sum::<i64>());
     assert!(one[0].1 <= two.iter().map(|b| b.1).sum());
+}
+
+/// Phòng trong phòng: phòng ngoài trừ cả tường bao phòng con, sơn và len chân tường tính thêm mặt ngoài của nó.
+#[test]
+fn nested_room_is_taken_out() {
+    let outer = room(1, "Phòng khách", 0, 0, 6000, 5000);
+    let mut wc = room(2, "WC", 2000, 1500, 1500, 1000);
+    wc.openings = vec![Opening { id: 3, kind: OpeningKind::Door, wall: 0, at: 300, w: 800, h: 2100, sill: 0, flip: false, out: false }];
+    let rooms = [outer.clone(), wc];
+    let s = room_size(&rooms, &[], 0);
+    // 30 − 1,7 × 1,2 = 27,96. Tường: 22 × 2,7 + 5,8 × 2,7 − 0,8 × 2,1.
+    assert_eq!((s.area, s.perimeter, s.ceiling), (dec!(27.96), dec!(22.00), dec!(27.96)));
+    assert_eq!((s.wall, s.skirt), (dec!(73.38), dec!(27.00)));
+    let s = room_size(&rooms, &[], 1);
+    assert_eq!((s.area, s.wall, s.skirt), (dec!(1.50), dec!(11.82), dec!(4.20)));
+    // Phòng con nằm sát góc, chung hai mặt tường: 1,6 × 1,1 bị chiếm, tường ngoài mất 2,7 m, thêm 2,7 m.
+    let rooms = [outer.clone(), room(2, "WC", 0, 0, 1500, 1000)];
+    let s = room_size(&rooms, &[], 0);
+    assert_eq!((s.area, s.skirt, s.wall), (dec!(28.24), dec!(22.00), dec!(59.40)));
+    // Đồ đặt trong phòng con thuộc phòng con, và không bị báo xuyên tường.
+    let lib = seed::library();
+    let d = Design { rooms: rooms.to_vec(), objects: vec![object(9, &lib, "tab", 300.0, 200.0, 0.0)], ..Design::default() };
+    let g = items(&d, &lib);
+    assert_eq!((g.len(), g[0].name.as_str(), g[0].items.len()), (1, "WC", 1));
+    assert_eq!(warnings(&d), []);
+    // Hai phòng đè lên nhau mà không lồng nhau thì phải báo.
+    let d = Design { rooms: vec![outer, room(2, "Bếp", 5000, 0, 3000, 3000)], ..Design::default() };
+    assert!(text(&d).contains("chồng lên nhau"));
+}
+
+/// Tường tự do: không cần khép kín, vẫn trừ sàn, cộng sơn hai mặt; nối góc không tính trùng.
+#[test]
+fn free_walls_are_measured() {
+    let r = [room(1, "Phòng khách", 0, 0, 6000, 5000)];
+    let wall = |id, a, b, h| FreeWall { id, a, b, h, thick: 100, wall: "#ffffff".into(), openings: vec![] };
+    // Vách cao tới trần dài 2 m đứng giữa phòng.
+    let mut w = vec![wall(5, [2000, 2500], [4000, 2500], 2700)];
+    let s = room_size(&r, &w, 0);
+    assert_eq!((s.area, s.skirt, s.wall), (dec!(29.80), dec!(26.20), dec!(70.74))); // 22 + 2×2 + 2×0,1 = 26,2 m
+    // Cửa trên vách trừ ở cả hai mặt.
+    w[0].openings = vec![Opening { id: 6, kind: OpeningKind::Door, wall: 0, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false }];
+    let s = room_size(&r, &w, 0);
+    assert_eq!((s.skirt, s.wall), (dec!(24.40), dec!(66.96))); // −1,8 m; −2 × 1,89 m²
+    // Góc chữ L: tim tường 2 m + 1 m, dày 100 → chân tường 2,05×0,1 + 1,05×0,1 − 0,01 = 0,30.
+    let w = [wall(5, [2000, 2000], [4000, 2000], 2700), wall(6, [4000, 2000], [4000, 3000], 2700)];
+    let s = room_size(&r, &w, 0);
+    assert_eq!((s.area, s.skirt), (dec!(29.70), dec!(28.20))); // vòng quanh chữ L: 2,05 + 1,05 + 0,1 + 0,95 + 1,95 + 0,1
+    // Tường lửng chỉ trừ sàn, không trừ trần.
+    let s = room_size(&r, &[wall(5, [2000, 2500], [4000, 2500], 1200)], 0);
+    assert_eq!((s.area, s.ceiling, s.wall), (dec!(29.80), dec!(30.00), dec!(64.44))); // 59,4 + 4,2 × 1,2
+    // Tủ đè lên vách thì báo.
+    let lib = seed::library();
+    let d = Design { rooms: r.to_vec(), walls: vec![wall(5, [2000, 2500], [4000, 2500], 2700)], objects: vec![object(9, &lib, "tu-ao", 3000.0, 2500.0, 0.0)], ..Design::default() };
+    assert!(text(&d).contains("tường"));
+    let mut d = d;
+    d.objects.clear();
+    check(&mut d).unwrap();
+    let old: Design = serde_json::from_str(r#"{"name":"cũ"}"#).unwrap(); // bản vẽ cũ chưa có trường này
+    assert!(old.walls.is_empty());
+}
+
+/// Trần giật cấp: khối lượng khai triển tính tay, dòng báo giá đổi theo kiểu trần.
+#[test]
+fn stepped_ceiling() {
+    let lib = seed::library();
+    let mut r = Room { h: 2800, ..room(1, "Khách", 0, 0, 4000, 3000) };
+    r.ceil = Ceil { drop: 150, border: 400, led: false };
+    let s = room_size(&[r.clone()], &[], 0);
+    // 12 + chu vi lòng trong (3,2 + 2,2) × 2 × 0,15; sơn tường tới mép viền 2,65.
+    assert_eq!((s.ceiling, s.led, s.wall), (dec!(13.62), dec!(0), dec!(37.10)));
+    r.ceil.led = true;
+    let s = room_size(&[r.clone()], &[], 0);
+    // Khe hắt 120: thành lùi còn 280 → (3,44 × 2,44 − 3,2 × 2,2) + 11,76 × 0,15 + 12.
+    assert_eq!((s.ceiling, s.led), (dec!(15.12), dec!(10.80)));
+    r.finish.ceiling = true;
+    let mut d = Design { rooms: vec![r], ..Design::default() };
+    let src = |d: &Design| items(d, &lib)[0].items.iter().flat_map(|i| i.src.clone()).collect::<Vec<_>>();
+    assert_eq!(src(&d), ["r1.tray", "r1.led"]);
+    // Tủ kịch trần cao hơn mép viền thì báo; tủ thấp hơn thì thôi.
+    d.objects = vec![object(9, &lib, "tu-ao", 1300.0, 300.0, 0.0)];
+    d.objects[0].h = 2750;
+    assert!(text(&d).contains("viền trần giật cấp 100 mm"));
+    d.objects[0].h = 2600;
+    assert_eq!(warnings(&d), []);
+    // Viền quá rộng: tính như trần phẳng và báo, không ra số sai.
+    d.rooms[0].ceil.border = 1600;
+    assert_eq!(room_size(&d.rooms, &[], 0).ceiling, dec!(12.00));
+    assert!(text(&d).contains("quá nửa phòng"));
+    d.rooms[0].ceil = Ceil::default();
+    assert!(src(&d).contains(&"r1.ceiling".to_string()) && !src(&d).iter().any(|s| s == "r1.tray"));
+}
+
+/// Tủ góc: chân đế là chữ L nên tủ đứng trong phần khuyết không bị báo chồng; mặt đá tính theo hai cạnh.
+#[test]
+fn corner_cabinet_in_a_room() {
+    let lib = seed::library();
+    let mut d = Design { rooms: vec![room(1, "Bếp", 0, 0, 4000, 4000)], ..Design::default() };
+    d.objects = vec![object(2, &lib, "bep-goc-duoi", 450.0, 450.0, 0.0), object(3, &lib, "bep-duoi", 1800.0, 300.0, 0.0)];
+    d.objects[1].w = 1800;
+    assert_eq!(warnings(&d), []);
+    let stone: rust_decimal::Decimal = items(&d, &lib)[0].items.iter().filter(|i| i.src.iter().any(|s| s.contains("stone")) || i.name.contains("đá")).map(|i| calc_item(i, &lib.book).qty).sum();
+    assert_eq!(stone, dec!(3.00)); // 0,9 + 0,9 − 0,6 + 1,8
+    // Vật nhỏ trong phần khuyết của chữ L không chạm tủ.
+    d.objects[1] = Object { w: 200, d: 200, h: 700, ..object(3, &lib, "tab", 780.0, 780.0, 0.0) };
+    assert!(!text(&d).contains("chồng"), "{}", text(&d));
+    d.objects[1].x = 500.0;
+    d.objects[1].y = 500.0;
+    assert_ne!(warnings(&d), []);
+}
+
+fn text(d: &Design) -> String {
+    warnings(d).into_iter().map(|w| w.text + "\n").collect()
 }

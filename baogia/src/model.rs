@@ -78,12 +78,15 @@ choices!(HwKind {
     Slide = "ray", "Ray ngăn kéo";
     Handle = "taynam", "Tay nắm";
     Leg = "chan", "Chân tủ";
+    Slider = "lua", "Bộ cánh lùa (tính theo cánh)";
+    Track = "raylua", "Ray cánh lùa (tính theo mét)";
     Other = "khac", "Khác";
 });
 
 choices!(/// Kiểu cấu tạo dùng để bóc tách chi tiết.
 Shape {
     Box = "thung", "Thùng tủ";
+    Corner = "goc", "Tủ góc liền khối (chữ L)";
     Flat = "tamphang", "Tấm phẳng (vách ốp, mặt)";
     Bed = "giuong", "Giường";
     Desk = "ban", "Bàn";
@@ -281,6 +284,12 @@ pub struct Spec {
     pub slide: String,
     pub handle: String,
     pub leg: String,
+    /// Số cánh lùa trên cả bề rộng tủ; 0 = cánh mở bản lề.
+    pub sliding: i64,
+    pub slider: String,
+    pub track: String,
+    /// Tủ góc: sâu của hai nhánh, tính cả cánh; 0 = hai phần ba cạnh ngắn.
+    pub arm: i64,
     pub parts: Vec<CustomPart>,
     pub extras: Vec<ExtraHw>,
 }
@@ -294,8 +303,23 @@ impl Default for Spec {
             modules: 0, drawer_modules: 0, drawers_per_module: 3, open_modules: 0, inner_drawers: 0,
             shelves: 1, doors_per_module: 0, top_rails: false, band_all: false, plinth: 0, upper_h: 0,
             end_panels: 0, hinge: s(), slide: s(), handle: s(), leg: s(),
+            sliding: 0, slider: s(), track: s(), arm: 0,
             parts: vec![], extras: vec![],
         }
+    }
+}
+
+impl Spec {
+    /// Thùng tủ hoặc tủ góc: có ván thùng, hậu, bản lề, chân.
+    pub fn is_cabinet(&self) -> bool {
+        matches!(self.shape, Shape::Box | Shape::Corner)
+    }
+    pub fn slides(&self) -> bool {
+        self.shape == Shape::Box && self.sliding > 0
+    }
+    /// Sâu nhánh của tủ góc trong khung bao `w` × `d`; `None` nếu là tủ thẳng.
+    pub fn arm_in(&self, w: i64, d: i64) -> Option<i64> {
+        (self.shape == Shape::Corner).then(|| if self.arm > 0 { self.arm } else { w.min(d) * 2 / 3 }.min(w).min(d))
     }
 }
 

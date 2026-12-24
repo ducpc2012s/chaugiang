@@ -289,16 +289,28 @@ fn drawing_and_cut_list_are_the_same_boards() {
             (s.modules, s.drawer_modules, s.open_modules) = (g.range(0, 5), g.range(0, 2), g.range(0, 2));
             (s.shelves, s.inner_drawers, s.end_panels) = (g.range(0, 5), g.range(0, 5), g.range(0, 2));
             (s.drawers_per_module, s.plinth) = (g.range(1, 5), g.range(0, 1) * 80);
+            if g.range(0, 2) == 0 {
+                (s.sliding, s.slider, s.track) = (g.range(2, 6), "lua-pt".into(), "ray-lua".into());
+            }
+        }
+        if s.shape == Shape::Corner {
+            (s.shelves, s.end_panels, s.plinth, s.arm) = (g.range(0, 5), g.range(0, 2), g.range(0, 1) * 80, g.range(0, 1) * 400);
+            s.top_rails = g.range(0, 1) == 0;
         }
         let (w, d, h) = (g.range(700, 3200), g.range(420, 700), g.range(500, 2900));
-        let d = if s.shape == Shape::Bed { 2050 } else { d };
+        let d = match s.shape { Shape::Bed => 2050, Shape::Corner => g.range(620, 3200), _ => d };
         let x = explode(&s, w, d, h, &lib.book);
         let mut cut: Vec<(String, Vec<i64>)> = Vec::new();
         // (ván bỏ trống là lỗi khai báo, đã có cảnh báo riêng)
         for p in x.parts.iter().filter(|p| !p.board.is_empty()) {
-            let mut k = vec![p.l, p.w, lib.book.board(&p.board).map_or(0, |b| b.thickness)];
-            k.sort();
-            cut.extend((0..p.qty).map(|_| (p.board.clone(), k.clone())));
+            // Tấm chữ L cắt một tấm, hình vẽ ghép từ hai hộp: phần liền hết chiều dài cạnh sau và phần nối.
+            let [nl, nw] = p.notch;
+            let boxes = if nl == 0 { vec![[p.l, p.w]] } else if w >= d { vec![[p.l, p.w - nw], [p.l - nl, nw]] } else { vec![[p.l - nl, p.w], [nl, p.w - nw]] };
+            for [a, b] in boxes {
+                let mut k = vec![a, b, lib.book.board(&p.board).map_or(0, |b| b.thickness)];
+                k.sort();
+                cut.extend((0..p.qty).map(|_| (p.board.clone(), k.clone())));
+            }
         }
         let mut drawn: Vec<(String, Vec<i64>)> = x.placed.iter().filter(|p| !p.board.is_empty()).map(|p| {
             let mut k = p.d.to_vec();
@@ -311,12 +323,76 @@ fn drawing_and_cut_list_are_the_same_boards() {
         let side = s.end_panels * 20;
         for b in x.placed.iter().filter(|p| !p.board.is_empty()) {
             // Thùng 1 khoang không cánh vẫn đủ sâu; tủ ngăn kéo sâu 420 trở lên luôn chứa được ray 250.
-            assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= 0 && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20), "{} {b:?} ngoài {w}×{d}×{h}", p.name);
+            let out = if s.shape == Shape::Corner { side } else { 0 };
+            assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= 0 && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20) + out, "{} {b:?} ngoài {w}×{d}×{h}", p.name);
             if b.o[1] + b.d[1] > h {
                 assert!(x.warnings.iter().any(|w| w.contains("không đủ chỗ")), "{} {b:?} cao hơn {h}", p.name);
             }
         }
     }
+}
+
+fn part_spec() -> Spec {
+    Spec { carcass: "mdf17t".into(), front: "mdf17v".into(), back: "mdf9".into(), edge: "pvc1".into(), front_edge: "pvc1".into(), hinge: "bl-pt".into(), handle: "tn-nhom".into(), shelves: 1, ..Spec::default() }
+}
+fn hw_of(x: &Exploded, id: &str) -> i64 {
+    x.hardware.iter().filter(|h| h.0 == id).map(|h| h.1).sum()
+}
+
+/// Tủ áo cánh lùa 1800×650×2400, hai cánh, hai ngăn kéo âm: tính tay từng tấm.
+#[test]
+fn hand_checked_sliding_wardrobe() {
+    let book = seed::library().book;
+    let s = Spec { sliding: 2, slider: "lua-gc".into(), track: "ray-lua".into(), slide: "ray-bi".into(), inner_drawers: 2, ..part_spec() };
+    let x = explode(&s, 1800, 650, 2400, &book);
+    assert_eq!(x.warnings, Vec::<String>::new());
+    // Thùng liền: sâu 650 − 9 (hậu) = 641; lọt lòng 1766 × 2366. Vách lùi 34 (hai cánh) + 46 (khe ray) = 561.
+    assert_eq!(qty_of(&x, "Hồi tủ"), [(2400, 641, 2)]);
+    assert_eq!(qty_of(&x, "Đáy / nóc tủ"), [(1766, 641, 2)]);
+    assert_eq!(qty_of(&x, "Vách ngăn"), [(2366, 561, 1)]);
+    assert_eq!(qty_of(&x, "Hậu tủ"), [(2400, 900, 2)]);
+    // Hai cánh chồng 40: (1766 + 40) ÷ 2 = 903; cao 2366 − 40 = 2326.
+    assert_eq!(qty_of(&x, "Cánh lùa"), [(2326, 903, 2)]);
+    // Hai khoang (1766 − 17) ÷ 2 = 875 và 874; đợt lùi 20.
+    assert_eq!(qty_of(&x, "Đợt"), [(875, 541, 1), (874, 541, 1)]);
+    // Mỗi khoang một ngăn kéo âm, hai vách đệm 17 để kéo ra không chạm cánh: 875 − 34 − 6 = 835.
+    assert_eq!(qty_of(&x, "Mặt ngăn kéo âm"), [(835, 180, 1), (834, 180, 1)]);
+    assert_eq!(qty_of(&x, "Vách đệm ngăn kéo"), [(561, 183, 4)]);
+    // Ray trên + dưới 2 × 1,766 m → 4 m; không còn bản lề.
+    assert_eq!((hw_of(&x, "lua-gc"), hw_of(&x, "ray-lua"), hw_of(&x, "tn-nhom"), hw_of(&x, "bl-pt")), (2, 4, 2, 0));
+    // Đẩy một cánh sang thì trùm đúng lên cánh kia: 903 − 40 = 863.
+    assert!(x.placed.iter().any(|p| p.motion == Motion::Shift(-863)));
+}
+
+/// Tủ bếp dưới góc L 900×900×810, thân sâu 600, chân 100: tính tay từng tấm.
+#[test]
+fn hand_checked_corner_cabinet() {
+    let lib = seed::library();
+    let s = Spec { shape: Shape::Corner, arm: 600, plinth: 100, top_rails: true, hinge: "bl-goc".into(), leg: "chan".into(), ..part_spec() };
+    let x = explode(&s, 900, 900, 810, &lib.book);
+    assert_eq!(x.warnings, Vec::<String>::new());
+    // Thân 600 − 17 (cánh) − 9 (hậu) = 574, cao 710; lòng 900 − 17 − 9 = 874.
+    assert_eq!(qty_of(&x, "Hồi tủ"), [(710, 574, 2)]);
+    assert_eq!(qty_of(&x, "Hậu tủ"), [(710, 900, 1), (710, 891, 1)]);
+    // Một tấm chữ L cắt từ hình vuông 874, khoét 300; đợt lùi 20 nên khoét 320.
+    assert_eq!(qty_of(&x, "Đáy góc, khoét góc 300×300"), [(874, 874, 1)]);
+    assert_eq!(qty_of(&x, "Đợt góc, khoét góc 320×320"), [(874, 874, 1)]);
+    let floor = x.parts.iter().find(|p| p.name.starts_with("Đáy góc")).unwrap();
+    assert_eq!(floor.edge_mm(), 600);
+    assert_eq!(qty_of(&x, "Giằng nóc"), [(874, 100, 1), (774, 100, 2), (300, 100, 1)]);
+    // Cánh gập đôi: 900 − 583 − 3 = 314 và 900 − 600 − 3 = 297, cao 710 − 3.
+    assert_eq!(qty_of(&x, "Cánh góc 1"), [(707, 314, 1)]);
+    assert_eq!(qty_of(&x, "Cánh góc 2"), [(707, 297, 1)]);
+    assert_eq!(qty_of(&x, "Len chân"), [(377, 100, 1), (360, 100, 1)]);
+    assert_eq!((hw_of(&x, "bl-goc"), hw_of(&x, "tn-nhom"), hw_of(&x, "chan")), (2, 1, 5));
+    // Bán theo md: hai cạnh tường trừ phần góc chung = 0,9 + 0,9 − 0,6.
+    let p = lib.products.iter().find(|p| p.id == "bep-goc-duoi").unwrap();
+    let i = Item { unit: Unit::Md, spec: s, ..item(p) };
+    assert_eq!(calc_item(&i, &lib.book).qty, dec!(1.20));
+    // Quá khổ tấm thì ghép hai tấm và phải báo.
+    let x = explode(&Spec { shape: Shape::Corner, arm: 600, ..part_spec() }, 1600, 1500, 800, &lib.book);
+    assert_eq!(qty_of(&x, "Đáy góc (tấm chính)").len(), 1);
+    assert!(x.warnings.iter().any(|w| w.contains("ghép hai tấm")));
 }
 
 /// Giường và bàn đổi cỡ thì vật tư đổi theo.

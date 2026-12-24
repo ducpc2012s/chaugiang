@@ -35,7 +35,8 @@ pub struct Prim {
     pub r: i64,
     /// Chiều vân gỗ: 0 = x, 1 = y, 2 = z.
     pub g: u8,
-    /// Mở cánh: `[1, x bản lề, bên trái?]` hoặc `[2, quãng trượt, 0]`.
+    /// Mở cánh: `[1, x bản lề, bên trái?]`, `[2, quãng kéo ra, 0]`, `[3, quãng lùa ngang, 0]`
+    /// hoặc `[4, x bản lề, x nếp gập]` (cánh thứ hai của tủ góc).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub v: Option<[i64; 3]>,
 }
@@ -61,7 +62,7 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
                 Role::Carcass => (Kind::Box, "thung", 0),
                 Role::Back => (Kind::Box, "hau", 0),
                 Role::Handle => (Kind::Round, "taynam", 5),
-                Role::Rod => (Kind::CylX, "inox", 0),
+                Role::Rod => (if p.d[2] > p.d[0] { Kind::CylZ } else { Kind::CylX }, "inox", 0),
                 Role::Mattress => (Kind::Round, "nem", 50),
                 Role::Pillow => (Kind::Round, "goi", 55),
             };
@@ -69,6 +70,8 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
                 Motion::Fixed => None,
                 Motion::Swing(x, left) => Some([1, x, i64::from(left)]),
                 Motion::Slide(n) => Some([2, n, 0]),
+                Motion::Shift(n) => Some([3, n, 0]),
+                Motion::Fold(x, fold) => Some([4, x, fold]),
             };
             out.push(Prim { v, g: p.grain as u8, ..prim(k, p.o, p.d, m, r) });
         }
@@ -79,7 +82,14 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
         out.push(prim(Kind::Box, [0, 0, 0], [w, h.max(20), if d > 0 { d } else { 8 }], if glass { "kinhmau" } else { "canh" }, 0));
     }
     if stone {
-        out.push(prim(Kind::Box, [0, h, 0], [w, STONE_T, d + 20], "da", 0));
+        match s.arm_in(w, d).filter(|_| by_spec) {
+            // Mặt đá chữ L theo tủ góc, mép trước nhô 20 mm ở cả hai nhánh.
+            Some(a) => {
+                out.push(prim(Kind::Box, [0, h, 0], [w, STONE_T, a + 20], "da", 0));
+                out.push(prim(Kind::Box, [0, h, a + 20], [a + 20, STONE_T, d - a - 20], "da", 0));
+            }
+            None => out.push(prim(Kind::Box, [0, h, 0], [w, STONE_T, d + 20], "da", 0)),
+        }
     }
     out
 }
