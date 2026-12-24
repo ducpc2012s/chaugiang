@@ -95,6 +95,7 @@ pub fn editor(x: &Ctx) -> Html {
             div.actions {
                 a.btn.primary href={ "/bao-gia/" (q.id) "/in" } target="_blank" { "Xem & in PDF" }
                 a.btn href={ "/bao-gia/" (q.id) "/excel" } { "Tải Excel" }
+                @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "Mở bản vẽ 3D" } }
                 a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
                 button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Bản điều chỉnh" }
                 button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản" }
@@ -221,7 +222,7 @@ fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
             label.c { span.l { "Sâu" } (input(&k("d"), &mm(i.d), "Sâu (mm)").num().hint("mm").bare()) }
             label.c { span.l { "Cao" } (input(&k("h"), &mm(i.h), "Cao (mm)").num().hint("mm").bare()) }
             label.c { span.l { "SL" } (input(&k("count"), &i.count.to_string(), "Số lượng").num().bare()) }
-            div.c.r { span.l { "Khối lượng" } span { (qty_text(i, c, x.q)) } small { (i.unit.short()) } }
+            div.c.r { span.l { "Khối lượng" } span { (qty_text(i, c, x.q)) } small { (i.unit.short()) @if i.qty.is_some() { ", đo thẳng" } } }
             div.c.r { span.l { "Đơn giá" }
                 @if i.price_mode == PriceMode::List { (input(&k("unit_price"), &mm(c.unit_price), "Đơn giá").num().hint("đồng").bare()) }
                 @else { span title="Tính từ giá vốn + lợi nhuận" { (fmt_money(c.unit_price)) } small { "từ giá vốn" } }
@@ -266,7 +267,8 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                 h3 { "Cách tính tiền" }
                 div.grid2 {
                     (select(&ik("unit"), i.unit.code(), "Đơn vị tính", "", Unit::ALL.iter().map(|u| (u.code(), u.label()))))
-                    @if i.unit.is_measured() { (input(&ik("min_qty"), &fmt_dec(i.min_qty), "Tính tối thiểu mỗi chiếc").num().suffix(i.unit.short()).field()) }
+                    @if i.unit.is_measured() { (input(&ik("qty"), &i.qty.map(fmt_dec).unwrap_or_default(), "Khối lượng đo thẳng").num().hint("theo kích thước").suffix(i.unit.short()).field()) }
+                    @if i.unit.is_measured() && i.qty.is_none() { (input(&ik("min_qty"), &fmt_dec(i.min_qty), "Tính tối thiểu mỗi chiếc").num().suffix(i.unit.short()).field()) }
                     (select(&ik("price_mode"), i.price_mode.code(), "Đơn giá bán", "", PriceMode::ALL.iter().map(|u| (u.code(), u.label()))))
                     (input(&ik("profit_pct"), &i.profit_pct.map(fmt_dec).unwrap_or_default(), "Lợi nhuận riêng").num().hint(&format!("{} (chung)", fmt_dec(b.rates.profit_pct))).suffix("%").class("noibo").field())
                 }

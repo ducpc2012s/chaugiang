@@ -10,6 +10,8 @@ pub struct CutRow {
 
 pub struct BoardPlan {
     pub board: Board,
+    /// Màu chọn trong thiết kế 3D; `None` = báo giá không khai màu.
+    pub color: Option<&'static str>,
     /// Chi tiết đã nhân số lượng chiếc.
     pub rows: Vec<CutRow>,
     pub area_mm2: i64,
@@ -19,7 +21,15 @@ pub struct BoardPlan {
     pub skipped: bool,
 }
 
+/// Tên vật tư kèm màu.
+pub fn title(name: &str, color: Option<&str>) -> String {
+    color.map_or(name.to_string(), |c| format!("{name} – {}", c.to_lowercase()))
+}
+
 impl BoardPlan {
+    pub fn title(&self) -> String {
+        title(&self.board.name, self.color)
+    }
     pub fn sheets(&self) -> usize {
         self.plan.as_ref().map_or(0, |p| p.sheets.len())
     }
@@ -37,16 +47,16 @@ impl BoardPlan {
 
 pub struct Production {
     pub boards: Vec<BoardPlan>,
-    /// (nẹp, mm tinh)
-    pub edges: Vec<(Edge, i64)>,
+    /// (nẹp, màu, mm tinh)
+    pub edges: Vec<(Edge, Option<&'static str>, i64)>,
     pub hardware: Vec<(Hardware, i64)>,
     /// Hạng mục có tiền nhưng không có bóc tách.
     pub without_spec: Vec<String>,
 }
 
 pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
-    let mut rows: BTreeMap<&str, Vec<CutRow>> = BTreeMap::new();
-    let mut edges: BTreeMap<&str, i64> = BTreeMap::new();
+    let mut rows: BTreeMap<(&str, Option<&'static str>), Vec<CutRow>> = BTreeMap::new();
+    let mut edges: BTreeMap<(&str, Option<&'static str>), i64> = BTreeMap::new();
     let mut hw: BTreeMap<&str, i64> = BTreeMap::new();
     let mut without_spec = Vec::new();
     for s in &q.sections {
@@ -57,10 +67,12 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
             };
             for p in &x.parts {
                 let part = Part { qty: p.qty * i.count, ..p.clone() };
-                if part.edge_mm() > 0 && q.book.board(&p.board).is_some_and(|b| !b.by_area) {
-                    *edges.entry(&p.edge).or_default() += part.edge_mm();
+                let sheet = q.book.board(&p.board).is_some_and(|b| !b.by_area);
+                let color = if sheet { crate::scene::finish_name(&i.colors[if p.front { 0 } else { 1 }]) } else { None };
+                if part.edge_mm() > 0 && sheet {
+                    *edges.entry((&p.edge, color)).or_default() += part.edge_mm();
                 }
-                rows.entry(&p.board).or_default().push(CutRow { item: format!("{} · {}. {}", s.name, n + 1, i.name), part });
+                rows.entry((&p.board, color)).or_default().push(CutRow { item: format!("{} · {}. {}", s.name, n + 1, i.name), part });
             }
             for (id, n) in &x.hardware {
                 *hw.entry(id).or_default() += n * i.count;
@@ -68,8 +80,10 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
         }
     }
     let r = &q.book.rates;
-    let boards = q.book.boards.iter().filter_map(|b| {
-        let rows = rows.remove(b.id.as_str())?;
+    let boards = q.book.boards.iter().flat_map(|b| {
+        let keys: Vec<_> = rows.keys().filter(|k| k.0 == b.id).cloned().collect();
+        keys.into_iter().filter_map(|k| Some((b, k.1, rows.remove(&k)?))).collect::<Vec<_>>()
+    }).map(|(b, color, rows)| {
         let count: i64 = rows.iter().map(|r| r.part.qty).sum();
         let skipped = !b.by_area && count > MAX_PIECES as i64;
         let plan = (!b.by_area && !skipped).then(|| {
@@ -78,11 +92,11 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 .collect();
             nest(b, &pieces, r.kerf, r.trim)
         });
-        Some(BoardPlan { board: b.clone(), area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped })
+        BoardPlan { board: b.clone(), color, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
     });
     Production {
         boards: boards.collect(),
-        edges: q.book.edges.iter().filter_map(|e| Some((e.clone(), *edges.get(e.id.as_str())?))).collect(),
+        edges: q.book.edges.iter().flat_map(|e| edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| (e.clone(), k.1, *mm))).collect(),
         hardware: q.book.hardware.iter().filter_map(|h| Some((h.clone(), *hw.get(h.id.as_str())?))).collect(),
         without_spec,
     }

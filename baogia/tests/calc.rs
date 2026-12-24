@@ -7,7 +7,7 @@ use rust_decimal_macros::dec;
 fn item(p: &Product) -> Item {
     Item {
         id: 1, name: p.name.clone(), desc: String::new(), w: p.w, d: p.d, h: p.h, count: 1, unit: p.unit, min_qty: p.min_qty,
-        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(),
+        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(), qty: None, colors: Default::default(), src: vec![], base: None,
     }
 }
 
@@ -15,8 +15,8 @@ fn quote(items: Vec<Item>, book: PriceBook) -> Quote {
     let items = items.into_iter().enumerate().map(|(n, i)| Item { id: n as u32 + 1, ..i }).collect();
     Quote {
         id: 0, number: "BG-1".into(), revision: 1, status: Status::Draft, date: chrono::NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(), valid_days: 15,
-        customer: Customer::default(), project: String::new(), sales: String::new(), sections: vec![Section { id: 900, name: "P".into(), items }],
-        discount: Discount::Percent(Decimal::ZERO), vat: Some(dec!(8)), payments: seed::settings().payments, terms: String::new(), book, next_id: 1000,
+        customer: Customer::default(), project: String::new(), sales: String::new(), sections: vec![Section { id: 900, name: "P".into(), items, room: None }],
+        discount: Discount::Percent(Decimal::ZERO), vat: Some(dec!(8)), payments: seed::settings().payments, terms: String::new(), book, next_id: 1000, design: None,
     }
 }
 
@@ -152,6 +152,9 @@ fn seeded_products_are_sane() {
     let lib = seed::library();
     let mut bad = Vec::new();
     for p in &lib.products {
+        if p.cost_mode == CostMode::None {
+            continue; // hạng mục hoàn thiện: xưởng tự điền giá
+        }
         let r = calc_item(&item(p), &lib.book);
         let m = r.margin().unwrap_or_else(|| panic!("{} thiếu giá vốn", p.name));
         println!("{:<30} KL {:>6} vốn {:>12} bán {:>12} lãi {m}% gợi ý {}", p.name, r.qty, fmt_money(r.cost_total.unwrap()), fmt_money(r.amount), fmt_money(r.suggested.unwrap()));
@@ -270,4 +273,63 @@ fn nesting_worst_case_time() {
     let used: i64 = plan.sheets.iter().map(Sheet::used_mm2).sum();
     println!("{} chi tiết → {} tấm, dùng {}%, {:?}", p.len(), plan.sheets.len(), used * 100 / (plan.sheets.len() as i64 * 2440 * 1220), t.elapsed());
     assert!(t.elapsed().as_secs() < 30);
+}
+
+/// Hình 3D dựng từ chính bảng cắt: từng tấm trong hình phải đúng một tấm trong
+/// danh sách, và nằm gọn trong kích thước bao của tủ.
+#[test]
+fn drawing_and_cut_list_are_the_same_boards() {
+    let mut lib = seed::library();
+    lib.products.retain(|p| p.cost_mode == CostMode::Spec);
+    let mut g = Rng(0xC0FF_EE11);
+    for _ in 0..3_000 {
+        let p = &lib.products[g.range(0, lib.products.len() as i64 - 1) as usize];
+        let mut s = p.spec.clone();
+        if s.shape == Shape::Box {
+            (s.modules, s.drawer_modules, s.open_modules) = (g.range(0, 5), g.range(0, 2), g.range(0, 2));
+            (s.shelves, s.inner_drawers, s.end_panels) = (g.range(0, 5), g.range(0, 5), g.range(0, 2));
+            (s.drawers_per_module, s.plinth) = (g.range(1, 5), g.range(0, 1) * 80);
+        }
+        let (w, d, h) = (g.range(700, 3200), g.range(420, 700), g.range(500, 2900));
+        let d = if s.shape == Shape::Bed { 2050 } else { d };
+        let x = explode(&s, w, d, h, &lib.book);
+        let mut cut: Vec<(String, Vec<i64>)> = Vec::new();
+        // (ván bỏ trống là lỗi khai báo, đã có cảnh báo riêng)
+        for p in x.parts.iter().filter(|p| !p.board.is_empty()) {
+            let mut k = vec![p.l, p.w, lib.book.board(&p.board).map_or(0, |b| b.thickness)];
+            k.sort();
+            cut.extend((0..p.qty).map(|_| (p.board.clone(), k.clone())));
+        }
+        let mut drawn: Vec<(String, Vec<i64>)> = x.placed.iter().filter(|p| !p.board.is_empty()).map(|p| {
+            let mut k = p.d.to_vec();
+            k.sort();
+            (p.board.clone(), k)
+        }).collect();
+        cut.sort();
+        drawn.sort();
+        assert_eq!(cut, drawn, "{} {w}×{d}×{h}", p.name);
+        let side = s.end_panels * 20;
+        for b in x.placed.iter().filter(|p| !p.board.is_empty()) {
+            // Thùng 1 khoang không cánh vẫn đủ sâu; tủ ngăn kéo sâu 420 trở lên luôn chứa được ray 250.
+            assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= 0 && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20), "{} {b:?} ngoài {w}×{d}×{h}", p.name);
+            if b.o[1] + b.d[1] > h {
+                assert!(x.warnings.iter().any(|w| w.contains("không đủ chỗ")), "{} {b:?} cao hơn {h}", p.name);
+            }
+        }
+    }
+}
+
+/// Giường và bàn đổi cỡ thì vật tư đổi theo.
+#[test]
+fn beds_and_desks_scale() {
+    let lib = seed::library();
+    let get = |id: &str| lib.products.iter().find(|p| p.id == id).unwrap();
+    let x = explode(&get("giuong").spec, 1840, 2050, 1000, &lib.book);
+    assert_eq!(qty_of(&x, "Đầu giường"), [(1840, 1000, 1)]);
+    assert_eq!(qty_of(&x, "Vai giường"), [(2016, 300, 2)]); // 2050 − 2×17
+    assert_eq!(qty_of(&x, "Giát phản"), [(2016, 903, 2)]); // (1840 − 34) ÷ 2
+    let x = explode(&get("ban").spec, 1400, 600, 750, &lib.book);
+    assert_eq!(qty_of(&x, "Mặt bàn (2 lớp)"), [(1400, 600, 2)]);
+    assert_eq!(qty_of(&x, "Chân hồi"), [(716, 600, 2)]);
+    assert_eq!(qty_of(&x, "Yếm bàn"), [(1366, 350, 1)]);
 }

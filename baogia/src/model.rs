@@ -6,6 +6,7 @@ use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 
 /// Khai báo enum kèm mã lưu trữ và nhãn tiếng Việt, dùng chung cho ô chọn.
+#[macro_export]
 macro_rules! choices {
     ($(#[$m:meta])* $name:ident { $($var:ident = $code:literal, $label:literal;)+ }) => {
         $(#[$m])*
@@ -84,6 +85,8 @@ choices!(/// Kiểu cấu tạo dùng để bóc tách chi tiết.
 Shape {
     Box = "thung", "Thùng tủ";
     Flat = "tamphang", "Tấm phẳng (vách ốp, mặt)";
+    Bed = "giuong", "Giường";
+    Desk = "ban", "Bàn";
     Free = "tudo", "Tự khai báo chi tiết";
 });
 
@@ -314,12 +317,19 @@ pub struct Product {
     pub cost_mode: CostMode,
     pub manual_cost: i64,
     pub spec: Spec,
+    /// Cao độ đáy khi đặt vào thiết kế 3D (tủ treo), mm.
+    #[serde(default)]
+    pub elev: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub book: PriceBook,
     pub products: Vec<Product>,
+}
+
+fn no_color(c: &[String; 2]) -> bool {
+    c.iter().all(String::is_empty)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,6 +351,18 @@ pub struct Item {
     /// % lợi nhuận riêng; `None` = theo báo giá.
     pub profit_pct: Option<Decimal>,
     pub spec: Spec,
+    /// Khối lượng đo thẳng (sàn, trần, tổng md mặt đá…); có thì không tính từ Dài/Sâu/Cao.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qty: Option<Decimal>,
+    /// Mã màu [cánh / mặt ngoài, thùng] chọn trong thiết kế 3D, để ván khác màu không bị cắt chung tấm.
+    #[serde(default, skip_serializing_if = "no_color")]
+    pub colors: [String; 2],
+    /// Các vật trong thiết kế 3D sinh ra dòng này; rỗng = dòng nhập tay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub src: Vec<String>,
+    /// Dòng này lúc cập nhật từ thiết kế lần trước, để biết chỗ nào đã sửa tay trên báo giá.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Box<Item>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -348,6 +370,9 @@ pub struct Section {
     pub id: u32,
     pub name: String,
     pub items: Vec<Item>,
+    /// Phòng tương ứng trong thiết kế 3D.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -391,6 +416,9 @@ pub struct Quote {
     pub terms: String,
     pub book: PriceBook,
     pub next_id: u32,
+    /// Bản thiết kế 3D đã sinh ra báo giá này.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<i64>,
 }
 
 impl Quote {

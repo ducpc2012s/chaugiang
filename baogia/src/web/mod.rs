@@ -1,5 +1,6 @@
 //! Máy chủ web cục bộ: định tuyến, bảo vệ truy cập, xử lý thao tác.
 
+mod design;
 mod editor;
 mod library;
 mod print;
@@ -44,7 +45,7 @@ impl App {
     }
 }
 
-type S = State<Arc<App>>;
+pub type S = State<Arc<App>>;
 
 /// Lỗi trả về cho giao diện dưới dạng câu tiếng Việt.
 pub enum Err {
@@ -72,7 +73,7 @@ impl IntoResponse for Err {
     fn into_response(self) -> Response {
         match self {
             Err::User(s) => (StatusCode::UNPROCESSABLE_ENTITY, s).into_response(),
-            Err::NotFound => (StatusCode::NOT_FOUND, "Không tìm thấy báo giá này.").into_response(),
+            Err::NotFound => (StatusCode::NOT_FOUND, "Không tìm thấy trang này.").into_response(),
             Err::Internal(e) => {
                 eprintln!("Lỗi: {e:#}");
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("Phần mềm gặp lỗi, thay đổi vừa rồi chưa được lưu: {e:#}")).into_response()
@@ -80,7 +81,7 @@ impl IntoResponse for Err {
         }
     }
 }
-type Res<T = Response> = Result<T, Err>;
+pub type Res<T = Response> = Result<T, Err>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
@@ -90,6 +91,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/bao-gia/{id}/excel", get(quote_xlsx))
         .route("/bao-gia/{id}/san-xuat", get(production_page))
         .route("/bao-gia/{id}/san-xuat/excel", get(production_xlsx))
+        .route("/thiet-ke", get(design::index).post(design::index_act))
+        .route("/thiet-ke/hinh", post(design::shapes))
+        .route("/thiet-ke/khep", post(design::close_survey))
+        .route("/thiet-ke/{id}", get(design::editor).put(design::save).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/thiet-ke/{id}/du-lieu", get(design::data))
+        .route("/thiet-ke/{id}/bao-gia", post(design::to_quote))
+        .route("/thiet-ke/{id}/vat-tu", get(design::materials))
+        .route("/thiet-ke/{id}/vat-tu/excel", get(design::materials_xlsx))
         .route("/bang-gia", get(library_page).post(library_edit))
         .route("/cai-dat", get(settings_page).post(settings_edit))
         .route("/cai-dat/mang", post(settings_lan))
@@ -106,6 +115,12 @@ async fn asset(Path(file): Path<String>) -> Response {
         "app.css" => ("text/css; charset=utf-8", include_bytes!("../../static/app.css")),
         "app.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/app.js")),
         "early.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/early.js")),
+        "design.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/design.js")),
+        "plan.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/plan.js")),
+        "view3d.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/view3d.js")),
+        "geom.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/geom.js")),
+        "design.css" => ("text/css; charset=utf-8", include_bytes!("../../static/design.css")),
+        "three.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/three.js")),
         "favicon.svg" => ("image/svg+xml", include_bytes!("../../static/favicon.svg")),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -152,7 +167,7 @@ async fn guard(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: R
     let is_static = path.starts_with("/static/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; style-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     if !is_static {
@@ -196,7 +211,7 @@ fn goto(url: String) -> Response {
 }
 
 #[derive(Deserialize, Default)]
-struct Edit {
+pub struct Edit {
     #[serde(default)]
     op: String,
     #[serde(default)]

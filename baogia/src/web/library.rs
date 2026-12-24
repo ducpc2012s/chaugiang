@@ -98,7 +98,7 @@ fn products(l: &Library) -> Html {
         (tools("prod", "Thêm sản phẩm"))
         p.mute { "Muốn sửa cấu tạo của sản phẩm mẫu: thêm nó vào một báo giá, chỉnh trong “Chi tiết”, rồi chọn ⋯ → “Lưu thành sản phẩm mẫu” (trùng tên sẽ ghi đè)." }
         div.scroll { table.edit {
-            thead { tr { th { "Nhóm" } th { "Tên và quy cách" } th { "ĐVT" } th.r { "Đơn giá bán (đ)" } th.r { "KL tối thiểu" } th.r.noibo { "Giá nên bán" } th.r.noibo { "Lãi (cỡ chuẩn)" } th {} } }
+            thead { tr { th { "Nhóm" } th { "Tên và quy cách" } th { "ĐVT" } th.r { "Đơn giá bán (đ)" } th.r { "KL tối thiểu" } th.r title="Cao độ đáy khi đặt vào thiết kế 3D, dùng cho tủ treo" { "Treo cao (mm)" } th.r.noibo { "Giá nên bán" } th.r.noibo { "Lãi (cỡ chuẩn)" } th {} } }
             tbody { @for p in &l.products {
                 @let k = |f: &str| format!("prod.{}.{f}", p.id);
                 @let c = calc_item(&item_from(p, 0), &l.book);
@@ -108,6 +108,7 @@ fn products(l: &Library) -> Html {
                     td { (select_bare(&k("unit"), p.unit.code(), "Đơn vị tính", Unit::ALL.iter().map(|k| (k.code(), k.label())))) }
                     td { (input(&k("price"), &fmt_money(p.price), "Đơn giá").num().bare()) }
                     td { (input(&k("min_qty"), &fmt_dec(p.min_qty), "Khối lượng tối thiểu").num().bare()) }
+                    td { (input(&k("elev"), &p.elev.to_string(), "Cao độ treo trong thiết kế 3D").num().bare()) }
                     td.r.noibo { (c.suggested.map_or("—".into(), fmt_money)) }
                     td.r.noibo { @match c.margin() { Some(m) => span.lo[m < l.book.rates.min_margin_pct] { (fmt_dec(m)) "%" }, None => "—" } }
                     td { (del("prod", &p.id, &p.name)) }

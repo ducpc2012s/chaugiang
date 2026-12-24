@@ -5,12 +5,18 @@ use maud::{DOCTYPE, Html, html};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
     Quotes,
+    Design,
     Library,
     Settings,
     None,
 }
 
 pub fn page(title: &str, tab: Tab, body: Html) -> Html {
+    page_with(title, tab, body, None)
+}
+
+/// `module`: trang có giao diện vẽ riêng nạp thêm một mô-đun JavaScript.
+pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Html {
     let on = |t| if t == tab { Some("page") } else { None };
     html! {
         (DOCTYPE)
@@ -23,6 +29,7 @@ pub fn page(title: &str, tab: Tab, body: Html) -> Html {
                 link rel="stylesheet" href="/static/app.css";
                 script src="/static/early.js" {}
                 script src="/static/app.js" defer {}
+                @if let Some(m) = module { link rel="stylesheet" href="/static/design.css"; script type="module" src=(m) {} }
             }
             body {
                 @if tab != Tab::None {
@@ -30,6 +37,7 @@ pub fn page(title: &str, tab: Tab, body: Html) -> Html {
                         a.brand href="/" { img src="/static/favicon.svg" alt="" width="30" height="30"; span { "Báo giá" } }
                         nav aria-label="Chính" {
                             a href="/" aria-current=[on(Tab::Quotes)] { "Báo giá" }
+                            a href="/thiet-ke" aria-current=[on(Tab::Design)] { "Thiết kế 3D" }
                             a href="/bang-gia" aria-current=[on(Tab::Library)] { "Bảng giá" }
                             a href="/cai-dat" aria-current=[on(Tab::Settings)] { "Cài đặt" }
                         }

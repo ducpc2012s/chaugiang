@@ -66,7 +66,6 @@ pub fn library() -> Library {
     };
     let acrylic = |s: &Spec| Spec { front: "acr18".into(), front_edge: "acr".into(), ..s.clone() };
     let extra = |hw: &str, qty| ExtraHw { hw: hw.into(), qty };
-    let part = |name: &str, b: &str, l, w, qty, edge_l, edge_w| CustomPart { name: name.into(), board: b.into(), l, w, qty, edge_l, edge_w };
 
     let lower = Spec { drawer_modules: 1, top_rails: true, plinth: 100, leg: "chan".into(), ..base.clone() };
     let upper = Spec { extras: vec![extra("bat-treo", 4)], ..base.clone() };
@@ -75,27 +74,8 @@ pub fn library() -> Library {
     let tv = Spec { drawer_modules: 1, drawers_per_module: 1, open_modules: 1, shelves: 0, ..base.clone() };
     let shoe = Spec { shelves: 5, plinth: 80, ..base.clone() };
     let flat = Spec { shape: Shape::Flat, ..base.clone() };
-    let bed = Spec {
-        shape: Shape::Free,
-        parts: vec![
-            part("Đầu giường", "mdf17v", 1000, 850, 2, 2, 2),
-            part("Vai giường", "mdf17v", 2000, 300, 2, 2, 2),
-            part("Đuôi giường", "mdf17v", 1640, 300, 1, 2, 2),
-            part("Thanh đỡ giữa", "mdf17t", 1960, 250, 1, 1, 0),
-            part("Giát phản", "mdf17t", 1960, 800, 2, 0, 0),
-        ],
-        extras: vec![extra("dat-giuong", 1)],
-        ..base.clone()
-    };
-    let desk = Spec {
-        shape: Shape::Free,
-        parts: vec![
-            part("Mặt bàn", "mdf17v", 1200, 600, 2, 2, 2),
-            part("Chân hồi", "mdf17v", 733, 600, 2, 2, 2),
-            part("Yếm bàn", "mdf17v", 1166, 350, 1, 2, 2),
-        ],
-        ..base.clone()
-    };
+    let bed = Spec { shape: Shape::Bed, extras: vec![extra("dat-giuong", 1)], ..base.clone() };
+    let desk = Spec { shape: Shape::Desk, ..base.clone() };
 
     let mut products = Vec::new();
     let mut add = |id: &str, group: &str, name: &str, desc: &str, unit, price, min_qty: Decimal, (w, d, h), spec: Option<&Spec>| {
@@ -105,6 +85,7 @@ pub fn library() -> Library {
             cost_mode: if spec.is_some() { CostMode::Spec } else { CostMode::None },
             manual_cost: 0,
             spec: spec.cloned().unwrap_or_default(),
+            elev: 0,
         });
     };
     const MEL: &str = "Thùng và cánh MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm; phụ kiện giảm chấn";
@@ -125,6 +106,30 @@ pub fn library() -> Library {
     add("ke-sach", khach, "Kệ sách / kệ trang trí hở", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm", Unit::M2, 1_500_000, dec!(1), (1200, 300, 2200), Some(&shelf));
     add("tu-giay", khach, "Tủ giày", MEL, Unit::M2, 2_600_000, dec!(1), (1200, 350, 1200), Some(&shoe));
     add("vach", khach, "Vách ốp phẳng", "Tấm MDF chống ẩm 17mm phủ Melamine, dán cạnh 4 mặt. Chưa gồm khung xương", Unit::M2, 620_000, dec!(1), (3000, 0, 2700), Some(&flat));
+    // Mẫu cho thư viện 3D: không có đơn giá niêm yết, tính từ giá vốn + lợi nhuận.
+    let glass = |s: &Spec| Spec { front: "kinh".into(), front_edge: "pvc1".into(), ..s.clone() };
+    let tall = Spec { shelves: 5, plinth: 100, ..base.clone() };
+    let chest = |drawers| Spec { modules: 1, drawer_modules: 1, drawers_per_module: drawers, ..base.clone() };
+    let vanity = Spec { shelves: 0, top_rails: true, extras: vec![], ..base.clone() };
+    add("tu-kho", bep, "Tủ đồ khô / tủ đứng bếp", MEL, Unit::Cai, 0, z, (600, 600, 2200), Some(&tall));
+    add("dao-bep", bep, "Đảo bếp", MEL, Unit::Cai, 0, z, (1800, 800, 810), Some(&Spec { end_panels: 2, ..lower.clone() }));
+    add("bep-kt", bep, "Tủ bếp kịch trần", MEL, Unit::Md, 0, dec!(1), (3000, 350, 400), Some(&Spec { shelves: 0, ..upper.clone() }));
+    add("tu-ao-kt", ngu, "Tủ quần áo kịch trần", MEL, Unit::M2, 0, dec!(1), (2000, 600, 2700), Some(&wardrobe));
+    add("giuong-18", ngu, "Giường ngủ 1,8 × 2,0 m", "MDF chống ẩm 17mm phủ Melamine; khung sắt và nan đỡ nệm. Chưa gồm nệm", Unit::Cai, 0, z, (1840, 2050, 1000), Some(&bed));
+    add("giuong-12", ngu, "Giường đơn 1,2 × 2,0 m", "MDF chống ẩm 17mm phủ Melamine; khung sắt và nan đỡ nệm. Chưa gồm nệm", Unit::Cai, 0, z, (1240, 2050, 900), Some(&bed));
+    add("tab", ngu, "Tab đầu giường", MEL, Unit::Cai, 0, z, (450, 400, 450), Some(&chest(2)));
+    add("tu-keo", ngu, "Tủ ngăn kéo", MEL, Unit::Cai, 0, z, (900, 450, 850), Some(&chest(4)));
+    add("ban-phan", ngu, "Bàn trang điểm nhỏ", "MDF chống ẩm 17mm phủ Melamine, mặt dày 34mm", Unit::Cai, 0, z, (900, 420, 750), Some(&desk));
+    add("tu-kinh", khach, "Tủ trưng bày cánh kính", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh kính cường lực khung nhôm; hậu MDF 9mm", Unit::Cai, 0, z, (900, 350, 2100), Some(&glass(&Spec { shelves: 4, plinth: 60, ..base.clone() })));
+    add("ke-treo", khach, "Kệ treo tường", "MDF chống ẩm 17mm phủ Melamine; dán cạnh PVC 1mm", Unit::Cai, 0, z, (1000, 250, 300), Some(&Spec { modules: 1, shelves: 0, back: String::new(), band_all: true, ..shelf.clone() }));
+    add("tu-ho-so", khach, "Tủ sách / hồ sơ có cánh", MEL, Unit::Cai, 0, z, (800, 400, 2000), Some(&Spec { shelves: 4, plinth: 60, ..base.clone() }));
+    add("tu-lavabo", "Vệ sinh", "Tủ lavabo treo", MEL, Unit::Cai, 0, z, (800, 480, 500), Some(&vanity));
+    add("tu-guong", "Vệ sinh", "Tủ treo phòng vệ sinh", MEL, Unit::Cai, 0, z, (700, 160, 700), Some(&Spec { shelves: 2, ..base.clone() }));
+    let ht = "Hoàn thiện phòng";
+    add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("len-chan", ht, "Len chân tường", "", Unit::Md, 0, z, (0, 0, 0), None);
+    add("tran", ht, "Trần thạch cao", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("son-tuong", ht, "Sơn tường", "", Unit::M2, 0, z, (0, 0, 0), None);
     let khac = "Thuê ngoài & dịch vụ";
     add("mat-da", khac, "Mặt đá bếp", "Đá nhân tạo gốc thạch anh, gồm khoét chậu và bếp", Unit::Md, 3_200_000, dec!(1), (3000, 600, 0), None);
     add("kinh-op", khac, "Kính ốp bếp", "Kính cường lực 8mm sơn màu", Unit::M2, 950_000, dec!(1), (3000, 0, 600), None);
@@ -134,7 +139,57 @@ pub fn library() -> Library {
         let p = products.iter_mut().find(|p| p.id == id).unwrap();
         (p.cost_mode, p.manual_cost) = (CostMode::Manual, c);
     }
+    for p in &mut products {
+        if p.price == 0 && p.cost_mode == CostMode::Spec {
+            p.price_mode = PriceMode::Cost;
+        }
+        p.elev = elevation(&p.id);
+    }
     Library { book, products }
+}
+
+fn elevation(id: &str) -> i64 {
+    match id {
+        "bep-tren" | "bep-tren-acr" => 1_450,
+        "bep-kt" => 2_250,
+        "kinh-op" => 850,
+        "ke-treo" => 1_400,
+        "tu-lavabo" => 300,
+        "tu-guong" => 1_300,
+        _ => 0,
+    }
+}
+
+/// Bảng giá lập từ bản chưa có thiết kế 3D: thêm các mẫu mới, không đụng tới giá
+/// và sản phẩm xưởng đã sửa. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
+pub fn upgrade(l: &mut Library) {
+    for p in library().products {
+        match l.products.iter_mut().find(|q| q.id == p.id) {
+            Some(q) => {
+                if q.elev == 0 {
+                    q.elev = p.elev;
+                }
+                // Giường và bàn mẫu cũ khai chi tiết cố định; nếu chưa ai sửa thì chuyển sang kiểu tự co giãn.
+                let sizes: i64 = q.spec.parts.iter().map(|x| x.l * x.w * x.qty).sum();
+                if q.spec.shape == Shape::Free && [("giuong", 7_018_000), ("ban", 2_727_700)].contains(&(q.id.as_str(), sizes)) {
+                    q.spec.shape = p.spec.shape;
+                    q.spec.parts.clear();
+                }
+            }
+            None => {
+                let s = &p.spec;
+                let known = p.cost_mode != CostMode::Spec
+                    || ([&s.carcass, &s.front, &s.back].iter().all(|b| b.is_empty() || l.book.board(b).is_some())
+                        && [&s.edge, &s.front_edge].iter().all(|e| l.book.edge(e).is_some())
+                        && [&s.hinge, &s.slide, &s.handle, &s.leg].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
+                        && s.extras.iter().all(|e| l.book.hw(&e.hw).is_some()));
+                // Chỉ thêm mẫu mới của thư viện 3D (chưa có đơn giá); mẫu cũ thiếu là do xưởng đã xoá.
+                if known && p.price == 0 {
+                    l.products.push(p);
+                }
+            }
+        }
+    }
 }
 
 pub fn settings() -> Settings {

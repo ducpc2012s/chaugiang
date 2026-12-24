@@ -14,8 +14,12 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
         div.bar.noprint {
             div.titled { h1 { "Vật tư & cắt ván · " (q.code()) } }
             div.actions {
-                a.btn href={ "/bao-gia/" (q.id) } { "← Quay lại báo giá" }
-                a.btn href={ "/bao-gia/" (q.id) "/san-xuat/excel" } { "Tải Excel" }
+                // Số 0 = bản tạm tính thẳng từ thiết kế 3D, chưa lưu thành báo giá.
+                @if q.id == 0 { @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "← Quay lại thiết kế" } a.btn href={ "/thiet-ke/" (d) "/vat-tu/excel" } { "Tải Excel" } } }
+                @else {
+                    a.btn href={ "/bao-gia/" (q.id) } { "← Quay lại báo giá" }
+                    a.btn href={ "/bao-gia/" (q.id) "/san-xuat/excel" } { "Tải Excel" }
+                }
                 button.primary data-print="1" { "In" }
             }
         }
@@ -27,7 +31,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                 div.scroll { table.rows {
                     thead { tr { th { "Loại ván" } th.r { "Chi tiết" } th.r { "Diện tích tinh" } th.r { "Số tấm" } th.r { "Hao hụt thực" } th.r { "Tiền mua (đ)" } } }
                     tbody { @for b in &p.boards { tr {
-                        td { (b.board.name) @if !b.board.by_area { small { " " (b.board.sheet_l) "×" (b.board.sheet_w) } } }
+                        td { (b.title()) @if !b.board.by_area { small { " " (b.board.sheet_l) "×" (b.board.sheet_w) } } }
                         td.r { (b.rows.iter().map(|r| r.part.qty).sum::<i64>()) }
                         td.r { (fmt_fixed(m2(b.area_mm2), 2)) " m²" }
                         @if b.board.by_area { td.r colspan="2" { "đặt theo m²" } td.r { (fmt_money(to_vnd(m2(b.area_mm2) * Decimal::from(b.board.price)))) } }
@@ -43,8 +47,8 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                     @if buy > est { span.lo { "Chênh " (fmt_money(buy - est)) " đ do ván phải mua chẵn tấm; nên tận dụng tấm dư hoặc tăng % hao hụt cho công trình nhỏ." } } }
             }
             div.two {
-                section.card { h2 { "Nẹp dán cạnh" } table.rows { tbody { @for (e, mm) in &p.edges { tr {
-                    td { (e.name) }
+                section.card { h2 { "Nẹp dán cạnh" } table.rows { tbody { @for (e, color, mm) in &p.edges { tr {
+                    td { (title(&e.name, *color)) }
                     td.r { b { (fmt_fixed(Decimal::from(*mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + r.edge_waste_pct / Decimal::ONE_HUNDRED), 1)) } " m (gồm " (fmt_dec(r.edge_waste_pct)) "% hao hụt)" }
                 } } } } }
                 section.card { h2 { "Phụ kiện" } table.rows { tbody { @for (h, n) in &p.hardware { tr { td { (h.name) } td.r { b { (n) } " " (h.unit) } } } } } }
@@ -52,7 +56,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
             @for b in &p.boards { (board(b)) }
         }
     };
-    page(&format!("Vật tư {}", q.code()), Tab::Quotes, body)
+    page(&format!("Vật tư {}", q.code()), if q.id == 0 { Tab::Design } else { Tab::Quotes }, body)
 }
 
 fn board(b: &BoardPlan) -> Html {
@@ -70,7 +74,7 @@ fn board(b: &BoardPlan) -> Html {
     }
     html! {
         section.card.cut {
-            h2 { (b.board.name) }
+            h2 { (b.title()) }
             @if let Some(p) = &b.plan && !p.too_big.is_empty() {
                 p.lo { "Không cắt được vì lớn hơn khổ tấm: " (p.too_big.iter().map(|t| format!("{}×{} {}", b.rows[*t].part.l, b.rows[*t].part.w, b.rows[*t].part.name)).collect::<Vec<_>>().join("; ")) }
             }

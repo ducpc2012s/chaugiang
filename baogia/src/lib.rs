@@ -1,8 +1,12 @@
 pub mod calc;
+pub mod design;
 pub mod edit;
 pub mod model;
 pub mod money;
 pub mod nesting;
+pub mod production;
+pub mod scene;
 pub mod seed;
 pub mod store;
-pub mod production; pub mod web; pub mod xlsx;
+pub mod web;
+pub mod xlsx;

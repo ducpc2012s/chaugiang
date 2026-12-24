@@ -171,10 +171,10 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
     }
     let edge_m = |mm: i64| round_half_up(Decimal::from(mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + r.edge_waste_pct / Decimal::ONE_HUNDRED), 1);
     let boards = p.boards.iter().map(|b| {
-        if b.board.by_area { (b.board.name.clone(), "m²".to_string(), round_half_up(m2(b.area_mm2), 2), b.board.price) }
-        else { (b.board.name.clone(), "tấm".into(), Decimal::from(b.sheets()), b.board.price) }
+        if b.board.by_area { (b.title(), "m²".to_string(), round_half_up(m2(b.area_mm2), 2), b.board.price) }
+        else { (b.title(), "tấm".into(), Decimal::from(b.sheets()), b.board.price) }
     });
-    let edges = p.edges.iter().map(|(e, mm)| (e.name.clone(), "m".to_string(), edge_m(*mm), e.price));
+    let edges = p.edges.iter().map(|(e, color, mm)| (title(&e.name, *color), "m".to_string(), edge_m(*mm), e.price));
     let hw = p.hardware.iter().map(|(h, n)| (h.name.clone(), h.unit.clone(), Decimal::from(*n), h.price));
     let mut row = 3;
     let mut sum = 0;
@@ -203,7 +203,7 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
     for b in &p.boards {
         for (n, x) in b.rows.iter().enumerate() {
             let banded = !b.board.by_area && x.part.edge_mm() > 0;
-            ws.write_with_format(row, 0, &b.board.name, &cell)?;
+            ws.write_with_format(row, 0, b.title(), &cell)?;
             ws.write_with_format(row, 1, (n + 1) as u32, &num)?;
             ws.write_with_format(row, 2, &x.item, &cell)?;
             ws.write_with_format(row, 3, &x.part.name, &cell)?;

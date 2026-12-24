@@ -2,6 +2,7 @@
 
 Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ công nghiệp. Viết bằng Rust, đóng gói thành **một file chạy duy nhất**, không cần cài thêm gì, không cần Internet.
 
+- **Thiết kế 3D**: dựng lại căn nhà từ số đo khảo sát, kéo thả nội thất, ra khối lượng vật tư và báo giá từ chính bản vẽ.
 - Báo giá cho khách theo **md / m² / cái**, in A4 hoặc lưu PDF, xuất Excel có công thức.
 - Đồng thời **bóc tách giá vốn** từ cấu tạo tủ (ván, nẹp, phụ kiện, nhân công, chi phí chung) để biết từng hạng mục lãi bao nhiêu. Bản gửi khách không bao giờ chứa giá vốn.
 - Từ chính báo giá đó ra luôn **danh sách vật tư, bảng cắt và sơ đồ cắt ván**.
@@ -9,6 +10,8 @@ Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ c�
 ## Chạy phần mềm
 
 **Windows:** chép `baogia.exe` vào một thư mục riêng (ví dụ `D:\BaoGia`), bấm đúp. Trình duyệt tự mở. Giữ cửa sổ đen mở trong lúc làm việc. Dữ liệu nằm trong thư mục `du-lieu` ngay cạnh file chạy.
+
+**Nâng cấp từ bản cũ:** tắt phần mềm, chép đè `baogia.exe` mới, giữ nguyên thư mục `du-lieu`. Báo giá và giá đã nhập không đổi; các sản phẩm mẫu mới được thêm vào Bảng giá.
 
 **Tự biên dịch** (cần [Rust](https://rustup.rs) và một trình biên dịch C):
 
@@ -34,6 +37,38 @@ Mẹo:
 - `Enter` sang ô kế tiếp.
 - Ngồi cạnh khách: bấm **Ẩn / hiện giá vốn**.
 - Tủ đã chỉnh ưng ý: ⋯ → **Lưu thành sản phẩm mẫu**.
+
+## Thiết kế 3D từ số đo khảo sát
+
+Vào tab **Thiết kế 3D → Mở căn hộ mẫu** để xem thử, hoặc **+ Thiết kế mới** để làm công trình thật.
+
+**1. Dựng phòng.** Mọi số đo là kích thước **lọt lòng**, đúng như kéo thước tại hiện trường. Gõ `3650`, `3.650`, `3,65m` hay `365cm` đều được.
+
+| Cách | Dùng khi |
+|---|---|
+| Nhập Ngang × Dọc × Cao | Phòng chữ nhật hoặc chữ L |
+| Đo vòng quanh phòng | Có sổ khảo sát: gõ dài từng tường rồi bấm mũi tên chỉ hướng. Lệch nhỏ (1% chu vi, tối đa 150 mm) được chia đều; lệch lớn thì báo hở bao nhiêu để đo lại |
+| Kéo khung, Vẽ từng góc | Phác nhanh, sau đó bấm vào số đo của tường để gõ số đúng |
+
+Kéo tên phòng để ghép các phòng; chúng tự khít nhau đúng một bề dày tường. Sàn và trần có sẵn theo phòng. Cửa đặt ở một phòng cũng là cửa của phòng bên kia tường.
+
+**2. Đặt đồ.** Kéo thẻ từ thư viện vào mặt bằng hoặc vào hình 3D (trên điện thoại: chạm thẻ rồi chạm chỗ đặt). Tủ tự áp lưng vào tường và khít vào nhau. Giữ `Shift` để đặt tự do. Bấm vào một món để:
+
+- kéo chấm tròn hoặc gõ số để đổi kích thước; gõ khoảng cách tới tường trái, phải; **Kéo kín tường** để lấp hết khoảng trống;
+- đổi màu, số khoang, ngăn kéo, loại ván, phụ kiện, thêm mặt đá.
+
+Phím tắt: `R` xoay, `Ctrl+D` nhân bản, `Delete` xoá, `Ctrl+Z` hoàn tác, mũi tên dịch 10 mm.
+
+**3. Kiểm tra.** Khung bên phải nhắc các chỗ tủ chồng nhau, chắn cửa, xuyên tường, cao hơn trần, che ổ điện hoặc đầu nước. Bấm **Mở cánh**, **Đi trong phòng** để cho khách xem; lưu ảnh hoặc in bản vẽ.
+
+**4. Vật tư và báo giá.** **Vật tư & cắt ván** ra số tấm ván theo từng màu, nẹp, phụ kiện, bảng cắt và sơ đồ cắt. **Tạo báo giá** đưa mọi sản phẩm vào báo giá theo phòng.
+
+- Sửa bản vẽ rồi bấm **Cập nhật báo giá**: chỉ những gì bản vẽ thay đổi mới được ghi sang. Dòng tự thêm, đơn giá và câu chữ đã sửa tay trên báo giá được giữ nguyên. Báo giá đã khoá thì phần mềm lập bản điều chỉnh.
+- Đơn giá lấy từ **Bảng giá**. Sản phẩm bán theo cái mà đổi kích thước, hoặc bất kỳ sản phẩm nào đổi vật liệu, được tính lại từ giá vốn + lợi nhuận vì đơn giá niêm yết không còn đúng.
+- Mặt đá tính theo tổng chiều dài các tủ có mặt đá; tủ chữ L đặt hai dãy thì góc giao tính theo cách bạn đặt tủ.
+- Sàn, len chân tường, trần, sơn tính theo diện tích thật của phòng (đã trừ cửa) khi tích chọn trong phòng. Các mục này chưa có đơn giá mẫu, cần nhập ở **Bảng giá**.
+
+Hình 3D của tủ dựng từ đúng danh sách tấm ván dùng để cắt, nên nhìn thấy gì thì bảng cắt có đúng tấm đó.
 
 ## Công thức
 
@@ -97,7 +132,10 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 
 ## Giới hạn hiện tại
 
-- Bóc tách dựng sẵn cho thùng tủ và tấm phẳng. Bàn, giường, chi tiết cong, cánh lùa khai báo từng chi tiết trong “Chi tiết ván”.
+- Bóc tách dựng sẵn cho thùng tủ, tấm phẳng, giường và bàn. Tủ góc liền khối, chi tiết cong, cánh lùa khai báo từng chi tiết trong “Chi tiết ván”.
+- Thiết kế 3D: mỗi phòng một cao độ trần phẳng; chưa có trần giật cấp, mái dốc, tường cong, cầu thang, nhiều tầng trong một bản vẽ. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
+- Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
+- Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
 - Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối; chưa xuất file cho máy CNC.
 - Giá vốn tính theo % hao hụt. Công trình nhỏ mua chẵn tấm có thể tốn hơn; trang **Vật tư & cắt ván** hiện rõ khoản chênh này.
 
@@ -110,11 +148,22 @@ src/
 ├── calc.rs        bóc tách, giá vốn, đơn giá, tổng hợp
 ├── nesting.rs     xếp chi tiết lên tấm
 ├── production.rs  dự trù vật tư cho cả công trình
+├── design.rs      thiết kế: phòng, khép số đo, cảnh báo, sinh và cập nhật báo giá
+├── scene.rs       hình khối 3D của sản phẩm, đồ trang trí, bảng màu
 ├── edit.rs        kiểm tra và ghi từng thao tác sửa
 ├── seed.rs        dữ liệu mẫu
 ├── store.rs       SQLite, sao lưu, phục hồi
 ├── xlsx.rs        xuất Excel
 └── web/           các trang giao diện (HTML dựng bằng Rust)
-static/            CSS và một lớp JavaScript mỏng, không chứa phép tính
+static/            CSS và JavaScript hiển thị, thao tác chuột; khối lượng và tiền đều tính trong Rust
 tests/             kiểm thử số học và kiểm thử qua HTTP
+```
+
+## Thư viện bên ngoài
+
+Phần hiển thị 3D dùng [three.js](https://threejs.org) 0.188.0 (giấy phép MIT, xem `static/three.LICENSE.txt`), nhúng sẵn trong file chạy nên không cần Internet. `static/three.js` là bản đóng gói từ `static/three.entry.js`:
+
+```bash
+npm install three@0.188.0 esbuild
+npx esbuild static/three.entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=static/three.js
 ```

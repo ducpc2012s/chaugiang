@@ -160,6 +160,7 @@ fn set_item(i: &mut Item, f: &str, v: &str) -> Res {
         "d" => i.d = mm(v)?,
         "h" => i.h = mm(v)?,
         "count" => i.count = parse_int(v, 1, 1_000)?,
+        "qty" => i.qty = if v.trim().is_empty() { None } else { Some(parse_dec(v, 100_000)?).filter(|q| !q.is_zero()) },
         "unit" => i.unit = Unit::from_code(v)?,
         "min_qty" => i.min_qty = parse_dec(v, 100)?,
         "price_mode" => i.price_mode = PriceMode::from_code(v)?,
@@ -207,10 +208,21 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
     Ok(())
 }
 
+/// Giới hạn của cấu tạo do trang thiết kế gửi lên (giống giới hạn khi gõ từng ô).
+pub fn check_spec(s: &Spec) -> Res {
+    let ok = [
+        (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
+        (s.plinth, 500), (s.upper_h, MAX_MM), (s.end_panels, 10), (s.drawers_per_module - 1, 11),
+    ].iter().all(|(v, max)| (0..=*max).contains(v));
+    let parts = s.parts.len() <= 200 && s.parts.iter().all(|p| (0..=MAX_MM).contains(&p.l) && (0..=MAX_MM).contains(&p.w) && (0..=500).contains(&p.qty) && (0..=2).contains(&p.edge_l) && (0..=2).contains(&p.edge_w));
+    let extras = s.extras.len() <= 100 && s.extras.iter().all(|e| (0..=1_000).contains(&e.qty));
+    if ok && parts && extras { Ok(()) } else { Err("Cấu tạo có con số vượt giới hạn cho phép".into()) }
+}
+
 pub fn item_from(p: &Product, id: u32) -> Item {
     Item {
         id, name: p.name.clone(), desc: p.desc.clone(), w: p.w, d: p.d, h: p.h, count: 1, unit: p.unit, min_qty: p.min_qty,
-        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(),
+        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(), qty: None, colors: Default::default(), src: vec![], base: None,
     }
 }
 
@@ -225,7 +237,7 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
             out.extend(b(&s.front).map(|n| format!("Cánh: {n}")));
             out.extend(b(&s.back).map(|n| format!("Hậu: {n}")));
         }
-        Shape::Flat => out.extend(b(&s.front)),
+        Shape::Flat | Shape::Bed | Shape::Desk => out.extend(b(&s.front)),
         Shape::Free => {
             let mut names: Vec<String> = s.parts.iter().filter_map(|p| b(&p.board)).collect();
             names.sort();
@@ -275,7 +287,7 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
             let item = match *pid {
                 "trong" => Item {
                     id, name: String::new(), desc: String::new(), w: 0, d: 0, h: 0, count: 1, unit: Unit::Cai, min_qty: Decimal::ZERO,
-                    price_mode: PriceMode::List, unit_price: 0, cost_mode: CostMode::None, manual_cost: 0, profit_pct: None, spec: Spec::default(),
+                    price_mode: PriceMode::List, unit_price: 0, cost_mode: CostMode::None, manual_cost: 0, profit_pct: None, spec: Spec::default(), qty: None, colors: Default::default(), src: vec![], base: None,
                 },
                 pid => item_from(lib.products.iter().find(|p| p.id == pid).ok_or("Sản phẩm không còn trong bảng giá")?, id),
             };
@@ -284,7 +296,8 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
         ["dup", id] => {
             let (s, n) = locate(q, id)?;
             let new = q.new_id();
-            let copy = Item { id: new, ..q.sections[s].items[n].clone() };
+            // Bản sao là dòng nhập tay: cập nhật từ thiết kế 3D không đụng tới nó.
+            let copy = Item { id: new, src: vec![], base: None, ..q.sections[s].items[n].clone() };
             q.sections[s].items.insert(n + 1, copy);
         }
         ["del", id] => {
@@ -303,14 +316,16 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
         }
         ["secadd", name] => {
             let id = q.new_id();
-            q.sections.push(Section { id, name: text(name, 200), items: vec![] });
+            q.sections.push(Section { id, name: text(name, 200), items: vec![], room: None });
         }
         ["secdup", id] => {
             let at = sec_at(q, id)?;
             let mut copy = q.sections[at].clone();
             copy.id = q.new_id();
+            copy.room = None;
             copy.name = format!("{} (bản sao)", copy.name);
             for i in &mut copy.items {
+                (i.src, i.base) = (vec![], None);
                 i.id = q.new_id();
             }
             q.sections.insert(at + 1, copy);
@@ -376,6 +391,7 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
                 group: old.map_or("Mẫu của xưởng".into(), |n| lib.products[n].group.clone()),
                 name: i.name, desc: i.desc, unit: i.unit, price, min_qty: i.min_qty, w: i.w, d: i.d, h: i.h,
                 price_mode: i.price_mode, cost_mode: i.cost_mode, manual_cost: i.manual_cost, spec: i.spec,
+                elev: old.map_or(0, |n| lib.products[n].elev),
             };
             match old {
                 Some(n) => lib.products[n] = p,
@@ -443,6 +459,7 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
                 "unit" => p.unit = Unit::from_code(v)?,
                 "price" => p.price = parse_money(v)?,
                 "min_qty" => p.min_qty = parse_dec(v, 100)?,
+                "elev" => p.elev = parse_int(v, 0, 5_000)?,
                 _ => return Err(unknown(k)),
             }
         }
@@ -469,7 +486,7 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             let id = fresh_id("sp", |id| l.products.iter().any(|p| p.id == id));
             l.products.push(Product {
                 id, group: "Mẫu của xưởng".into(), name: "Sản phẩm mới".into(), desc: String::new(), unit: Unit::Cai, price: 0, min_qty: Decimal::ZERO,
-                w: 0, d: 0, h: 0, price_mode: PriceMode::List, cost_mode: CostMode::None, manual_cost: 0, spec: Spec::default(),
+                w: 0, d: 0, h: 0, price_mode: PriceMode::List, cost_mode: CostMode::None, manual_cost: 0, spec: Spec::default(), elev: 0,
             });
         }
         ["del", kind, id] => {

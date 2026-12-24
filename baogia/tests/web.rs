@@ -26,7 +26,10 @@ fn env(name: &str) -> Env {
 }
 
 async fn call(r: &Router, method: &str, url: &str, headers: &[(&str, &str)], body: impl Into<Body>) -> (Response<()>, Vec<u8>) {
-    let mut req = Request::builder().method(method).uri(url).header("host", "localhost:8686").header("content-type", "application/x-www-form-urlencoded");
+    let mut req = Request::builder().method(method).uri(url).header("host", "localhost:8686");
+    if !headers.iter().any(|h| h.0 == "content-type") {
+        req = req.header("content-type", "application/x-www-form-urlencoded");
+    }
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -214,4 +217,147 @@ async fn template_and_search() {
     assert!(get(&e.local, "/bang-gia").await.1.contains("Tủ bếp dưới kiểu mới"));
     assert!(get(&e.local, "/?q=chi%20hoa").await.1.contains("Chị Hoà"), "tìm không dấu");
     assert!(!get(&e.local, "/?q=anh%20nam").await.1.contains("Chị Hoà"));
+}
+
+// ------------------------------------------------------------- Thiết kế 3D
+
+const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
+
+async fn data(e: &Env, id: i64) -> serde_json::Value {
+    let (s, b) = get(&e.local, &format!("/thiet-ke/{id}/du-lieu")).await;
+    assert_eq!(s, 200, "{b}");
+    serde_json::from_str(&b).unwrap()
+}
+async fn put(e: &Env, id: i64, rev: i64, design: &serde_json::Value) -> (StatusCode, String) {
+    let body = serde_json::json!({ "rev": rev, "design": design }).to_string();
+    let (r, b) = call(&e.local, "PUT", &format!("/thiet-ke/{id}"), JSON, body).await;
+    (r.status(), String::from_utf8(b).unwrap())
+}
+async fn quote_from(e: &Env, id: i64) -> String {
+    let (r, b) = call(&e.local, "POST", &format!("/thiet-ke/{id}/bao-gia"), &[], "").await;
+    assert_eq!(r.status(), 200, "{}", String::from_utf8_lossy(&b));
+    r.headers()["x-goto"].to_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn design_to_quote_and_back() {
+    let e = env("design");
+    let (r, _) = call(&e.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
+    assert_eq!(r.headers()["x-goto"], "/thiet-ke/1");
+    let d = data(&e, 1).await;
+    assert!(d["products"].as_array().unwrap().iter().all(|p| !p["prims"].as_array().unwrap().is_empty()));
+    assert!(d["decor"].as_array().unwrap().len() > 40);
+    assert_eq!(d["info"]["quote"], serde_json::Value::Null);
+    let total = d["info"]["subtotal"].as_str().unwrap().to_string();
+
+    // Tạo báo giá: cùng số tiền, dữ liệu báo khớp; tạo lần nữa không sinh báo giá thứ hai.
+    assert_eq!(quote_from(&e, 1).await, "/bao-gia/1");
+    assert!(get(&e.local, "/bao-gia/1").await.1.contains(&total));
+    assert_eq!(data(&e, 1).await["info"]["quote"]["stale"], false);
+    assert_eq!(quote_from(&e, 1).await, "/bao-gia/1");
+
+    // Sửa bản vẽ: báo chưa khớp, cập nhật xong lại khớp.
+    let mut design = d["design"].clone();
+    let rev = d["rev"].as_i64().unwrap();
+    design["objects"].as_array_mut().unwrap().retain(|o| o["product"]["id"] != "ke-tv");
+    let (s, b) = put(&e, 1, rev, &design).await;
+    assert_eq!(s, 200, "{b}");
+    let saved: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(saved["info"]["quote"]["stale"], true);
+    // Bản cũ hơn không được ghi đè bản mới.
+    assert_eq!(put(&e, 1, rev, &d["design"]).await.0, StatusCode::CONFLICT);
+    assert_eq!(quote_from(&e, 1).await, "/bao-gia/1");
+    assert!(!get(&e.local, "/bao-gia/1").await.1.contains("Kệ tivi\""));
+
+    // Báo giá đã gửi khách thì không sửa, mà mở bản điều chỉnh.
+    ok(&e, "/bao-gia/1", "set", "status", "gui").await;
+    design["objects"].as_array_mut().unwrap().retain(|o| o["product"]["id"] != "tu-giay");
+    assert_eq!(put(&e, 1, saved["rev"].as_i64().unwrap(), &design).await.0, 200);
+    let before = get(&e.local, "/bao-gia/1/in").await.1;
+    assert_eq!(quote_from(&e, 1).await, "/bao-gia/2");
+    assert_eq!(get(&e.local, "/bao-gia/1/in").await.1, before);
+
+    let (s, page) = get(&e.local, "/thiet-ke/1/vat-tu").await;
+    assert!(s == 200 && page.contains("Ván cần mua") && page.contains("xanh rêu"));
+    let (r, b) = call(&e.local, "GET", "/thiet-ke/1/vat-tu/excel", &[], "").await;
+    assert!(r.status() == 200 && b.starts_with(b"PK"));
+}
+
+#[tokio::test]
+async fn design_refuses_bad_data() {
+    let e = env("design-bad");
+    call(&e.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
+    let d = data(&e, 1).await;
+    let rev = d["rev"].as_i64().unwrap();
+    let bad = |path: &str, v: serde_json::Value| {
+        let mut x = d["design"].clone();
+        *x.pointer_mut(path).unwrap() = v;
+        x
+    };
+    for (path, v) in [
+        ("/rooms/0/pts", serde_json::json!([[0, 0], [1, 1]])), ("/rooms/0/h", 5.into()), ("/objects/0/w", 0.into()), ("/objects/0/kind", "khong-co".into()),
+        ("/objects/0/x", 1e12.into()), ("/objects/1/id", d["design"]["objects"][0]["id"].clone()), ("/objects/0/product", serde_json::Value::Null),
+        ("/rooms/0/openings/0/wall", 99.into()),
+    ] {
+        let (s, b) = put(&e, 1, rev, &bad(path, v)).await;
+        assert!(s.is_client_error(), "{path}: {s} {b}");
+    }
+    assert_eq!(data(&e, 1).await["design"], d["design"]);
+    // Chữ người dùng gõ không thành mã HTML ở danh sách.
+    let (s, _) = put(&e, 1, rev, &bad("/name", "<script>x</script>".into())).await;
+    assert_eq!(s, 200);
+    assert!(!get(&e.local, "/thiet-ke").await.1.contains("<script>x"));
+    // Hình khối: kích thước và cấu tạo quá đáng không làm sập phần mềm.
+    let spec = d["products"][0]["product"]["spec"].clone();
+    let mut huge = spec.clone();
+    huge["modules"] = 1_000_000.into();
+    let body = serde_json::json!([
+        { "key": "a", "kind": "sp", "w": 3000, "d": 600, "h": 810, "by_spec": true, "spec": spec }, { "key": "b", "kind": "sofa", "w": -5, "d": 9_000_000_000_000i64, "h": 0 },
+        { "key": "c", "kind": "sp", "w": 3000, "d": 600, "h": 810, "by_spec": true, "spec": huge }]);
+    let (r, b) = call(&e.local, "POST", "/thiet-ke/hinh", JSON, body.to_string()).await;
+    assert_eq!(r.status(), 200);
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert!(v["a"].as_array().unwrap().len() > 10);
+    // Khép số đo qua HTTP.
+    let (r, b) = call(&e.local, "POST", "/thiet-ke/khep", JSON, r#"[{"len":4000,"dir":0},{"len":3000,"dir":90},{"len":3990,"dir":180},{"len":3000,"dir":270}]"#).await;
+    assert!(r.status() == 200 && String::from_utf8_lossy(&b).contains("\"dx\":10"));
+    let (r, _) = call(&e.local, "POST", "/thiet-ke/khep", JSON, r#"[{"len":4000,"dir":0},{"len":3000,"dir":90},{"len":2000,"dir":180}]"#).await;
+    assert_eq!(r.status(), 422);
+    // Máy khác trong mạng chưa mở khoá thì không xem được bản vẽ.
+    assert_ne!(get(&e.lan, "/thiet-ke/1/du-lieu").await.0, 200);
+}
+
+/// Dữ liệu của phiên bản chưa có thiết kế 3D: mở lên phải dùng được ngay và giữ nguyên giá xưởng đã sửa.
+#[tokio::test]
+async fn old_databases_are_upgraded() {
+    let e = env("upgrade");
+    sample(&e).await;
+    let file = std::fs::read_dir(&e.dir).unwrap().map(|f| f.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "db")).unwrap();
+    {
+        let db = rusqlite::Connection::open(&file).unwrap();
+        let lib: String = db.query_row("SELECT body FROM kv WHERE key='library'", [], |r| r.get(0)).unwrap();
+        let mut lib: serde_json::Value = serde_json::from_str(&lib).unwrap();
+        lib["products"].as_array_mut().unwrap().retain(|p| ["bep-duoi", "bep-tren", "tu-ao"].contains(&p["id"].as_str().unwrap()));
+        for p in lib["products"].as_array_mut().unwrap() {
+            p.as_object_mut().unwrap().remove("elev");
+            p["price"] = 1_234_000.into();
+        }
+        db.execute("UPDATE kv SET body=?1 WHERE key='library'", [lib.to_string()]).unwrap();
+        db.execute_batch("DELETE FROM kv WHERE key='library_version'; DROP TABLE designs; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    }
+    let old = std::fs::read(&file).unwrap();
+    let check = async |r: &Router| {
+        let (_, page) = get(r, "/bang-gia").await;
+        assert!(page.contains("1.234.000") && page.contains("Đảo bếp") && (page.contains("1450") || page.contains("1.450")));
+        assert_eq!(get(r, "/thiet-ke").await.0, 200);
+    };
+    let again = web::router(web::App::new(Store::open(&e.dir).unwrap(), e.dir.clone(), vec![])).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+    check(&again).await;
+    // Phục hồi một bản sao lưu cũ vào phần mềm mới cũng vậy.
+    let f = env("upgrade-restore");
+    let (r, b) = call(&f.local, "POST", "/phuc-hoi", &[], old).await;
+    assert!(r.status().is_success(), "{}", String::from_utf8_lossy(&b));
+    check(&f.local).await;
+    let (r, _) = call(&f.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
+    assert_eq!(r.status(), 200);
 }
