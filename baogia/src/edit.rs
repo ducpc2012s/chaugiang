@@ -65,6 +65,35 @@ pub fn set_rate(r: &mut Rates, k: &str, v: &str) -> Res {
     Ok(())
 }
 
+/// Số mm có thể lẻ đến phần mười (22,5) thành phần mười mm.
+fn tenths(v: &str, min: i64, max: i64) -> Res<i64> {
+    let n = to_vnd(parse_dec(v, max)? * Decimal::TEN);
+    if n < min * 10 { Err(format!("Nhập từ {min} đến {max} mm")) } else { Ok(n) }
+}
+
+/// Quy cách liên kết và khoan.
+pub fn set_join(j: &mut Joinery, k: &str, v: &str) -> Res {
+    match k {
+        "kind" => j.kind = JoinKind::from_code(v)?,
+        "count" => j.count = flag(v),
+        "cam_b" => j.cam_b = parse_int(v, 20, 60)?,
+        "margin" => j.margin = parse_int(v, 30, 120)?,
+        "pitch" => j.pitch = parse_int(v, 150, 1_000)?,
+        "back" => j.back = BackMode::from_code(v)?,
+        "groove_in" => j.groove_in = parse_int(v, 5, 60)?,
+        "groove_d" => j.groove_d = parse_int(v, 3, 12)?,
+        "cup" => j.cup = tenths(v, 20, 30)?,
+        "cup_screws" => j.cup_screws = CupScrews::from_code(v)?,
+        "pilot" => j.pilot = tenths(v, 1, 6)?,
+        "pilot_d" => j.pilot_d = parse_int(v, 2, 14)?,
+        "shelf_adj" => j.shelf_adj = parse_int(v, 0, 5)?,
+        "handle_cc" => j.handle_cc = parse_int(v, 0, 1_200)?,
+        "premill" => j.premill = tenths(v, 0, 3)?,
+        _ => return Err(unknown(k)),
+    }
+    Ok(())
+}
+
 pub fn set_payment(list: &mut [Payment], i: &str, field: &str, v: &str) -> Res {
     let i = idx(i, list.len())?;
     match field {
@@ -108,6 +137,7 @@ pub fn set_quote(q: &mut Quote, k: &str, v: &str) -> Res {
         ["discount"] => q.discount = parse_discount(v)?,
         ["vat"] => q.vat = if v == "khong" { None } else { Some(parse_dec(v, 100)?) },
         ["rate", f] => set_rate(&mut q.book.rates, f, v)?,
+        ["join", f] => set_join(&mut q.book.join, f, v)?,
         ["pay", i, f] => set_payment(&mut q.payments, i, f, v)?,
         ["sec", id, "name"] => find_section(q, id)?.name = text(v, 200),
         ["item", id, f] => {
@@ -468,6 +498,7 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
     let name = || Some(text(v, 200)).filter(|s| !s.is_empty()).ok_or("Tên không được để trống".to_string());
     match k.split('.').collect::<Vec<_>>().as_slice() {
         ["rate", f] => set_rate(&mut l.book.rates, f, v)?,
+        ["join", f] => set_join(&mut l.book.join, f, v)?,
         ["board", id, f] => {
             let b = l.book.boards.iter_mut().find(|b| b.id == *id).ok_or_else(gone)?;
             match *f {
@@ -486,6 +517,7 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
             match *f {
                 "name" => e.name = name()?,
                 "price" => e.price = parse_money(v)?,
+                "thick" => e.thick = tenths(v, 0, 5)?,
                 _ => return Err(unknown(k)),
             }
         }
@@ -525,7 +557,7 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
         }
         ["add", "edge"] => {
             let id = fresh_id("nep", |id| l.book.edge(id).is_some());
-            l.book.edges.push(Edge { id, name: "Nẹp mới".into(), price: 0 });
+            l.book.edges.push(Edge { id, name: "Nẹp mới".into(), price: 0, thick: 10 });
         }
         ["add", "hwd"] => {
             let id = fresh_id("pk", |id| l.book.hw(id).is_some());

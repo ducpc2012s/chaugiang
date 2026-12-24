@@ -84,6 +84,78 @@ choices!(HwKind {
     Other = "khac", "Khác";
 });
 
+choices!(/// Cách ghép hai tấm vuông góc.
+JoinKind {
+    Cam = "cam", "Ốc cam 15 mm + chốt gỗ 8 mm";
+    Screw = "vit", "Vít liên kết 7×50";
+    Dowel = "chot", "Chốt gỗ 8 mm + keo";
+});
+
+choices!(/// Hậu tủ đặt thế nào.
+BackMode {
+    Over = "op", "Ốp sau lưng";
+    Groove = "ranh", "Lùa rãnh";
+});
+
+choices!(/// Hai lỗ bắt vít của chén bản lề: khoảng cách hai lỗ / lùi vào so với tâm chén.
+CupScrews {
+    S45 = "45", "45 / 9,5 mm";
+    S48 = "48", "48 / 6 mm";
+    S52 = "52", "52 / 5,5 mm";
+    None = "khong", "Không khoan mồi";
+});
+
+impl CupScrews {
+    /// (nửa khoảng cách, lùi vào), phần mười mm.
+    pub fn at(self) -> Option<(i64, i64)> {
+        match self {
+            CupScrews::S45 => Some((225, 95)),
+            CupScrews::S48 => Some((240, 60)),
+            CupScrews::S52 => Some((260, 55)),
+            CupScrews::None => None,
+        }
+    }
+}
+
+/// Quy cách liên kết và khoan của xưởng. Trường ghi “phần mười mm” để giữ được số lẻ như 22,5.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Joinery {
+    pub kind: JoinKind,
+    /// Tính ốc, chốt, vít thật vào giá vốn. Báo giá lập từ bản cũ để tắt nên tiền không đổi.
+    pub count: bool,
+    /// Tâm lỗ ốc cam cách cạnh tấm.
+    pub cam_b: i64,
+    /// Liên kết đầu tiên cách mép, và khoảng cách tối đa giữa hai liên kết.
+    pub margin: i64,
+    pub pitch: i64,
+    pub back: BackMode,
+    /// Mép sau của rãnh cách cạnh sau tấm, và độ sâu rãnh.
+    pub groove_in: i64,
+    pub groove_d: i64,
+    /// Tâm chén bản lề cách cạnh cánh, phần mười mm.
+    pub cup: i64,
+    pub cup_screws: CupScrews,
+    /// Lỗ mồi bắt vít đế bản lề, ray: đường kính (phần mười mm) và độ sâu (mm).
+    pub pilot: i64,
+    pub pilot_d: i64,
+    /// Số nấc 32 mm chỉnh được lên và xuống của đợt.
+    pub shelf_adj: i64,
+    /// Khoảng cách hai lỗ tay nắm; 0 = không khoan.
+    pub handle_cc: i64,
+    /// Máy dán cạnh phay bớt mỗi cạnh trước khi dán, phần mười mm.
+    pub premill: i64,
+}
+
+impl Default for Joinery {
+    fn default() -> Self {
+        Joinery {
+            kind: JoinKind::Cam, count: false, cam_b: 34, margin: 50, pitch: 400, back: BackMode::Over, groove_in: 18, groove_d: 8,
+            cup: 225, cup_screws: CupScrews::S45, pilot: 30, pilot_d: 10, shelf_adj: 1, handle_cc: 0, premill: 0,
+        }
+    }
+}
+
 choices!(/// Kiểu cấu tạo dùng để bóc tách chi tiết.
 Shape {
     Box = "thung", "Thùng tủ";
@@ -114,6 +186,13 @@ pub struct Edge {
     pub id: String,
     pub name: String,
     pub price: i64,
+    /// Độ dày nẹp, phần mười mm; khổ cắt nhỏ hơn thành phẩm đúng bằng phần nẹp dán thêm.
+    #[serde(default = "edge_thick")]
+    pub thick: i64,
+}
+
+fn edge_thick() -> i64 {
+    10
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,6 +254,8 @@ pub struct PriceBook {
     pub edges: Vec<Edge>,
     pub hardware: Vec<Hardware>,
     pub rates: Rates,
+    #[serde(default)]
+    pub join: Joinery,
 }
 
 impl PriceBook {

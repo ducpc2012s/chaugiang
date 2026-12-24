@@ -17,7 +17,7 @@ fn hw(id: &str, name: &str, kind: HwKind, unit: &str, price: i64) -> Hardware {
 }
 
 pub fn library() -> Library {
-    let edge = |id: &str, name: &str, price| Edge { id: id.into(), name: name.into(), price };
+    let edge = |id: &str, name: &str, price| Edge { id: id.into(), name: name.into(), price, thick: 10 };
     let book = PriceBook {
         boards: vec![
             board("mdf17t", "MDF chống ẩm 17mm phủ Melamine trơn/trắng", 17, 600_000, false, false),
@@ -54,8 +54,13 @@ pub fn library() -> Library {
             hw("lua-gc", "Bánh xe cánh lùa giảm chấn", HwKind::Slider, "cánh", 850_000),
             hw("ray-lua", "Ray nhôm đôi cho cánh lùa", HwKind::Track, "m", 110_000),
             hw("dat-giuong", "Bộ khung sắt + nan đỡ nệm", HwKind::Other, "bộ", 900_000),
+            hw(crate::joinery::CAM, "Ốc cam liên kết 15 mm (thân, chân, nắp)", HwKind::Other, "bộ", 1_500),
+            hw(crate::joinery::DOWEL, "Chốt gỗ 8×30", HwKind::Other, "cái", 200),
+            hw(crate::joinery::SCREW, "Vít liên kết 7×50", HwKind::Other, "cái", 600),
+            hw(crate::joinery::PIN, "Chốt đỡ đợt 5 mm", HwKind::Other, "cái", 500),
         ],
-        rates: Rates::default(),
+        rates: Rates { aux_per_m2: AUX_LEFT, ..Rates::default() },
+        join: Joinery { count: true, ..Joinery::default() },
     };
 
     let base = Spec {
@@ -198,19 +203,31 @@ const V3_PRODUCTS: [&str; 6] = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu
 /// Mẫu thêm ở bản 4 (tủ chia khoang).
 const V4_PRODUCTS: [&str; 8] = ["cab-keo", "cab-canh", "cab-chau", "cab-bep", "cab-lo", "cab-nang", "cab-kinh", "tu-ao-khoang"];
 
+/// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
+const AUX_LEFT: i64 = 6_000;
+
 /// Bảng giá lập từ bản `from`: thêm vật tư và mẫu mới của các bản sau, không đụng tới giá
 /// và sản phẩm xưởng đã sửa hay đã xoá. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
 pub fn upgrade(l: &mut Library, from: i64) {
     let new = library();
     if from < 3 {
-        for h in new.book.hardware.into_iter().filter(|h| V3_HW.contains(&h.id.as_str())) {
+        for h in new.book.hardware.iter().filter(|h| V3_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h.clone());
+            }
+        }
+    }
+    // Công tắc tính ốc, chốt vào giá vốn để tắt: tiền của xưởng đang dùng không tự đổi.
+    if from < 5 {
+        use crate::joinery::{CAM, DOWEL, PIN, SCREW};
+        for h in new.book.hardware.into_iter().filter(|h| [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str())) {
             if l.book.hw(&h.id).is_none() {
                 l.book.hardware.push(h);
             }
         }
     }
     for p in new.products {
-        if from >= 2 && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) && !V4_PRODUCTS.contains(&p.id.as_str()) {
+        if from >= 2 && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) && !(from < 4 && V4_PRODUCTS.contains(&p.id.as_str())) {
             continue;
         }
         match l.products.iter_mut().find(|q| q.id == p.id) {

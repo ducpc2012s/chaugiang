@@ -5,7 +5,7 @@ Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ c�
 - **Thiết kế 3D**: dựng lại căn nhà từ số đo khảo sát, kéo thả nội thất, ra khối lượng vật tư và báo giá từ chính bản vẽ.
 - Báo giá cho khách theo **md / m² / cái**, in A4 hoặc lưu PDF, xuất Excel có công thức.
 - Đồng thời **bóc tách giá vốn** từ cấu tạo tủ (ván, nẹp, phụ kiện, nhân công, chi phí chung) để biết từng hạng mục lãi bao nhiêu. Bản gửi khách không bao giờ chứa giá vốn.
-- Từ chính báo giá đó ra luôn **danh sách vật tư, bảng cắt và sơ đồ cắt ván**.
+- Từ chính báo giá đó ra luôn **danh sách vật tư, bảng cắt, sơ đồ cắt ván** và **bản vẽ sản xuất** có lỗ khoan từng tấm, hình lắp ráp, tem QR.
 
 ## Chạy phần mềm
 
@@ -155,6 +155,35 @@ Chỉ ghép tự động cho góc 90°, dãy đâm vào ở đầu tủ. Đâm v
 - Đáy, nóc, đợt là một tấm chữ L khoét góc; phần khoét bỏ vẫn tính vào ván. Cả hai cạnh lớn hơn khổ rộng tấm thì ghép hai tấm và có nhắc.
 - Hai cánh gập đôi, dùng cặp bản lề góc 165° + 135°.
 
+## Bản vẽ sản xuất và hệ liên kết
+
+Mở từ: trang vẽ → **⋯ → Bản vẽ sản xuất, lỗ khoan, tem**; chuột phải vào một tủ → **Bản vẽ sản xuất, lỗ khoan** (chỉ tủ đó); hoặc nút **Bản vẽ sản xuất** trong báo giá và trang Vật tư.
+
+- **Tờ đầu mỗi tủ**: hình tách rời có đánh số, phụ kiện cho một chiếc, việc thợ phải làm tay, bảng tấm với khổ thành phẩm và **khổ cắt đã trừ nẹp**. Dãy nhiều thùng có hình cả dãy và hình từng thùng.
+- **Bản khoan từng tấm**: tọa độ tính từ góc trái dưới của tấm đã dán nẹp, cạnh nẹp vẽ đậm. Lỗ nét đứt nằm ở mặt sau hoặc cạnh tấm. Bảng bên cạnh ghi loại lỗ, đường kính, độ sâu, tọa độ.
+- **Số hiệu tấm** như `T3-05` (tủ 3, tấm 5) dùng chung cho bản vẽ, bảng cắt, sơ đồ cắt, tem và Excel. Tấm giống hệt nhau trong cùng một tủ dùng chung một số hiệu.
+- **Tem dán tấm**: 24 tem 70 × 37 mm mỗi tờ A4, mã QR chứa số hiệu, tên tấm và khổ cắt.
+- **Excel** có thêm tờ **Lỗ khoan**, mỗi dòng một lỗ.
+
+**Quy cách** chỉnh ở **Bảng giá → Liên kết & khoan**, hoặc riêng cho một báo giá trong khung **Nội bộ**. Mặc định:
+
+| Mục | Cách đặt |
+|---|---|
+| Ghép tấm | Ốc cam 15 mm (tâm cách cạnh 34) + chốt gỗ 8×30. Đổi được sang vít 7×50 hoặc chốt + keo |
+| Vị trí | Ốc đầu cách mép 50, các ốc cách nhau không quá 400; chốt cách ốc đầu 32. Mối ngắn còn một ốc, một chốt |
+| Hậu | Ốp sau lưng; đổi được sang lùa rãnh (tủ góc luôn ốp) |
+| Bản lề | Chén Φ35 sâu 13, tâm cách cạnh cánh 22,5, cách đầu cánh 100; đế lùi 37 từ mép trước. Vướng đợt, vách, ray thì tự dời |
+| Ray bi | Lỗ đầu lùi 37 từ mặt trước hộp ngăn kéo, các lỗ sau cách 128 |
+| Đợt | 4 chốt Φ5, thêm một nấc 32 mm lên và xuống |
+
+Hai lỗ của mỗi liên kết được tính từ cùng một điểm trong tủ nên luôn trùng tâm. Lỗ đụng nhau, quá sát mép hay gần thủng ván được báo đỏ kèm số hiệu tấm.
+
+**Không khoan sẵn**, bản vẽ có ghi chú: ray âm và bản lề góc (theo dưỡng của hãng), bánh xe cánh lùa, đáy ngăn kéo, len chân, tấm che hồi, nẹp bù, ghép thùng với thùng, đợt tủ góc. Tay nắm chỉ khoan khi đã nhập khoảng cách hai lỗ.
+
+> **Trước khi khoan hàng loạt**, đối chiếu với dưỡng của đúng loại ốc cam, bản lề, ray đang dùng và cắt thử một tủ. Số mặc định theo quy cách phổ biến; độ sâu lỗ thân ốc và tâm chén bản lề có đối chiếu tài liệu hãng ([Häfele Minifix 15](https://www.hwt-pro.com/en/furniture-fittings/furniture-connectors/minifix-connectors/154/haefele-connector-housing-minifix-15-die-cast-zinc-without-cover-edge-for-wood-thickness-13-mm), [Blum](https://blum.com/us/en/products/hingesystems/clip-top-blumotion/assembly)), các số còn lại chưa.
+
+**Ốc, chốt trong giá vốn.** Dữ liệu mới tính số ốc, chốt đếm từ bản vẽ, và “Vật tư phụ” chỉ còn 6.000 đ/m² cho keo, vít vặt. Dữ liệu lập từ bản cũ để **tắt** nên tiền không đổi; muốn dùng thì tích **Tính ốc, chốt, vít thật vào giá vốn** và giảm “Vật tư phụ” để khỏi tính hai lần. Danh sách mua hàng luôn có ốc, chốt dù bật hay tắt.
+
 ## Công thức
 
 **Khối lượng** (làm tròn 2 số lẻ, sau khi nhân số lượng):
@@ -174,7 +203,8 @@ Có thể đặt khối lượng tối thiểu mỗi chiếc (ví dụ tủ 0,7 
 |---|---|
 | Hồi (2) | cao thùng × (sâu − dày cánh − dày hậu) |
 | Đáy, nóc, đợt | (rộng khoang − 2 × dày ván) × sâu hồi; đợt lùi 20 mm |
-| Hậu | cao thùng × rộng khoang (hậu ốp) |
+| Hậu | hậu ốp: cao thùng × rộng khoang; hậu lùa rãnh: lòng tủ + 2 × độ sâu rãnh |
+| Khổ cắt | thành phẩm − độ dày nẹp các cạnh dán + phần máy dán cạnh phay bớt. Tiền ván vẫn tính theo khổ thành phẩm |
 | Cánh, mặt ngăn kéo | trừ khe hở 3 mm, dán cạnh 4 mặt |
 | Vách ngang giữa hai ô khác loại | như đáy tủ |
 | Góc khuất | tấm bịt bằng ván thùng: cao thùng × phần khuất |
@@ -199,6 +229,7 @@ Có thể đặt khối lượng tối thiểu mỗi chiếc (ví dụ tủ 0,7 
 - Thiếu dữ liệu thì phần mềm báo thiếu: hạng mục chưa có giá vốn thì không kết luận lãi, thiếu ván thì không đưa giá vốn.
 - Báo giá giữ bản chụp giá vật tư lúc lập. Sửa bảng giá không làm đổi báo giá cũ cho đến khi bấm **Cập nhật giá vốn**.
 - Bộ kiểm thử (`cargo test`) có một tủ tính tay từng chi tiết, từng đồng, và 2.000 báo giá ngẫu nhiên kiểm tra mọi con số cộng nhân khớp nhau.
+- Lỗ khoan cũng có một tủ tính tay; mọi mẫu ở nhiều cỡ không có lỗ nào đụng nhau; 1.500 tủ ngẫu nhiên luôn khoan trùng tâm và không khoan lút ra ngoài tấm.
 
 ## VAT 8% và mốc 31/12/2026
 
@@ -213,6 +244,7 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 | MDF chống ẩm 17mm phủ Melamine, nẹp PVC, bản lề Blum, ray bi Häfele, ray âm Blum | Giá niêm yết công khai tìm được tháng 12/2026 ([Gỗ Hiếu Hương](https://gohieuhuong.vn/san-pham/mdf-chong-am-thai-lan-vanachai/), [Ba Thanh](https://www.bathanhtaybac.com/san-pham/lmr-mmr-hmr), [Mô Đun](https://modun.com.vn/chi-pvc-dan-go-cong-nghiep.html), [Hafele VN](https://hafelevn.com/bang-gia-blum), [Tủ bếp Á Châu](https://tubepachau.com/ban-le-ray-truot-tu-hafele)) |
 | Bộ cánh lùa, ray cánh lùa, bản lề góc | **Ước lượng**. Để so sánh: catalogue An Cường ghi bộ giảm chấn đóng cho 2 cánh lùa 1.420.000 đ ([trang 48–49](https://catalogues.ancuong.com/view/618713891/48-49)) |
 | Trần giật cấp, đèn LED | Chưa có đơn giá, phải nhập. Knauf nêu 150.000–280.000 đ/m² cho trần giật cấp ([Knauf](https://knauf.com/vi-VN/ung-dung/tran/tran-thach-cao/tran-thach-cao-giat-cap)) |
+| Ốc cam, chốt gỗ, vít 7×50, chốt đỡ đợt | **Ước lượng**, không tìm được giá niêm yết |
 | Laminate, Acrylic, Plywood, kính, phụ kiện khác, thuê ngoài | Ước lượng |
 | Nhân công, chi phí chung, hao hụt, lợi nhuận | Ước lượng; không tìm được nguồn công khai đáng tin, xưởng cần lấy từ số liệu của mình |
 
@@ -227,7 +259,8 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 - Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Mặt đứng tường cong vẽ theo dây cung, không trải phẳng. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
 - Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
 - Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
-- Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối; chưa xuất file cho máy CNC.
+- Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối.
+- Bản vẽ sản xuất chưa xuất DXF hay mã máy CNC. Máy khoan, máy CNC dùng tờ **Lỗ khoan** trong Excel thì phải tự nhập hoặc chuyển đổi.
 - Giá vốn tính theo % hao hụt. Công trình nhỏ mua chẵn tấm có thể tốn hơn; trang **Vật tư & cắt ván** hiện rõ khoản chênh này.
 
 ## Mã nguồn
@@ -238,6 +271,7 @@ src/
 ├── model.rs       cấu trúc dữ liệu
 ├── cabin.rs       chia khoang, ô, góc khuất và nẹp bù
 ├── calc.rs        bóc tách, giá vốn, đơn giá, tổng hợp
+├── joinery.rs     hệ liên kết, lỗ khoan, rãnh, khổ cắt từng tấm
 ├── nesting.rs     xếp chi tiết lên tấm
 ├── production.rs  dự trù vật tư cho cả công trình
 ├── design.rs      thiết kế: phòng, khép số đo, cảnh báo, sinh và cập nhật báo giá

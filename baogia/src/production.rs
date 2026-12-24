@@ -1,11 +1,40 @@
 //! Dự trù vật tư và sơ đồ cắt ván cho cả công trình.
 
-use crate::{calc::*, model::*, nesting::*};
+use crate::{calc::*, joinery::*, model::*, nesting::*};
 use std::collections::BTreeMap;
 
 pub struct CutRow {
+    /// Số hiệu tấm, dùng chung cho bảng cắt, sơ đồ, bản vẽ và tem.
+    pub code: String,
     pub item: String,
+    /// Khổ thành phẩm (đã dán nẹp).
     pub part: Part,
+    /// Khổ cắt, phần mười mm.
+    pub cut: [i64; 2],
+}
+
+/// Một hạng mục có bóc tách, kèm mọi thứ để ra bản vẽ sản xuất.
+pub struct Cabinet {
+    /// T1, T2… theo thứ tự trong báo giá.
+    pub code: String,
+    pub item: String,
+    pub count: i64,
+    pub size: [i64; 3],
+    pub src: Vec<String>,
+    pub colors: [Option<&'static str>; 2],
+    pub exploded: Exploded,
+    pub drilled: Drilled,
+}
+
+impl Cabinet {
+    pub fn code_of(&self, blank: usize) -> String {
+        format!("{}-{:02}", self.code, blank + 1)
+    }
+}
+
+/// Phần mười mm ra chữ: 85 → "8,5", 23115 → "2311,5". Không chấm hàng nghìn để thợ khỏi đọc nhầm thành số lẻ.
+pub fn mm10(v: i64) -> String {
+    if v % 10 == 0 { (v / 10).to_string() } else { format!("{},{}", v / 10, v % 10) }
 }
 
 pub struct BoardPlan {
@@ -39,13 +68,15 @@ impl BoardPlan {
     }
     /// Hao hụt thực tế so với diện tích tinh, %.
     pub fn waste_pct(&self) -> Option<rust_decimal::Decimal> {
-        let bought = self.sheets() as i64 * self.board.sheet_l * self.board.sheet_w;
+        // Sơ đồ xếp tính bằng phần mười mm.
+        let bought = self.sheets() as i64 * self.board.sheet_l * self.board.sheet_w * 100;
         let used: i64 = self.plan.as_ref()?.sheets.iter().map(Sheet::used_mm2).sum();
         (used > 0).then(|| crate::money::round_half_up(rust_decimal::Decimal::from((bought - used) * 100) / rust_decimal::Decimal::from(used), 1))
     }
 }
 
 pub struct Production {
+    pub units: Vec<Cabinet>,
     pub boards: Vec<BoardPlan>,
     /// (nẹp, màu, mm tinh)
     pub edges: Vec<(Edge, Option<&'static str>, i64)>,
@@ -55,28 +86,41 @@ pub struct Production {
 }
 
 pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
-    let mut rows: BTreeMap<(&str, Option<&'static str>), Vec<CutRow>> = BTreeMap::new();
-    let mut edges: BTreeMap<(&str, Option<&'static str>), i64> = BTreeMap::new();
+    let mut rows: BTreeMap<(String, Option<&'static str>), Vec<CutRow>> = BTreeMap::new();
+    let mut edges: BTreeMap<(String, Option<&'static str>), i64> = BTreeMap::new();
     let mut hw: BTreeMap<&str, i64> = BTreeMap::new();
     let mut without_spec = Vec::new();
+    let mut units: Vec<Cabinet> = Vec::new();
     for s in &q.sections {
         for (n, i) in s.items.iter().enumerate() {
             let Some(x) = c.items[&i.id].exploded.as_ref() else {
                 without_spec.push(format!("{} – {}", s.name, i.name));
                 continue;
             };
-            for p in &x.parts {
+            let unit = Cabinet {
+                code: format!("T{}", units.len() + 1), item: format!("{} · {}. {}", s.name, n + 1, i.name), count: i.count, size: [i.w, i.d, i.h], src: i.src.clone(),
+                colors: [0, 1].map(|k| crate::scene::finish_name(&i.colors[k])), exploded: x.clone(), drilled: drill(x, &q.book),
+            };
+            for (k, blank) in unit.drilled.blanks.iter().enumerate() {
+                let p = blank.part();
                 let part = Part { qty: p.qty * i.count, ..p.clone() };
                 let sheet = q.book.board(&p.board).is_some_and(|b| !b.by_area);
-                let color = if sheet { crate::scene::finish_name(&i.colors[if p.front { 0 } else { 1 }]) } else { None };
+                let color = if sheet { unit.colors[if p.front { 0 } else { 1 }] } else { None };
                 if part.edge_mm() > 0 && sheet {
-                    *edges.entry((&p.edge, color)).or_default() += part.edge_mm();
+                    *edges.entry((p.edge.clone(), color)).or_default() += part.edge_mm();
                 }
-                rows.entry((&p.board, color)).or_default().push(CutRow { item: format!("{} · {}. {}", s.name, n + 1, i.name), part });
+                rows.entry((p.board, color)).or_default().push(CutRow { code: unit.code_of(k), item: unit.item.clone(), part, cut: blank.cut });
             }
             for (id, n) in &x.hardware {
                 *hw.entry(id).or_default() += n * i.count;
             }
+            // Ốc, chốt chưa tính vào giá vốn thì vẫn phải có trong danh sách đi mua.
+            if !q.book.join.count {
+                for (id, n) in &unit.drilled.hardware {
+                    *hw.entry(id).or_default() += n * i.count;
+                }
+            }
+            units.push(unit);
         }
     }
     let r = &q.book.rates;
@@ -88,13 +132,14 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
         let skipped = !b.by_area && count > MAX_PIECES as i64;
         let plan = (!b.by_area && !skipped).then(|| {
             let pieces: Vec<Piece> = rows.iter().enumerate()
-                .flat_map(|(tag, r)| (0..r.part.qty).map(move |_| Piece { tag, l: r.part.l, w: r.part.w }))
+                .flat_map(|(tag, r)| (0..r.part.qty).map(move |_| Piece { tag, l: r.cut[0], w: r.cut[1] }))
                 .collect();
-            nest(b, &pieces, r.kerf, r.trim)
+            nest(&Board { sheet_l: b.sheet_l * 10, sheet_w: b.sheet_w * 10, ..b.clone() }, &pieces, r.kerf * 10, r.trim * 10)
         });
         BoardPlan { board: b.clone(), color, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
     });
     Production {
+        units,
         boards: boards.collect(),
         edges: q.book.edges.iter().flat_map(|e| edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| (e.clone(), k.1, *mm))).collect(),
         hardware: q.book.hardware.iter().filter_map(|h| Some((h.clone(), *hw.get(h.id.as_str())?))).collect(),

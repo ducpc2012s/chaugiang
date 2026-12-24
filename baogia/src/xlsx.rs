@@ -1,6 +1,6 @@
 //! Xuất Excel. Thành tiền và tổng cộng là công thức sống để khách/kế toán kiểm tra được.
 
-use crate::{calc::*, model::*, money::*, production::*, web::roman};
+use crate::{calc::*, joinery::Side, model::*, money::*, production::*, web::roman};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use rust_xlsxwriter::*;
 
@@ -195,28 +195,74 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
 
     let ws = wb.add_worksheet();
     ws.set_name("Bảng cắt")?.set_freeze_panes(1, 0)?;
-    for (n, (h, w)) in [("Ván", 44.0), ("Mã", 6.0), ("Hạng mục", 40.0), ("Chi tiết", 20.0), ("Dài (vân)", 10.0), ("Rộng", 10.0), ("SL", 7.0), ("Dán cạnh dài", 13.0), ("Dán cạnh ngắn", 13.0), ("Nẹp", 26.0)].iter().enumerate() {
+    let cuts = [("Ván", 44.0), ("Mã", 9.0), ("Hạng mục", 40.0), ("Chi tiết", 22.0), ("Dài (vân)", 10.0), ("Rộng", 10.0), ("Cắt dài", 10.0), ("Cắt rộng", 10.0), ("SL", 7.0), ("Dán cạnh dài", 13.0), ("Dán cạnh ngắn", 13.0), ("Nẹp", 26.0)];
+    for (n, (h, w)) in cuts.iter().enumerate() {
         ws.set_column_width(n as u16, *w)?;
         ws.write_with_format(0, n as u16, *h, &head)?;
     }
+    let one = cell.clone().set_num_format("0.0");
     let mut row = 1;
     for b in &p.boards {
-        for (n, x) in b.rows.iter().enumerate() {
+        for x in &b.rows {
             let banded = !b.board.by_area && x.part.edge_mm() > 0;
             ws.write_with_format(row, 0, b.title(), &cell)?;
-            ws.write_with_format(row, 1, (n + 1) as u32, &num)?;
+            ws.write_with_format(row, 1, &x.code, &cell)?;
             ws.write_with_format(row, 2, &x.item, &cell)?;
             let note = if banded && x.part.notch != [0, 0] { ", dán nẹp 2 cạnh khoét" } else { "" };
             ws.write_with_format(row, 3, format!("{}{note}", x.part.name), &cell)?;
-            for (c, v) in [(4, x.part.l), (5, x.part.w), (6, x.part.qty), (7, if banded { x.part.edge_l } else { 0 }), (8, if banded { x.part.edge_w } else { 0 })] {
+            for (c, v) in [(4, x.part.l), (5, x.part.w), (8, x.part.qty), (9, if banded { x.part.edge_l } else { 0 }), (10, if banded { x.part.edge_w } else { 0 })] {
                 ws.write_with_format(row, c, v as f64, &num)?;
             }
-            ws.write_with_format(row, 9, if banded { q.book.edge(&x.part.edge).map_or("", |e| &e.name) } else { "" }, &cell)?;
+            for (c, v) in [(6, x.cut[0]), (7, x.cut[1])] {
+                ws.write_with_format(row, c, v as f64 / 10.0, &one)?;
+            }
+            ws.write_with_format(row, 11, if banded { q.book.edge(&x.part.edge).map_or("", |e| &e.name) } else { "" }, &cell)?;
             row += 1;
         }
     }
     if row > 1 {
-        ws.autofilter(0, 0, row - 1, 9)?;
+        ws.autofilter(0, 0, row - 1, cuts.len() as u16 - 1)?;
+    }
+
+    let ws = wb.add_worksheet();
+    ws.set_name("Lỗ khoan")?.set_freeze_panes(2, 0)?;
+    ws.write_with_format(0, 0, "Tọa độ tính từ góc trái dưới của tấm đã dán nẹp, nhìn thẳng vào mặt vẽ trong bản vẽ sản xuất. Lỗ mặt sau và lỗ cạnh cũng đo theo góc đó.", &base().set_italic())?;
+    let holes = [("Mã", 9.0), ("Hạng mục", 40.0), ("Chi tiết", 22.0), ("Số tấm", 8.0), ("Vị trí", 12.0), ("Loại", 20.0), ("X", 9.0), ("Y", 9.0), ("Cách mặt vẽ", 12.0), ("Φ", 7.0), ("Sâu", 9.0)];
+    for (n, (h, w)) in holes.iter().enumerate() {
+        ws.set_column_width(n as u16, *w)?;
+        ws.write_with_format(1, n as u16, *h, &head)?;
+    }
+    let mut row = 2;
+    for u in &p.units {
+        for (k, b) in u.drilled.blanks.iter().enumerate() {
+            let mut line = |place: &str, what: &str, v: [Option<i64>; 5]| -> Res {
+                for (c, t) in [u.code_of(k).as_str(), &u.item, &b.name].into_iter().enumerate() {
+                    ws.write_with_format(row, c as u16, t, &cell)?;
+                }
+                ws.write_with_format(row, 3, (b.qty * u.count) as f64, &num)?;
+                ws.write_with_format(row, 4, place, &cell)?;
+                ws.write_with_format(row, 5, what, &cell)?;
+                for (c, v) in v.into_iter().enumerate() {
+                    match v {
+                        Some(v) => ws.write_with_format(row, 6 + c as u16, v as f64 / 10.0, &one)?,
+                        None => ws.write_with_format(row, 6 + c as u16, "", &cell)?,
+                    };
+                }
+                row += 1;
+                Ok(())
+            };
+            for h in &b.holes {
+                let edge = !matches!(h.side, Side::Top | Side::Under);
+                line(h.side.label(), h.usage.label(), [Some(h.x), Some(h.y), edge.then_some(h.z), Some(h.dia), if h.through { None } else { Some(h.depth) }])?;
+            }
+            for g in &b.slots {
+                let [a, c, d, e] = g.rect;
+                line(if g.top { "Mặt vẽ" } else { "Mặt sau" }, &format!("Rãnh hậu X {}–{}, Y {}–{}", mm10(a), mm10(d), mm10(c), mm10(e)), [Some(a), Some(c), None, None, Some(g.depth)])?;
+            }
+        }
+    }
+    if row > 2 {
+        ws.autofilter(1, 0, row - 1, holes.len() as u16 - 1)?;
     }
     wb.save_to_buffer()
 }

@@ -97,6 +97,7 @@ pub fn editor(x: &Ctx) -> Html {
                 a.btn href={ "/bao-gia/" (q.id) "/excel" } { "Tải Excel" }
                 @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "Mở bản vẽ 3D" } }
                 a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
+                a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { "Bản vẽ sản xuất" }
                 button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Bản điều chỉnh" }
                 button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản" }
                 button data-toggle="an-gia-von" title="Bật khi ngồi cạnh khách" { "Ẩn / hiện giá vốn" }
@@ -473,6 +474,10 @@ fn summary(x: &Ctx) -> Html {
                     summary { "Định mức của báo giá này" }
                     (rates_form(r))
                 }
+                details {
+                    summary { "Liên kết và khoan của báo giá này" }
+                    (join_form(&q.book.join))
+                }
             }
         }
     }
@@ -498,6 +503,31 @@ pub fn rates_form(r: &Rates) -> Html {
             (m("kerf", r.kerf, "Mạch cưa", "mm"))
             (m("trim", r.trim, "Xén mép tấm", "mm"))
         }
+    }
+}
+
+pub fn join_form(j: &Joinery) -> Html {
+    let n = |k: &'static str, v: i64, l: &'static str| input(&format!("join.{k}"), &v.to_string(), l).num().suffix("mm").field();
+    let t = |k: &'static str, v: i64, l: &'static str| input(&format!("join.{k}"), &fmt_dec(Decimal::new(v, 1)), l).num().suffix("mm").field();
+    html! {
+        div.rates {
+            (select("join.kind", j.kind.code(), "Cách ghép tấm", "", JoinKind::ALL.iter().map(|k| (k.code(), k.label()))))
+            (select("join.back", j.back.code(), "Hậu tủ", "", BackMode::ALL.iter().map(|k| (k.code(), k.label()))))
+            @if j.kind == JoinKind::Cam { (n("cam_b", j.cam_b, "Tâm ốc cam cách cạnh")) }
+            (n("margin", j.margin, "Liên kết đầu cách mép"))
+            (n("pitch", j.pitch, "Khoảng cách tối đa"))
+            @if j.back == BackMode::Groove { (n("groove_in", j.groove_in, "Rãnh cách lưng tủ")) (n("groove_d", j.groove_d, "Rãnh sâu")) }
+            (t("cup", j.cup, "Tâm chén bản lề cách cạnh cánh"))
+            (select("join.cup_screws", j.cup_screws.code(), "Lỗ vít chén bản lề", "", CupScrews::ALL.iter().map(|k| (k.code(), k.label()))))
+            (t("pilot", j.pilot, "Lỗ mồi đế bản lề, ray: Φ"))
+            (n("pilot_d", j.pilot_d, "Lỗ mồi sâu"))
+            (input("join.shelf_adj", &j.shelf_adj.to_string(), "Nấc chỉnh đợt mỗi phía").num().suffix("× 32 mm").field())
+            (n("handle_cc", j.handle_cc, "Hai lỗ tay nắm cách nhau (0 = không khoan)"))
+            (t("premill", j.premill, "Máy dán cạnh phay bớt mỗi cạnh"))
+        }
+        (check("join.count", j.count, "Tính ốc, chốt, vít thật vào giá vốn"))
+        p.mute { @if j.count { "Đang cộng số ốc, chốt đếm từ bản vẽ vào giá vốn. “Vật tư phụ” chỉ nên còn keo, vít vặt, silicon." }
+            @else { "Đang tắt: ốc, chốt nằm chung trong “Vật tư phụ”. Khi bật, hãy giảm định mức “Vật tư phụ” để không tính hai lần." } }
     }
 }
 

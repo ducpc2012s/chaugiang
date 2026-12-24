@@ -12,6 +12,7 @@ axum = "0.8.9"
 chrono = { version = "0.4.46", features = ["serde"] }
 getrandom = "0.4.4"
 maud = { version = "0.28.0", features = ["axum"] }
+qrcode = { version = "0.15.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 rust_decimal = "1.43.0"
 rust_decimal_macros = "1.40.0"

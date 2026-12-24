@@ -4,12 +4,13 @@ mod design;
 mod editor;
 mod library;
 mod print;
+mod drawings;
 mod production;
 mod settings;
 mod ui;
 pub use editor::roman;
 
-use crate::{calc::calc_quote, edit, model::*, store::Store, xlsx};
+use crate::{calc::calc_quote, edit, joinery::{CAM, DOWEL, PIN, SCREW}, model::*, store::Store, xlsx};
 use axum::{
     Form, Router,
     body::Bytes,
@@ -91,6 +92,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/bao-gia/{id}/excel", get(quote_xlsx))
         .route("/bao-gia/{id}/san-xuat", get(production_page))
         .route("/bao-gia/{id}/san-xuat/excel", get(production_xlsx))
+        .route("/bao-gia/{id}/ban-ve", get(drawings_page))
+        .route("/bao-gia/{id}/tem", get(labels_page))
         .route("/thiet-ke", get(design::index).post(design::index_act))
         .route("/thiet-ke/hinh", post(design::shapes))
         .route("/thiet-ke/khep", post(design::close_survey))
@@ -100,6 +103,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/thiet-ke/{id}/bao-gia", post(design::to_quote))
         .route("/thiet-ke/{id}/vat-tu", get(design::materials))
         .route("/thiet-ke/{id}/vat-tu/excel", get(design::materials_xlsx))
+        .route("/thiet-ke/{id}/ban-ve", get(design::drawings_page))
+        .route("/thiet-ke/{id}/tem", get(design::labels_page))
         .route("/bang-gia", get(library_page).post(library_edit))
         .route("/cai-dat", get(settings_page).post(settings_edit))
         .route("/cai-dat/mang", post(settings_lan))
@@ -349,7 +354,17 @@ async fn quote_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
 
 /// Xếp ván có thể mất vài trăm mili-giây nên chạy ngoài luồng phục vụ chính.
 async fn plan(app: &App, id: i64) -> Res<(Quote, crate::production::Production)> {
-    let q = load(&app.store(), id)?;
+    let q = {
+        let s = app.store();
+        let mut q = load(&s, id)?;
+        // Báo giá lập từ bản cũ chưa biết ốc, chốt: mượn tên và giá trong bảng giá để ghi danh sách mua, không lưu lại.
+        for h in s.library()?.book.hardware {
+            if [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str()) && q.book.hw(&h.id).is_none() {
+                q.book.hardware.push(h);
+            }
+        }
+        q
+    };
     tokio::task::spawn_blocking(move || {
         let p = crate::production::plan(&q, &calc_quote(&q));
         (q, p)
@@ -361,6 +376,16 @@ async fn plan(app: &App, id: i64) -> Res<(Quote, crate::production::Production)>
 async fn production_page(State(app): S, Path(id): Path<i64>) -> Res<Html> {
     let (q, p) = plan(&app, id).await?;
     Ok(production::page_of(&q, &p))
+}
+
+async fn drawings_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = plan(&app, id).await?;
+    Ok(drawings::page_of(&q, &p, &only))
+}
+
+async fn labels_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = plan(&app, id).await?;
+    Ok(drawings::labels(&q, &p, &only))
 }
 
 async fn production_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
@@ -379,7 +404,7 @@ async fn library_page(State(app): S, Query(g): Query<Group>) -> Res<Html> {
 }
 
 fn tab(s: &str) -> &str {
-    if ["van", "nep", "phu-kien", "dinh-muc"].contains(&s) { s } else { "san-pham" }
+    if ["van", "nep", "phu-kien", "dinh-muc", "lien-ket"].contains(&s) { s } else { "san-pham" }
 }
 
 async fn library_edit(State(app): S, Query(g): Query<Group>, Form(e): Form<Edit>) -> Res<Html> {

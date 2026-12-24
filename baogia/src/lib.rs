@@ -2,6 +2,7 @@ pub mod cabin;
 pub mod calc;
 pub mod design;
 pub mod edit;
+pub mod joinery;
 pub mod model;
 pub mod money;
 pub mod nesting;

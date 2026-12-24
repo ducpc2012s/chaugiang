@@ -99,7 +99,7 @@ async fn excel_matches_the_quote_and_has_no_cost() {
     let (r, b) = call(&e.local, "GET", "/bao-gia/1/san-xuat/excel", &[], "").await;
     assert_eq!(r.status(), 200);
     let x: Xlsx<_> = calamine::open_workbook_from_rs(std::io::Cursor::new(b)).unwrap();
-    assert_eq!(x.sheet_names(), ["Vật tư", "Bảng cắt"]);
+    assert_eq!(x.sheet_names(), ["Vật tư", "Bảng cắt", "Lỗ khoan"]);
 }
 
 #[tokio::test]
@@ -377,6 +377,8 @@ fn upgrade_keeps_deleted_products_deleted() {
     let (n, m) = (l.products.len(), l.book.hardware.len());
     baogia::seed::upgrade(&mut l, 2);
     assert_eq!((l.products.len(), l.book.hardware.len()), (n + 6 + 8, m + 4));
+    // Ốc, chốt có sẵn trong bảng giá từ bản mới; xưởng đã xoá thì không mọc lại ở lần nâng cấp sau.
+    assert!(l.book.hw("lk-cam").is_some());
     assert!(!l.products.iter().any(|p| p.id == "giuong"));
     // Bản 3 chỉ nhận thêm mẫu của bản 4; xoá mẫu nào thì sau đó không mọc lại.
     l.products.retain(|p| !v4.contains(&p.id.as_str()) && p.id != "tu-ao-lua");
@@ -424,4 +426,47 @@ async fn custom_cabins_reach_the_quote() {
     let (r, _) = call(&e.local, "POST", &quote, &[], format!("op=act&k=cabreset:{id}&v=")).await;
     assert_eq!(r.status(), 200);
     assert!(!get(&e.local, &quote_open).await.1.contains("khoang trống chờ thiết bị"));
+}
+
+/// Bản vẽ sản xuất: có từ thiết kế lẫn báo giá, đổi quy cách khoan thì bản vẽ và giá vốn đổi theo.
+#[tokio::test]
+async fn shop_drawings() {
+    let e = env("shop");
+    call(&e.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
+    let (s, all) = get(&e.local, "/thiet-ke/1/ban-ve").await;
+    assert_eq!(s, 200);
+    assert!(all.contains("T1-01") && all.contains("Hồi tủ trái") && all.contains("Ốc cam") && all.contains("Hình lắp ráp"));
+    assert!(!all.contains("đụng"), "mẫu không được có lỗ đụng nhau");
+    // Chỉ xem một tủ: theo số hiệu, và theo vật trong thiết kế.
+    let one = get(&e.local, "/thiet-ke/1/ban-ve?tu=T2").await.1;
+    assert!(one.contains("T2-01") && !one.contains("T1-01"));
+    let d = data(&e, 1).await;
+    let id = d["design"]["objects"].as_array().unwrap().iter().find(|o| o["product"]["id"] == "giuong").unwrap()["id"].as_u64().unwrap();
+    let bed = get(&e.local, &format!("/thiet-ke/1/ban-ve?vat={id}")).await.1;
+    assert!(bed.contains("Đầu giường") && !bed.contains("Hồi tủ"));
+    let (s, tags) = get(&e.local, "/thiet-ke/1/tem?tu=T1").await;
+    assert_eq!(s, 200);
+    assert!(tags.contains("class=\"tem\"") && tags.contains("class=\"qr\""));
+
+    let quote = quote_from(&e, 1).await;
+    let (s, page) = get(&e.local, &format!("{quote}/ban-ve")).await;
+    assert_eq!(s, 200);
+    assert!(page.contains("T1-01"));
+    // Bỏ tính ốc, chốt vào giá vốn: vẫn còn trong danh sách mua, tiền hạ xuống.
+    assert!(page.contains("Ốc cam liên kết"));
+    for (k, v) in [("join.count", "0"), ("join.kind", "vit"), ("join.back", "ranh"), ("join.cup", "21,5"), ("join.handle_cc", "128")] {
+        let (r, b) = call(&e.local, "POST", &quote, &[], format!("op=set&k={k}&v={v}")).await;
+        assert!(r.status().is_success(), "{k}: {}", String::from_utf8_lossy(&b));
+    }
+    let page = get(&e.local, &format!("{quote}/ban-ve")).await.1;
+    assert!(page.contains("Rãnh hậu") && page.contains("Vít liên kết 7×50") && page.contains("21,5") && page.contains("Tay nắm"));
+    let cut = get(&e.local, &format!("{quote}/san-xuat")).await.1;
+    assert!(cut.contains("Vít liên kết 7×50") && cut.contains("T1-01"));
+    for (k, v) in [("join.cup", "99"), ("join.kind", "han"), ("join.lung-tung", "1"), ("join.groove_d", "17")] {
+        assert!(!call(&e.local, "POST", &quote, &[], format!("op=set&k={k}&v={v}")).await.0.status().is_success(), "{k}={v}");
+    }
+    // Bảng giá có mục riêng và ô độ dày nẹp.
+    assert!(get(&e.local, "/bang-gia?nhom=lien-ket").await.1.contains("Cách ghép tấm"));
+    assert!(call(&e.local, "POST", "/bang-gia?nhom=nep", &[], "op=set&k=edge.pvc1.thick&v=0,5").await.0.status().is_success());
+    assert!(get(&e.local, "/bang-gia?nhom=nep").await.1.contains("0,5"));
 }

@@ -1,9 +1,9 @@
-use super::{editor::rates_form, ui::*};
+use super::{editor::{join_form, rates_form}, ui::*};
 use crate::{calc::*, edit::item_from, model::*, money::*};
 use maud::{Html, html};
 
 pub fn library(l: &Library, tab: &str) -> Html {
-    let tabs = [("san-pham", "Đơn giá bán"), ("van", "Ván"), ("nep", "Nẹp"), ("phu-kien", "Phụ kiện"), ("dinh-muc", "Định mức & lợi nhuận")];
+    let tabs = [("san-pham", "Đơn giá bán"), ("van", "Ván"), ("nep", "Nẹp"), ("phu-kien", "Phụ kiện"), ("dinh-muc", "Định mức & lợi nhuận"), ("lien-ket", "Liên kết & khoan")];
     let body = html! {
         div.bar { h1 { "Bảng giá" } }
         p.mute { "Thay đổi ở đây áp dụng cho báo giá lập mới. Báo giá đã lập giữ nguyên giá cũ cho đến khi bạn bấm “Cập nhật giá vốn” trong báo giá đó. Các con số ban đầu là giá mẫu, hãy thay bằng giá nhập thực tế." }
@@ -13,6 +13,11 @@ pub fn library(l: &Library, tab: &str) -> Html {
             "nep" => (edges(l)),
             "phu-kien" => (hardware(l)),
             "dinh-muc" => { p { "Mặc định cho báo giá mới. Mỗi báo giá có thể chỉnh riêng trong khung “Nội bộ”." } (rates_form(&l.book.rates)) },
+            "lien-ket" => {
+                p { "Cách xưởng ghép tủ và khoan lỗ, dùng để dựng bản vẽ sản xuất và đếm ốc, chốt. Đây là mặc định cho báo giá mới; mỗi báo giá chỉnh riêng được trong khung “Nội bộ”." }
+                (join_form(&l.book.join))
+                div.note { "Số ban đầu theo quy cách phổ biến. Trước khi khoan hàng loạt, hãy đối chiếu với dưỡng của đúng loại ốc cam, bản lề, ray xưởng đang dùng rồi cắt thử một tủ." }
+            },
             _ => (products(l)),
         } }
     };
@@ -64,9 +69,10 @@ fn edges(l: &Library) -> Html {
     html! {
         (tools("edge", "Thêm loại nẹp"))
         div.scroll { table.edit {
-            thead { tr { th { "Tên nẹp" } th.r { "Giá (đ/m)" } th {} } }
+            thead { tr { th { "Tên nẹp" } th.r { "Dày (mm)" } th.r { "Giá (đ/m)" } th {} } }
             tbody { @for b in &l.book.edges { tr {
                 td.name { (input(&format!("edge.{}.name", b.id), &b.name, "Tên nẹp").bare()) }
+                td { (input(&format!("edge.{}.thick", b.id), &fmt_dec(rust_decimal::Decimal::new(b.thick, 1)), "Độ dày nẹp, trừ vào khổ cắt").num().bare()) }
                 td { (input(&format!("edge.{}.price", b.id), &fmt_money(b.price), "Giá mỗi mét").num().bare()) }
                 td { (del("edge", &b.id, &b.name)) }
             } } }

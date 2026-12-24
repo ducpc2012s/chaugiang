@@ -1,6 +1,6 @@
 //! Tab thiết kế 3D: danh sách, khung trang vẽ và dữ liệu cho giao diện.
 
-use super::{App, Edit, Err, Res, S, XLSX, download, goto, production, ui::*};
+use super::{App, Edit, Err, Res, S, XLSX, download, drawings, goto, production, ui::*};
 use crate::{calc::calc_quote, design::*, model::*, money::fmt_money, production::plan, scene, store::{DesignRow, Store}};
 use axum::{
     Form, Json,
@@ -277,6 +277,16 @@ async fn design_plan(app: &App, id: i64) -> Res<(Quote, crate::production::Produ
 pub async fn materials(State(app): S, Path(id): Path<i64>) -> Res<Html> {
     let (q, p) = design_plan(&app, id).await?;
     Ok(production::page_of(&q, &p))
+}
+
+pub async fn drawings_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(drawings::page_of(&q, &p, &only))
+}
+
+pub async fn labels_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(drawings::labels(&q, &p, &only))
 }
 
 pub async fn materials_xlsx(State(app): S, Path(id): Path<i64>) -> Res {

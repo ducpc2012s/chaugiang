@@ -29,6 +29,7 @@ fn qty_of(x: &Exploded, name: &str) -> Vec<(i64, i64, i64)> {
 fn hand_checked_cabinet() {
     let mut book = seed::library().book;
     book.rates = Rates { waste_pct: dec!(10), edge_waste_pct: dec!(0), overhead_pct: dec!(10), labor_per_m2: 95_000, edging_per_m: 4_000, install_per_m2: 40_000, ..Rates::default() };
+    book.join.count = false; // ốc, chốt tính riêng ở phép thử hệ liên kết
     let s = Spec {
         carcass: "mdf17t".into(), front: "mdf17v".into(), back: "mdf9".into(), edge: "pvc1".into(), front_edge: "pvc1".into(),
         hinge: "bl-pt".into(), handle: "tn-nhom".into(), modules: 1, shelves: 1, ..Spec::default()
