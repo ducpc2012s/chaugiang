@@ -50,7 +50,7 @@ const floorTex = {
   }), 0.8, 0.8),
   '': hex => tex(canvas(64, 64, (g, w) => { g.fillStyle = hex; g.fillRect(0, 0, w, w); }), 1, 1),
 };
-const FIXED = {
+export const FIXED = {
   taynam: { color: '#3b3733', metalness: 0.75, roughness: 0.35 }, inox: { color: '#c9ccce', metalness: 0.95, roughness: 0.24 }, inoxtoi: { color: '#7d8184', metalness: 0.8, roughness: 0.4 },
   nem: { color: '#f4f1ea', roughness: 0.95 }, goi: { color: '#ffffff', roughness: 0.95 }, goi2: { color: '#8c6a4f', roughness: 0.95 }, da: { color: '#ece9e4', roughness: 0.16, metalness: 0.02 },
   go: { color: '#6a4a33', roughness: 0.55 }, den: { color: '#242425', roughness: 0.5 }, trang: { color: '#f5f4f1', roughness: 0.5 }, xamtoi: { color: '#4c4e51', roughness: 0.5, metalness: 0.3 },

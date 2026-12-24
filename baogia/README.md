@@ -42,25 +42,35 @@ Mẹo:
 
 Vào tab **Thiết kế 3D → Mở căn hộ mẫu** để xem thử, hoặc **+ Thiết kế mới** để làm công trình thật.
 
-**Bố cục.** Màn hình để trống tối đa cho bản vẽ. Dải bên trái mở thư viện (Phòng & cửa, Tủ, đồ gỗ, Đồ trang trí); bấm lại lần nữa thì đóng. Bấm vào **số tiền** ở thanh trên để mở **bảng thông số**: chưa chọn gì thì là khối lượng và giá từng phòng, đang chọn món nào thì là thông số món đó. Bấm đúp vào một món cũng mở bảng này. Nút ⋯ có Vật tư & cắt ván, In bản vẽ và các việc khác.
+**Bố cục.** Màn hình để trống tối đa cho bản vẽ. Thanh trên có bốn kiểu xem: **Mặt bằng**, **Cả hai**, **3D**, **Mặt đứng**. Dải bên trái mở thư viện (Phòng & cửa, Tủ, đồ gỗ, Đồ trang trí); bấm lại lần nữa thì đóng. Bấm vào **số tiền** ở thanh trên để mở **bảng thông số**: chưa chọn gì thì là khối lượng và giá từng phòng, đang chọn món nào thì là thông số món đó. Bấm đúp vào một món cũng mở bảng này. Nút ⋯ có Vật tư & cắt ván, In bản vẽ, In mặt đứng và các việc khác.
 
 ### Chuột phải vào thứ cần chỉnh
 
-Bấm chuột phải lên mặt bằng hoặc hình 3D, menu hiện đúng cấu hình của thứ nằm dưới con trỏ. Chọn trong menu là bản vẽ đổi ngay, menu vẫn mở để chỉnh tiếp; bấm ra ngoài hoặc `Esc` để đóng.
+Bấm chuột phải lên mặt bằng, mặt đứng hoặc hình 3D, menu hiện đúng cấu hình của thứ nằm dưới con trỏ. Chọn trong menu là bản vẽ đổi ngay, menu vẫn mở để chỉnh tiếp; bấm ra ngoài hoặc `Esc` để đóng.
 
 | Chuột phải vào | Chỉnh được |
 |---|---|
 | Cửa | Loại cửa, hướng mở, số cánh, rộng × cao × cách sàn, cỡ hay dùng, màu cánh, vị trí trên tường, nhân bản, đưa ra giữa tường |
-| Tủ, đồ gỗ | Mẫu của đúng khoang vừa bấm, kích thước, màu, đổi sang mẫu khác cùng loại, góc giao, kéo kín tường, xoay, nhân bản, nhìn gần |
+| Tủ, đồ gỗ | Mẫu của đúng khoang vừa bấm, kích thước, màu, đổi sang mẫu khác cùng loại, góc giao, kéo kín tường, xoay, nhân bản, nhìn gần, xem mặt đứng chi tiết |
 | Đồ trang trí | Kích thước, màu, xoay, đổi mẫu |
-| Tường | Thêm cửa ngay chỗ bấm, dài, dày, cao, khoảng thông thủy, uốn cong, thêm góc, màu tường |
-| Sàn phòng | Tên, cao trần, trần giật cấp, sàn, màu tường, thêm đồ vào chỗ vừa bấm |
+| Tường | Thêm cửa ngay chỗ bấm, dài, dày, cao, khoảng thông thủy, uốn cong, thêm góc, màu tường, xem mặt đứng của tường |
+| Sàn phòng | Tên, cao trần, trần giật cấp, sàn, màu tường, thêm đồ vào chỗ vừa bấm, xem mặt đứng các tường |
 | Chỗ trống | Vẽ tường, vẽ phòng, bật tắt số đo, bắt điểm, giữ góc, mở cánh, vừa màn hình, khối lượng và giá |
 | Khi đang vẽ tường, đặt đồ | Lùi một điểm, đổi thẳng / cong, kết thúc; huỷ món đang đặt |
 
 Trên máy tính bảng, điện thoại: **giữ ngón tay** nửa giây. Bằng bàn phím: chọn món rồi `Shift+F10`. Ở trang soạn báo giá, chuột phải vào một hạng mục hoặc tên phòng cũng mở menu của dòng đó. Xoay và dời khung nhìn 3D bằng cách giữ rồi kéo chuột như trước.
 
 Số cánh và màu cánh cửa chỉ để vẽ và xem 3D, không tính vào báo giá.
+
+### Mặt đứng và mặt cắt
+
+Bấm **Mặt đứng** ở thanh trên. Hình được chiếu từ chính các tấm ván của mô hình 3D, nên luôn khớp với bản vẽ và bảng cắt; sửa ở đâu thì mặt đứng đổi theo.
+
+- **Theo tường**: chọn phòng, chọn tường (hoặc bấm vào cạnh phòng trên hình nhỏ). Có đủ tủ, cửa, thiết bị áp vào tường và chuỗi kích thước ngang, dọc. Vách tự do xem được cả hai mặt. Nút **Đồ rời** hiện thêm bàn ghế đứng giữa phòng.
+- **Chi tiết từng món**: tủ có bốn hình cùng tỉ lệ là mặt đứng, mặt đứng bỏ cánh (ghi lọt lòng rộng × cao từng ngăn), mặt cắt A–A dọc qua một khoang và mặt cắt B–B nhìn từ trên, kèm ván, màu, phụ kiện. Bấm khoang khác để dời vết cắt A–A tới đó. Tủ góc liền khối có mặt đứng hai cạnh, chưa có mặt cắt. Giường, bàn có hình trước, bên, trên.
+- Bấm để chọn, **bấm đúp vào tủ** để xem chi tiết, chuột phải để chỉnh ngay trên hình. Nút + và −, hoặc `Ctrl` + lăn chuột, để phóng to thu nhỏ.
+- Nét đứt trên cánh chụm về phía **tay nắm**; bản lề ở phía đối diện.
+- Nút **In** in ra A4 ngang, đúng tỉ lệ chẵn (1:20, 1:25, 1:30…) ghi trên từng tờ: món hoặc tường đang xem, cả phòng, hoặc trọn bộ công trình (tủ giống hệt nhau gộp một tờ). Khi in, chọn cỡ giấy A4 và **tỉ lệ 100%** thì đo thước trên giấy mới đúng.
 
 ### Các bước
 
@@ -110,7 +120,7 @@ Hình 3D của tủ dựng từ đúng danh sách tấm ván dùng để cắt, 
 
 ### Chỉnh tủ theo từng khoang (cabin)
 
-Bấm đúp một tủ, bảng thông số hiện **mặt đứng** của nó. Muốn nhanh thì chuột phải thẳng vào khoang rồi chọn **Khoang**. **Phóng to** để làm việc trên hình lớn.
+Bấm đúp một tủ trên mặt bằng hoặc hình 3D, bảng thông số hiện **mặt đứng** của nó để kéo chia khoang. Muốn nhanh thì chuột phải thẳng vào khoang rồi chọn **Khoang**. **Phóng to** để làm việc trên hình lớn.
 
 - Bấm một khoang trên mặt đứng, hoặc bấm thẳng vào khoang trong hình 3D (khi tủ đang được chọn), rồi chọn mẫu: một cánh, hai cánh, ngăn kéo, ngăn kéo + cánh, hở, cánh nâng, treo áo, đợt gấp đồ, lò + vi sóng.
 - Kéo vạch giữa hai khoang để đổi bề rộng, kéo vạch giữa hai ô để đổi chiều cao; hoặc bấm số đo rồi gõ. Khoang có số in đậm là đã đặt cứng, các khoang còn lại tự chia đều phần còn lại khi tủ dài ra hay ngắn lại.
@@ -212,9 +222,9 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 
 ## Giới hạn hiện tại
 
-- Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Tủ góc vát chéo, góc không vuông, chi tiết cong khai báo từng chi tiết trong “Chi tiết ván”. Tủ góc chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
+- Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Tủ góc vát chéo, góc không vuông, chi tiết cong khai báo từng chi tiết trong “Chi tiết ván”. Tủ góc chưa có mặt cắt trong khung Mặt đứng, chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
 - Khoang góc khuất chưa có mâm xoay hay kệ kéo góc; thêm ở phụ kiện khác. Nẹp bù ở đầu tủ sát tường không tự thêm.
-- Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
+- Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Mặt đứng tường cong vẽ theo dây cung, không trải phẳng. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
 - Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
 - Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
 - Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối; chưa xuất file cho máy CNC.

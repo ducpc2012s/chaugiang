@@ -63,7 +63,7 @@
 .tk-2d canvas, .tk-3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline-offset: -2px; -webkit-touch-callout: none; }
 [data-view=both] .tk-3d { order: -1; }
 @container khung (min-aspect-ratio: 5/4) { [data-view=both] > .tk-views { grid-template: 1fr / 1fr 1fr; } [data-view=both] .tk-3d { order: 0; } }
-[data-view="2d"] .tk-3d, [data-view="3d"] .tk-2d { display: none; } [data-view="2d"] .tk-views, [data-view="3d"] .tk-views { grid-template: 1fr / 1fr; }
+[data-view="2d"] .tk-3d, [data-view="3d"] .tk-2d, [data-view="md"] :is(.tk-2d, .tk-3d), .tk-stage:not([data-view="md"]) .tk-md { display: none; } :is([data-view="2d"], [data-view="3d"], [data-view="md"]) .tk-views { grid-template: 1fr / 1fr; }
 .tk-aid { position: absolute; z-index: 2; top: 10px; right: 10px; display: flex; gap: 2px; padding: 3px; background: #fffe; border: 1px solid var(--line); border-radius: 10px; }
 .tk-aid button { border: 0; background: none; min-height: 32px; min-width: 32px; padding: 0 .4rem; gap: .4rem; color: var(--ink2); font-size: .82rem; } .tk-aid button:hover { background: var(--surface); }
 .tk-pill, .tk-hint { position: absolute; z-index: 3; bottom: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 20px); border-radius: 12px; display: flex; align-items: center; box-shadow: var(--shadow); }
@@ -107,6 +107,26 @@
 :is(#tk, .tk-menu) svg.tk-mini { width: 34px; height: 40px; stroke: none; } .tk-mini * { vector-effect: non-scaling-stroke; }
 .tk-kieu { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem; } .tk-kieu button { padding: .25rem .2rem; font-size: .84rem; }
 
+/* Khung Mặt đứng */
+.tk-md { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: #fbfaf8; }
+.md-top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .55rem .75rem; border-bottom: 1px solid var(--line); background: var(--paper); min-width: 0; } .md-top select { width: auto; max-width: 260px; min-height: 36px; } .md-top > button { min-height: 36px; }
+.md-tuong { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; } .md-cong { display: flex; gap: 2px; margin-left: auto; } .md-cong button { border-color: transparent; background: none; padding: .3rem; min-width: 36px; color: var(--ink2); } .md-cong button:hover:not(:disabled) { background: var(--surface); }
+.md-body { overflow: auto; padding: 12px; overscroll-behavior: contain; } .md-hinh { width: max-content; min-width: 100%; display: grid; justify-items: center; }
+:is(#tk, .tk-menu) svg.bv { width: auto; height: auto; stroke: none; flex: none; display: block; max-width: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x pan-y; }
+.bv .khoi { stroke: #4d443b; stroke-width: .7; } .bv .cat { stroke: #2b241e; stroke-width: .9; } .bv .gach { fill: #d9d3ca; } .bv .tran { fill: #ece7df; stroke: #a99d8d; stroke-width: .7; stroke-dasharray: 5 3; } .bv .tuong { stroke: #2b241e; stroke-width: 1; } .bv .san { stroke: #2b241e; stroke-width: 1.8; }
+.bv .mo { fill: none; stroke: #4d443b; stroke-opacity: .55; stroke-width: .8; stroke-dasharray: 5 3; } .bv .mo.lien { stroke-dasharray: none; stroke-opacity: .8; } .bv .kinh { fill: none; stroke: #7f9da5; stroke-width: 1; }
+.bv .kt { stroke: #8b7a68; stroke-width: .7; } .bv .vach { stroke: #4d3a2a; stroke-width: 1.3; } .bv text { font-family: inherit; dominant-baseline: auto; text-anchor: middle; fill: #2b241e; stroke: none; } .bv .so { fill: #5a3a22; } .bv .so.cuoi { text-anchor: end; } .bv .so.dau { text-anchor: start; } .bv .tong { font-weight: 700; } .bv .nuoc, .bv .cao { fill: #1d6fa5; }
+.bv .ghi, .bv .long, .bv .cao { paint-order: stroke; stroke: #ffffffd9; stroke-width: 3px; stroke-linejoin: round; } .bv .long { font-weight: 600; fill: #1d5f8c; }
+.bv .the circle { fill: #fff; stroke: #5a3a22; stroke-width: 1; } .bv .the-so { font-weight: 700; fill: #5a3a22; } .bv .vet { fill: none; stroke: #b8472f; stroke-width: 2; } .bv .vet-chu { fill: #b8472f; font-weight: 700; text-anchor: start; }
+.bv .cham { fill: transparent; cursor: pointer; } .bv .cham:hover { fill: #8a5a3514; } .bv .cham.on { stroke: #c4551c; stroke-width: 2; } .bv .cham.tinh { pointer-events: none; fill: #c4551c12; }
+.md-duoi { display: flex; gap: 1rem; align-items: flex-start; padding: .4rem .3rem 0; position: sticky; left: 0; } .md-ds { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-width: 0; } .md-ds > small, .md-ds > p { flex-basis: 100%; margin: .15rem 0 0; }
+.md-mon { gap: .45rem; padding: .2rem .65rem .2rem .3rem; min-height: 32px; font-size: .84rem; background: #fff; border-color: var(--line); } .md-mon i { font-style: normal; font-weight: 700; font-size: .74rem; width: 20px; height: 20px; border-radius: 50%; border: 1px solid #5a3a22; color: #5a3a22; display: grid; place-items: center; }
+#tk svg.md-khoa { width: auto; height: auto; stroke: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; } .md-khoa polygon { fill: #f4efe7; } .md-khoa line { stroke: #8d8172; stroke-width: 3; } .md-khoa line.on { stroke: #c4551c; stroke-width: 4; } .md-khoa line.cham { stroke: transparent; stroke-width: 14; cursor: pointer; } .md-khoa line.cham:hover { stroke: #c4551c40; } .md-khoa .nhin { fill: none; stroke: #c4551c; stroke-width: 1.6; }
+.md-ten { display: flex; align-items: baseline; gap: .6rem; padding: 0 .3rem .5rem; } .md-ten h3 { margin: 0; font-size: 1.05rem; }
+.md-bo { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; } .md-bo figure { margin: 0; } .md-bo figcaption { font-size: .82rem; font-weight: 600; height: 20px; text-align: center; white-space: nowrap; }
+.md-so { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: .2rem 1.4rem; margin: 0; width: 100%; font-size: .84rem; } .md-so > div { display: grid; grid-template-columns: 96px 1fr; gap: .5rem; } .md-so dt { color: var(--ink2); } .md-so dd { margin: 0; } .md-chu { display: block; padding: .5rem .3rem 0; }
+.tk-dung { width: 100%; }
+
 /* Menu chuột phải */
 .tk-menu { position: fixed; z-index: 40; width: 304px; overflow-y: auto; overscroll-behavior: contain; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 48px -14px #1e1b1866, 0 2px 6px #1e1b1814; padding: 6px; outline: 0; font-size: .9rem; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
 .tk-menu.wide { width: 336px; }
@@ -134,10 +154,13 @@
   .tk-lib, .tk-pan, .tk-stage { grid-area: 2 / 1; }
   #tk .tk-lib, #tk .tk-pan { z-index: 6; width: min(344px, 92vw); display: none; box-shadow: 0 0 40px #0004; } #tk .tk-lib { grid-template-columns: 76px minmax(0, 1fr); } .tk-pan { justify-self: end; } #tk.lib .tk-lib { display: grid; } #tk.pan .tk-pan { display: flex; }
 }
-@media (max-width: 560px) { .tk-bar #saved { display: none; } .tk-bar { gap: .25rem; padding: .35rem .45rem; } .tk-sum > button:first-child svg { display: none; } .tk-sum > button:first-child { padding-inline: .2rem; } .tk-sum b { font-size: .88rem; } .tk-seg.tk-mid button { padding-inline: .5rem; } .tk-bar .primary { display: none; } }
+@media (max-width: 560px) { .tk-bar #saved { display: none; } .tk-bar { gap: .25rem; padding: .35rem .45rem; } .tk-sum > button:first-child svg { display: none; } .tk-sum > button:first-child { padding-inline: .2rem; } .tk-sum b { font-size: .88rem; } .tk-seg.tk-mid button { padding-inline: .5rem; } .md-top { padding: .4rem .5rem; gap: .4rem; } .md-cong { order: 1; } .md-top > :is(select, .md-tuong, button) { order: 2; } .md-top select { max-width: 46vw; } .md-tuong { flex: 1 1 0; } .md-cong button { min-width: 33px; } .md-top .tk-seg button { padding-inline: .55rem; } .md-duoi { flex-wrap: wrap; } .tk-bar .primary { display: none; } }
 @media (hover: none) { .mi kbd { display: none; } .tk-count div > button { width: 40px; min-height: 40px; } .tk-sw button { width: 34px; height: 34px; } .mi { min-height: 42px; } .tk-aid button { min-width: 40px; min-height: 40px; } }
 
 @media print {
   .tk-page { height: auto; overflow: visible; display: block; } .tk-page .top, .tk-bar, .tk-lib, .tk-pan, .tk-stage, .tk-menu, #toast { display: none !important; } #tk { display: block; }
+  .bv-to { page: ngang; break-after: page; } .bv-to:last-child { break-after: auto; } .bv-to header { display: flex; justify-content: space-between; border-bottom: 1.5px solid #000; padding-bottom: 6px; margin-bottom: 8px; height: 46px; } .bv-to header > div { display: grid; align-content: space-between; } .bv-to header > div:last-child { text-align: right; } .tk-print .bv-to h2 { margin: 0; font-size: 15px; } .bv-to small { font-size: 10px; color: #333; }
+  .bv-to .md-bo { gap: 0 12px; justify-content: space-evenly; } .bv-to figcaption { height: 26px; font-size: 11px; } .bv-to .md-so { font-size: 10.5px; margin-top: 8px; } .bv-ds { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 14px; font-size: 10.5px; }
   .tk-print { display: block; color: #000; padding: 0 2px; } .tk-print section, .tk-print tr { break-inside: avoid; } .tk-print img { width: 100%; display: block; border: 1px solid #ccc; } .tk-print h2 { margin: .8rem 0 .4rem; break-after: avoid; } .tk-print table { font-size: .9rem; } .tk-print th, .tk-print td { border: 1px solid #bbb; padding: .25rem .5rem; text-align: left; }
 }
+@page ngang { size: A4 landscape; margin: 10mm; }

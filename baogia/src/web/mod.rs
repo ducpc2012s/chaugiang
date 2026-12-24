@@ -119,6 +119,8 @@ async fn asset(Path(file): Path<String>) -> Response {
         "design.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/design.js")),
         "cabin.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/cabin.js")),
         "menu.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/menu.js")),
+        "drawing.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/drawing.js")),
+        "elevation.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/elevation.js")),
         "plan.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/plan.js")),
         "view3d.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/view3d.js")),
         "geom.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/geom.js")),
