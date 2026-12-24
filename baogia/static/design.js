@@ -1,9 +1,11 @@
 // Trang thiết kế: thư viện, thao tác, khung thông số, tự lưu. Số liệu và tiền do lõi Rust trả về.
 import { View3D, Thumbs, Materials } from './view3d.js';
 import { Plan } from './plan.js';
-import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, roomAt, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, tray, arm, area2, toLocal } from './geom.js';
+import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, roomAt, roomFor, setSink, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, setCut, tray, arm, area2, toLocal } from './geom.js';
 import { Menu, typing } from './menu.js';
 import { elevations } from './elevation.js';
+import { crafts } from './craft.js';
+import { chip, isWood } from './texture.js';
 import { joiner, elevation, layout, tiersOf, lead, endsOf, mini, zone, cabin, PRESETS, KINDS, TRIM, MIN_CABIN, MIN_ZONE } from './cabin.js';
 
 const root = document.getElementById('tk'), id = root.dataset.id;
@@ -29,7 +31,7 @@ const ICON = {
   open: 'M4 21V3h9v18M13 5l6 2v15l-6-1M10 12h.5', dims: 'M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3',
   turn: 'M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', wide: 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3', eye: 'M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   color: 'M12 3s6 6.500 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', front: 'M3 5h18v14H3zM9 5v14M15 5v14M7 11v2M17 11v2', part: 'M4 4h16v5H4zM4 12h7v8H4zM14 12h6v8h-6z', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5', swap: 'M4 8h14l-4-4M20 16H6l4 4', corner: 'M4 4v16h16M4 12h8v8',
-  floor: 'M3 17l9 4 9-4-9-4zM12 3v7', ceil: 'M3 5h18M6 5v4h12V5', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', more: 'M6 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M13 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M20 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0', side: 'M4 5h16v14H4zM15 5v14', burger: 'M4 7h16M4 12h16M4 17h16', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', dung: 'M3 20V5h18v15M3 20h18M6 20v-7h7v7M9.500 13v7M15 8h4v5h-4z', save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', reset: 'M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5', check: 'M5 12.500l4.500 4.500L19 7.500', decor: 'M8 21h8l1-7H7zM12 14V8M12 8c0-3 2-5 5-5 0 3-2 5-5 5zM12 10c0-2-2-4-5-4 0 2 2 4 5 4z', home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', text: 'M5 6V4h14v2M12 4v16M9 20h6', x: 'M6 6l12 12M18 6L6 18',
+  canh: 'M5 3h14v18H5zM8 6h8v12H8z', nam: 'M6 3h12v18H6zM15 9v6', khoet: 'M4 5h16v14H4zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0', bo: 'M4 4v16h5A11 11 0 0 0 20 9V4z', floor: 'M3 17l9 4 9-4-9-4zM12 3v7', ceil: 'M3 5h18M6 5v4h12V5', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', more: 'M6 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M13 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M20 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0', side: 'M4 5h16v14H4zM15 5v14', burger: 'M4 7h16M4 12h16M4 17h16', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', dung: 'M3 20V5h18v15M3 20h18M6 20v-7h7v7M9.500 13v7M15 8h4v5h-4z', save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', reset: 'M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5', check: 'M5 12.500l4.500 4.500L19 7.500', decor: 'M8 21h8l1-7H7zM12 14V8M12 8c0-3 2-5 5-5 0 3-2 5-5 5zM12 10c0-2-2-4-5-4 0 2 2 4 5 4z', home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', text: 'M5 6V4h14v2M12 4v16M9 20h6', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICON[n]); s.append(p); return s; };
 let toastT;
@@ -60,14 +62,16 @@ const S = {
   gloss: o => /acrylic|bóng/i.test(C.board.get(specOf(o)?.front) || ''),
   busy: () => !!S.placing,
   opening(oid) { for (const r of hosts(S.d)) { const o = r.openings.find(q => q.id === oid); if (o) return [r, o]; } return []; },
+  part: null, // tấm ván đang trỏ: { id, key }
+  part3: o => (craft && S.part?.id === o.id ? craft.part(o) : null),
   bay: null, // khoang đang chọn trong tủ đang chọn: { id, i, t, z }
-  pick(sel) { S.sel = sel; if (S.bay && S.bay.id !== sel?.id) S.bay = null; panel(); paint(); },
+  pick(sel) { S.sel = sel; if (S.bay && S.bay.id !== sel?.id) S.bay = null; if (S.part && S.part.id !== sel?.id) S.part = null; panel(); paint(); },
   live() { paint(); if (S.sel?.type === 'free' || S.sel?.type === 'wall' || (S.sel?.type === 'object' && cabinet(S.picked()))) panel(); },
   move(o, x, y, e) { const own = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall; Object.assign(o, pos(snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: own }))); S.live(); },
   stretch(o, side, size, e) {
     let v = e.shiftKey ? size : Math.round(size / 10) * 10;
     if (!e.shiftKey && (side === 'l' || side === 'r')) { const g = gaps(S.d, o)[side === 'r' ? 1 : 0]; if (g !== null && Math.abs(o.w + g - v) < snapTol() * 0.7) v = o.w + g; }
-    if (side === 't') { const r = roomAt(S.d, o.x, o.y); if (r && !e.shiftKey) for (const h of [r.h, ceilingOver(r, o)]) if (Math.abs(o.z + v - h) < 60) v = h - o.z; }
+    if (side === 't') { const r = roomFor(S.d, o); if (r && !e.shiftKey) for (const h of [r.h, ceilingOver(r, o)]) if (Math.abs(o.z + v - h) < 60) v = h - o.z; }
     resize(o, side, v); S.live();
   },
   slideOpening(o, r, p) {
@@ -89,6 +93,8 @@ const snapTol = () => clamp(16 / plan.s, 40, 220);
 const newId = () => ++S.d.next_id;
 const specOf = o => o.spec || C.product.get(o.product?.id)?.product.spec || o.product?.spec;
 const byParts = o => isProduct(o) && (C.product.get(o.product.id)?.product || o.product).cost_mode === 'boctach';
+const sunkIn = o => { if (!byParts(o)) return 0; const s = specOf(o); return s?.shape === 'thung' && s.recess > 0 ? o.d - (C.thick[s.front || s.carcass] || 17) : 0; };
+setSink(sunkIn); setCut(o => specOf(o)?.plan === 'cheo');
 setArm(o => { if (!byParts(o)) return null; const s = specOf(o); return s?.shape === 'goc' ? Math.min(s.arm > 0 ? s.arm : Math.trunc(Math.min(o.w, o.d) * 2 / 3), o.w, o.d) : null; });
 const nameOf = o => o.name || (isProduct(o) ? o.product.name : C.decor.get(o.kind)?.item.name) || 'Đồ vật';
 
@@ -108,7 +114,7 @@ async function askShapes() {
   try { for (let i = 0; i < list.length; i += 400) { const got = await (await api('/thiet-ke/hinh', asJson('POST', list.slice(i, i + 400)))).json(); for (const [k, v] of Object.entries(got)) shapes.set(k, v); } }
   catch (e) { toast('Không dựng được hình: ' + e.message); return; }
   if (shapes.size > 3000) for (const k of [...shapes.keys()].slice(0, 1500)) shapes.delete(k);
-  paint(); if (S.picked() && cabinet(S.picked()) && !grabbing && !panBox.contains(document.activeElement)) panel();
+  paint(); craft?.refresh(); if (S.picked() && byParts(S.picked()) && !grabbing && !panBox.contains(document.activeElement)) panel();
 }
 
 // ------------------------------------------------------------- Tủ chia khoang, ghép góc
@@ -126,10 +132,15 @@ function bayBox(o) {
   return z ? { x: q.x, w: q.w, y: s.plinth + z.y, h: z.h } : { x: q.x, w: q.w, y: 0, h: s.plinth + l.tiers[0] };
 }
 /** Bấm vào mặt tủ trong 3D: chọn đúng khoang và ô tại điểm đó. */
-function pickAt(o, x, y, up = 0, quiet) {
+function pickAt(o, x, y, up = 0, quiet, panelAt) {
+  // Chuột phải trỏ đúng một tấm; chuột trái bấm lần hai vào khoang đang chọn mới vào tới tấm.
+  const was = S.bayOf(o), got = pickBay(o, x, y, up), now = S.bayOf(o), same = !now || (was && was.i === now.i && was.t === now.t && was.z === now.z), key = shape(o).panels?.[panelAt]?.key;
+  S.part = key && (quiet || (same && S.sel?.id === o.id && S.seen === o.id)) ? { id: o.id, key } : null; S.seen = o.id; if (!quiet) { panel(); paint(); } return got || !!S.part;
+}
+function pickBay(o, x, y, up) {
   const l = layOf(o)?.lay, s = specOf(o); if (!l?.bays.length) return false; const lx = clamp(toLocal(o, x, y)[0] + o.w / 2, 0, o.w), h = up - o.z - s.plinth;
   let i = l.bays.findIndex(b => lx < b.x + b.w); if (i < 0) i = l.bays.length - 1;
-  const t = l.tiers[1] && h > l.tiers[0] ? 1 : 0, z = l.bays[i].cabin.void && !t ? 0 : Math.max(0, l.bays[i].tiers[t].findIndex(q => h >= q.y)); S.bay = { id: o.id, i, t, z }; if (!quiet) { panel(); paint(); } return true;
+  const t = l.tiers[1] && h > l.tiers[0] ? 1 : 0, z = l.bays[i].cabin.void && !t ? 0 : Math.max(0, l.bays[i].tiers[t].findIndex(q => h >= q.y)); S.bay = { id: o.id, i, t, z }; return true;
 }
 /** Đổi tủ sang danh sách khoang riêng để sửa; giữ nguyên hình hiện tại. */
 function own(o) {
@@ -156,7 +167,7 @@ function commit(again) {
   if (now === base) { panel(); paint(); return; }
   undo.push(base); if (undo.length > 150) undo.shift(); redo = []; base = now; changed();
 }
-function changed() { dirty = true; saved('Đang lưu…'); clearTimeout(saveT); saveT = setTimeout(save, 450); panel(); paint(); toolbar(); }
+function changed() { craft?.refresh(); dirty = true; saved('Đang lưu…'); clearTimeout(saveT); saveT = setTimeout(save, 450); panel(); paint(); toolbar(); }
 function back(from, to) { if (!from.length) return; to.push(base); base = from.pop(); S.d = JSON.parse(base); if (S.sel && !exists(S.sel)) S.sel = null; S.bay = null; changed(); }
 const exists = s => (s.type === 'object' ? S.d.objects.some(o => o.id === s.id) : s.type === 'opening' ? !!S.opening(s.id)[1] : s.type === 'free' ? S.d.walls.some(w => w.id === s.id) : S.d.rooms.some(r => r.id === s.id && (s.wall === undefined || s.wall < r.pts.length)));
 async function save() {
@@ -167,7 +178,7 @@ async function save() {
   saving = (async () => {
     try {
       const r = await (await api(`/thiet-ke/${id}`, asJson('PUT', { rev, design: S.d }))).json();
-      rev = r.rev; S.info = r.info;
+      rev = r.rev; S.info = r.info; craft?.refresh();
       saved('Đã lưu ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })); panel(); paint();
     } catch (e) {
       dirty = true;
@@ -298,7 +309,7 @@ function clearTools(r, i) {
 }
 function setGap(o, side, v) { const g = gaps(S.d, o)[side]; if (g === null) return; const k = (side ? 1 : -1) * (g - v), a = o.rot * Math.PI / 180; o.x += Math.cos(a) * k; o.y += Math.sin(a) * k; }
 function fillWall(o) { const [l, r] = gaps(S.d, o); if (l === null && r === null) { toast('Không có tường hay tủ hai bên để kéo tới'); return; } if (l) resize(o, 'l', o.w + l); if (r) resize(o, 'r', o.w + r); commit(); }
-const rotate = (o, a) => { o.rot = (o.rot + a + 360) % 360; const r = roomAt(S.d, o.x, o.y); if (r) for (const w of walls(r)) { if (w.arc) continue; const m = Math.min(...corners(o).map(p => (p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1])); if (m < 0 && m > -3000) { o.x -= w.n[0] * m; o.y -= w.n[1] * m; } } commit(); };
+const rotate = (o, a) => { o.rot = (o.rot + a + 360) % 360; const r = roomFor(S.d, o); if (r) for (const w of walls(r)) { if (w.arc) continue; const m = Math.min(...corners(o).map(p => (p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1])); if (m < 0 && m > -3000) { o.x -= w.n[0] * m; o.y -= w.n[1] * m; } } commit(); };
 function duplicate(o) { const c = copy(o); c.id = newId(); const a = o.rot * Math.PI / 180, [, r] = gaps(S.d, o), k = r === null || r >= o.w ? o.w : -o.w; c.x += Math.cos(a) * k; c.y += Math.sin(a) * k; S.d.objects.push(c); S.sel = { type: 'object', id: c.id }; commit(); }
 function duplicateRoom(r) {
   const c = copy(r), b = bounds(poly(r)), all = bounds(S.d.rooms.flatMap(poly)), dx = all[2] + Math.max(r.thick, ...(r.wt || [])) - b[0]; c.id = newId(); c.name = r.name + ' (2)'; c.openings.forEach(o => { o.id = newId(); }); c.pts = r.pts.map(p => [p[0] + dx, p[1]]);
@@ -313,7 +324,7 @@ function remove(s = S.sel) {
   if (s.type === 'object') S.d.objects = S.d.objects.filter(o => o.id !== s.id);
   else if (s.type === 'opening') { const [r, o] = S.opening(s.id); r.openings = r.openings.filter(q => q !== o); }
   else if (s.type === 'free') S.d.walls = S.d.walls.filter(w => w.id !== s.id);
-  else if (s.type === 'room') { const r = S.d.rooms.find(q => q.id === s.id), inside = S.d.objects.filter(o => roomAt(S.d, o.x, o.y) === r); if (inside.length && !confirm(`Xoá “${r.name}” cùng ${inside.length} đồ vật bên trong?`)) return; S.d.objects = S.d.objects.filter(o => !inside.includes(o)); S.d.rooms = S.d.rooms.filter(q => q !== r); }
+  else if (s.type === 'room') { const r = S.d.rooms.find(q => q.id === s.id), inside = S.d.objects.filter(o => roomFor(S.d, o) === r); if (inside.length && !confirm(`Xoá “${r.name}” cùng ${inside.length} đồ vật bên trong?`)) return; S.d.objects = S.d.objects.filter(o => !inside.includes(o)); S.d.rooms = S.d.rooms.filter(q => q !== r); }
   else return;
   S.sel = null; commit(); toast('Đã xoá. Bấm Hoàn tác nếu xoá nhầm.', true);
 }
@@ -369,6 +380,7 @@ function dragCard(el, card) {
 }
 
 // ------------------------------------------------------------- Khung trang
+let craft = null;
 const menu = new Menu(h), savedBox = document.getElementById('saved');
 let view = 'both', plan, v3 = null, tab = 'phong', find = '';
 const small = () => innerWidth < 900;
@@ -416,7 +428,7 @@ const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt
 function walk() {
   if (v3.walk) { v3.stopWalk(); return; }
   if (!S.d.rooms.length) { toast('Hãy dựng phòng trước.'); return; }
-  const o = S.picked(), r = S.d.rooms.find(q => q.id === S.sel?.id) || (o && roomAt(S.d, o.x, o.y)) || S.d.rooms[0];
+  const o = S.picked(), r = S.d.rooms.find(q => q.id === S.sel?.id) || (o && roomFor(S.d, o)) || S.d.rooms[0];
   if (flat()) setView('3d'); S.sel = null; v3.startWalk(r); walkPad.hidden = false; panel(); toolbar(); v3.sync();
 }
 const fileName = () => (S.d.name || 'thiet-ke').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'thiet-ke';
@@ -530,7 +542,11 @@ function renderPanel() {
   if (key) { const n = panBox.querySelector(`[data-f="${CSS.escape(key)}"]`); if (n) { n.focus({ preventScroll: true }); n.select?.(); } }
 }
 const head = (title, sub) => h('div.tk-head', {}, h('div', {}, h('h3', {}, title), sub && h('small', {}, sub)), h('button.link.tk-x', { onclick: () => toggle('pan', false), 'aria-label': 'Đóng bảng thông số', title: 'Đóng bảng thông số' }, icon('x')));
-const swatches = (label, list, cur, set) => h('div.tk-sw', { role: 'group', 'aria-label': label }, h('span', {}, label), h('div', {}, list.map(([code, name, hex, wood]) => h('button' + (code === cur ? '.on' : '') + (wood === true ? '.wood' : ''), { type: 'button', title: name, 'aria-label': name, 'aria-pressed': String(code === cur), color: hex, onclick: () => { set(code); commit(); } }))));
+const swatches = (label, list, cur, set) => {
+  const one = ([code, name, hex, kind]) => { const pic = kind && kind.length > 1 && chip([code, name, hex, kind]), b = h('button' + (code === cur ? '.on' : ''), { type: 'button', title: name, 'aria-label': name, 'aria-pressed': String(code === cur), color: hex, onclick: () => { set(code); commit(); } }); if (pic) b.style.backgroundImage = `url(${pic})`; return b; };
+  const groups = new Map(); for (const f of list) { const g = f[4] || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); } const now = list.find(f => f[0] === cur);
+  return h('div.tk-sw', { role: 'group', 'aria-label': label }, h('span', {}, label, groups.size > 1 && now && h('b', {}, now[1])), [...groups].map(([g, l]) => [groups.size > 1 && g && h('small', {}, g), h('div', {}, l.map(one))]));
+};
 const select = (label, list, cur, set, none) => h('label.f', {}, h('span', {}, label), h('select', { 'data-f': label, onchange: e => { set(e.target.value); commit(); } }, none && h('option', { value: '', selected: !cur }, none), list.map(([v, n]) => h('option', { value: v, selected: v === cur }, n))));
 const check = (label, on, set) => h('label.chk', {}, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); commit(); } }), label);
 const count = (label, v, max, set, zero) => h('div.tk-count', {}, h('span', {}, label), h('div', {}, h('button', { type: 'button', 'aria-label': `Bớt ${label}`, disabled: v <= 0, onclick: () => { set(v - 1); commit(); } }, '−'), h('b', {}, v === 0 && zero ? zero : String(v)), h('button', { type: 'button', 'aria-label': `Thêm ${label}`, disabled: v >= max, onclick: () => { set(v + 1); commit(); } }, '+')));
@@ -538,7 +554,7 @@ const count = (label, v, max, set, zero) => h('div.tk-count', {}, h('span', {}, 
 const sizes = (o, p) => h('div.tk-3', {}, mm('Dài', o.w, v => { const [l, q] = gaps(S.d, o); resize(o, l !== null && l < 5 ? 'r' : q !== null && q < 5 ? 'l' : 'r', v); }, { k: 'w' }), mm('Sâu', o.d, v => resize(o, 'f', v), { min: p ? 0 : 1 }), mm('Cao', o.h, v => { o.h = v; }));
 const nameField = (o, p) => h('label.f', {}, h('span', {}, 'Tên hiển thị'), h('input', { value: o.name, placeholder: p ? p.name : C.decor.get(o.kind)?.item.name, 'data-f': 'name', onchange: e => { o.name = e.target.value; commit(); } }));
 function objectPanel(o) {
-  const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), r = roomAt(S.d, o.x, o.y);
+  const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), r = roomFor(S.d, o);
   const warns = (S.info?.warnings || []).filter(w => w.ids.includes(o.id)).map(w => w.text).concat(row?.notes || []);
   return [head(nameOf(o), r?.name), S.sizable(o) && h('button.tk-dung', { onclick: () => toDetail(o) }, icon('dung'), 'Xem mặt đứng chi tiết'),
     warns.map(w => h('p.tk-warn', {}, w)),
@@ -561,7 +577,9 @@ function parts(o, p) {
     build: box ? () => [corner ? mm('Sâu thân tủ (cả cánh)', arm(o), set('arm'), { min: 200, max: Math.min(o.w, o.d) - 150 }) : [!mine && count('Cánh lùa', s.sliding, 8, slide, 'không, cánh mở'), !mine && count('Số khoang', s.modules, 12, set('modules'), 'tự chia'),
         !lua && !mine && [count('Khoang ngăn kéo', s.drawer_modules, 12, set('drawer_modules')), count('Ngăn kéo mỗi khoang', s.drawers_per_module, 8, set('drawers_per_module')), count('Khoang hở', s.open_modules, 12, set('open_modules'))], !mine && count('Ngăn kéo âm', s.inner_drawers, 20, set('inner_drawers'))],
       !mine && count('Số đợt' + (corner ? '' : ' mỗi khoang'), s.shelves, 12, set('shelves')), !corner && !lua && !mine && count('Cánh mỗi khoang', s.doors_per_module, 2, set('doors_per_module'), 'tự chọn'), count('Tấm che hồi', s.end_panels, 2, set('end_panels')),
-      h('div.tk-2', {}, mm('Phào chân', s.plinth, set('plinth'), { min: 0, max: 500 }), mm('Tầng kịch trần', s.upper_h, set('upper_h'), { min: 0, max: 2400 }))] : null,
+      h('div.tk-2', {}, mm('Phào chân', s.plinth, set('plinth'), { min: 0, max: 500 }), mm('Tầng kịch trần', s.upper_h, set('upper_h'), { min: 0, max: 2400 })),
+      corner && labelled('Mặt bằng tủ góc', chips('Mặt bằng tủ góc', [['l', 'Chữ L'], ['cheo', 'Vát chéo']], s.plan || 'l', set('plan'))),
+      !corner && check('Tủ âm tường, có nẹp viền quanh hốc', s.recess > 0, v => { set('recess')(v ? 40 : 0); if (v) Object.assign(o, pos(snap(S.d, o, o.x, o.y, { tol: 1, wall: true }))); }), !corner && s.recess > 0 && mm('Bề rộng nẹp viền', s.recess, set('recess'), { min: 15, max: 300 })] : null,
     mats: by ? () => [select('Ván thùng', C.boards, s.carcass, set('carcass')), select('Ván cánh', C.boards, s.front, set('front'), 'Không có cánh'), box && select('Ván hậu', C.boards, s.back, set('back'), 'Không có hậu'), lua && select('Bộ cánh lùa', C.sliders, s.slider, set('slider'), 'Không'), lua && select('Ray cánh lùa', C.tracks, s.track, set('track'), 'Không'), box && !lua && select(corner ? 'Bản lề góc' : 'Bản lề', C.hinges, s.hinge, set('hinge'), 'Không'), box && !corner && select('Ray ngăn kéo', C.slides, s.slide, set('slide'), 'Không'), select('Tay nắm', C.handles, s.handle, set('handle'), 'Không')] : null,
     reset: o.spec ? () => { o.spec = null; S.bay = null; commit([o.id]); } : null,
   };
@@ -571,6 +589,7 @@ function productPanel(o, p, row) {
   return [
     P.front?.(), P.body?.(), P.note && h('small', {}, P.note),
     h('div.tk-checks', {}, P.box && check('Có mặt đá phía trên', o.stone, v => { o.stone = v; }), check('Khách tự lo, không báo giá', o.skip, v => { o.skip = v; })),
+    craft.section(o),
     P.build && h('details', { 'data-k': 'chia' }, h('summary', {}, P.title), P.build()),
     P.mats && h('details', { 'data-k': 'vattu' }, h('summary', {}, 'Vật liệu, phụ kiện'), P.mats()),
     P.reset && h('button.link', { onclick: P.reset }, 'Trả cấu tạo về mẫu trong Bảng giá'),
@@ -597,7 +616,7 @@ function cornerPart(o) {
 }
 function cornerPanel(o) { const c = cornerPart(o); return c && h('details.tk-ghep', { 'data-k': 'goc' + c.good, open: !c.good }, h('summary', {}, c.title), c.body()); }
 /** Mẫu tủ góc liền khối hợp với tủ `a`: cùng loại treo hoặc đặt sàn, cao gần nhất. */
-const cornerCard = a => (specOf(a).front ? C.products.filter(c => c.product.spec.shape === 'goc' && c.product.cost_mode === 'boctach' && (c.product.elev > 1000) === (a.z > 1000) && Math.abs(c.product.h - a.h) < 500).sort((p, q) => Math.abs(p.product.h - a.h) - Math.abs(q.product.h - a.h))[0] : null);
+const cornerCard = a => (specOf(a).front ? C.products.filter(c => c.product.spec.shape === 'goc' && c.product.spec.plan !== 'cheo' && c.product.cost_mode === 'boctach' && (c.product.elev > 1000) === (a.z > 1000) && Math.abs(c.product.h - a.h) < 500).sort((p, q) => Math.abs(p.product.h - a.h) - Math.abs(q.product.h - a.h))[0] : null);
 function useCorner(r) {
   const a = r.a, o = makeObject(cornerCard(a)), s = specOf(a); o.id = newId(); Object.assign(o, { z: a.z, h: a.h, color: a.color, color2: a.color2, stone: a.stone });
   const q = o.spec = copy(o.product.spec); Object.assign(q, { arm: a.d, plinth: s.plinth, carcass: s.carcass, front: s.front, back: s.back, edge: s.edge, front_edge: s.front_edge, handle: s.handle });
@@ -653,6 +672,7 @@ function bayTools(o, lay, sel, edit) {
       h('div.tk-kieu', { role: 'group', 'aria-label': 'Kiểu ô' }, KINDS.map(([k, name]) => h('button' + (z.kind === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(z.kind === k), onclick: () => edit(r => { const l = list(r); if (!l.length) l.push(copy(z)); Object.assign(l[sel.z], { kind: k, n: k === 'keo' ? Math.max(2, z.kind === 'keo' ? z.n : Math.round(q.h / 260)) : 0 }); })() }, name))),
       z.kind === 'canh' && [num('Số cánh', 'n', 3, 'tự chọn'), wide1 && h('div.tk-count', {}, h('span', {}, 'Bản lề'), h('div.tk-seg', {}, [[0, 'Tự chọn'], [1, 'Trái'], [2, 'Phải']].map(([v, t]) => h('button' + (z.side === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(z.side === v), onclick: () => set('side', v) }, t))))],
       z.kind === 'keo' && num('Số ngăn kéo', 'n', 8), (rods || z.kind === 'nang') && num('Số đợt', 'shelves', 12), rods && num('Ngăn kéo âm', 'inner', 8), rods && q.h > 900 && check('Suốt treo áo', z.rod, v => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z].rod = v; } }),
+      rods && !c.tip?.side && craft.rackPart(z, q, (k, v) => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z][k] = v; } }),
       !['ho', 'tb'].includes(z.kind) && s.front && select('Mặt cánh của ô này', C.boards.filter(x => x[0] !== s.front), z.front === s.front ? '' : z.front, v => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z].front = v; } }, 'Giống cả tủ'),
       slots.length > 1 && h('div.tk-2', {}, mm('Chiều cao ô', q.h, v => { const r = own(o); if (!r) return false; const l = list(r), most = lay.tiers[sel.t] - (slots.length - 1) * MIN_ZONE; if (v > most) { toast(`Cao nhất ${fmt(most)} mm`); return false; } l[sel.z].h = v; if (l.every(x => x.h)) l[sel.z + 1 < l.length ? sel.z + 1 : sel.z - 1].h = 0; }, { min: MIN_ZONE, k: 'caoo' }), z.h > 0 ? h('button', { onclick: () => set('h', 0) }, 'Để tự chia') : h('p.mute', {}, 'Đang tự chia')),
       h('div.tk-row', {}, [['+ Ô phía trên', 0], ['+ Ô phía dưới', 1]].map(([t, k]) => h('button', { disabled: slots.length >= 8 || q.h < 2 * MIN_ZONE, onclick: edit(r => { const l = list(r); if (!l.length) l.push(copy(z)); if (l.every(x => x.h)) l[sel.z].h = 0; l.splice(sel.z + k, 0, zone(k ? 'keo' : 'canh', k ? { n: 1 } : {})); S.bay.z += k; }) }, t)),
@@ -660,10 +680,10 @@ function bayTools(o, lay, sel, edit) {
 }
 /** Tủ nằm khít bên cạnh, cùng cỡ và vật liệu nên gộp được thành một dãy. */
 function merging(o) {
-  const s = specOf(o), same = ['carcass', 'front', 'back', 'edge', 'front_edge', 'hinge', 'slide', 'handle', 'leg', 'plinth', 'upper_h', 'top_rails'];
+  const s = specOf(o), same = ['carcass', 'front', 'back', 'edge', 'front_edge', 'hinge', 'slide', 'handle', 'leg', 'plinth', 'upper_h', 'top_rails', 'recess', 'style', 'pull'];
   for (const q of S.d.objects) {
     if (q === o || !cabinet(q) || q.skip !== o.skip || q.stone !== o.stone || q.d !== o.d || q.h !== o.h || q.z !== o.z || q.color !== o.color || q.color2 !== o.color2 || Math.abs(q.rot - o.rot) > 0.5) continue;
-    const [x, y] = toLocal(o, q.x, q.y), r = specOf(q); if (Math.abs(y) > 2 || Math.abs(Math.abs(x) - (o.w + q.w) / 2) > 2 || same.some(k => s[k] !== r[k])) continue; return { q, right: x > 0 };
+    const [x, y] = toLocal(o, q.x, q.y), r = specOf(q); if (Math.abs(y) > 2 || Math.abs(Math.abs(x) - (o.w + q.w) / 2) > 2 || same.some(k => (s[k] || '') !== (r[k] || '')) || s.cuts?.length || r.cuts?.length || craft.tipOf(o, x > 0 ? 1 : 0) || craft.tipOf(q, x > 0 ? 0 : 1)) continue; return { q, right: x > 0 };
   }
   return null;
 }
@@ -691,7 +711,7 @@ async function keepAsProduct(o) {
 }
 function mismatch(o, s, by) {
   if (!by || !s.front || /kính/i.test(C.board.get(s.front) || '')) return '';
-  const wood = C.finishes.find(f => f[0] === o.color)?.[3], grain = C.grains.has(s.front);
+  const kind = C.finishes.find(f => f[0] === o.color)?.[3], wood = isWood(kind), grain = C.grains.has(s.front); if (kind && !wood) return '';
   return !wood && grain ? 'Đang chọn màu trơn nhưng ván cánh là loại vân gỗ. Nếu làm màu này, hãy đổi ván trong “Vật liệu, phụ kiện” để tính đúng giá.' : wood && !grain ? 'Đang chọn màu vân gỗ nhưng ván cánh là loại trơn. Nếu làm vân gỗ, hãy đổi ván trong “Vật liệu, phụ kiện” để giữ đúng chiều vân khi cắt.' : '';
 }
 // ------------------------------------------------------------- Cửa
@@ -800,11 +820,11 @@ const allProps = () => [menu.sep(), menu.item(icon('side'), 'Mở bảng thông 
 const toDetail = o => { if (small()) root.classList.remove('lib', 'pan'); setView('md'); md.showObject(o); }, toWall = (r, i) => { setView('md'); md.showWall(r, i); };
 const faceTo = f => { if (flat()) setView('both'); f(); };
 /** Chuột phải (hoặc giữ ngón tay) tại `at` trên bản vẽ; `up` là cao độ khi bấm trong 3D. */
-function openMenuAt(e, sel, at, up) {
+function openMenuAt(e, sel, at, up, panelAt) {
   const x = e.clientX, y = e.clientY;
   if (S.placing) { cancelPlacing(); return; }
   if (plan.tool && plan.tool.kind !== 'survey') { menu.open(x, y, drawMenu, 'Đang vẽ'); return; }
-  if (sel) { const cur = S.sel, same = cur && cur.type === sel.type && cur.id === sel.id && cur.wall === sel.wall; if (!same) S.pick({ ...sel }); const o = S.picked(); if (o && at && cabinet(o)) pickAt(o, at[0], at[1], up, true); paint(); } else S.pick(null);
+  if (sel) { const cur = S.sel, same = cur && cur.type === sel.type && cur.id === sel.id && cur.wall === sel.wall; if (!same) S.pick({ ...sel }); const o = S.picked(); S.part = null; craft.reset(); if (o && at && byParts(o)) pickAt(o, at[0], at[1], up, true, panelAt); paint(); } else S.pick(null);
   showMenu(x, y, at);
 }
 function showMenu(x, y, at, sub) {
@@ -832,14 +852,14 @@ function doorMenu(r, o) {
     P.color && menu.sub('mau', icon('color'), o.kind === 'di' ? 'Màu cánh' : 'Màu khung', h('span.mi-val', {}, h('small', {}, fin ? fin[1] : 'Mặc định'), dot(fin ? fin[2] : o.kind === 'di' ? '#c8a06c' : '#3a3a3c')), () => block(P.color())),
     menu.sub('vitri', icon('dims'), 'Vị trí trên tường', `cách góc ${fmt(o.at)}`, () => block(P.place())), allProps()];
 }
-const colorVal = code => { const f = C.finishes.find(q => q[0] === code); return f ? h('span.mi-val', {}, h('small', {}, f[1]), dot(f[2])) : ''; };
+const colorVal = code => { const f = C.finishes.find(q => q[0] === code), pic = f?.[3] && chip(f), d = f && dot(f[2]); if (pic) d.style.backgroundImage = `url(${pic})`; return f ? h('span.mi-val', {}, h('small', {}, f[1]), d) : ''; };
 function objectMenu(o) {
   const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), L = cabinet(o) && layOf(o)?.lay, sel = L && S.bayOf(o), P = p && parts(o, p), corner = p && cornerPart(o), near = L && merging(o), list = sameKind(o);
   if (sel) fixBay(L, sel);
   const place = () => block(h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })), nameField(o, p));
   return [menu.head(nameOf(o), [S.sizable(o) && sizeText(o), row && !o.skip && row.amount + ' đ'].filter(Boolean).join(' · ')), warnBox(warnsOf(o.id).concat(row?.notes || [])),
     quick(['turn', 'Xoay 90°', () => rotate(o, 90), { key: 'R', stay: true, short: 'Xoay' }], ['copy', 'Nhân bản', () => duplicate(o), { key: 'Ctrl D' }], p && ['wide', 'Kéo kín tường', () => fillWall(o), { stay: true, short: 'Kín tường' }], v3 && ['eye', 'Nhìn gần', () => faceTo(() => v3.faceObject(o))], ['trash', 'Xoá', () => remove(), { danger: true, key: 'Delete' }]),
-    S.sizable(o) && block(sizes(o, p)), menu.sep(),
+    S.sizable(o) && block(sizes(o, p)), menu.sep(), craft.items(o),
     sel && L.bays.length > 0 && menu.sub('khoang', icon('front'), `Khoang ${sel.i + 1}`, `trên ${L.bays.length} khoang`, () => block(bayTools(o, L, sel, editBays(o))), { wide: true, bare: true }),
     S.sizable(o) && menu.item(icon('dung'), p ? 'Mặt đứng, mặt cắt chi tiết' : 'Mặt đứng chi tiết', () => toDetail(o)),
     byParts(o) && !o.skip && menu.item(icon('print'), 'Bản vẽ sản xuất, lỗ khoan', () => goTo(`/thiet-ke/${id}/ban-ve?vat=${o.id}`)),
@@ -860,12 +880,12 @@ const pickRow = (c, fn) => h('button.mi.mi-pick', { type: 'button', role: 'menui
 /** Các mẫu cùng nhóm, cùng kiểu đặt sàn hoặc treo, có thể thay cho vật này. */
 function sameKind(o) {
   if (!isProduct(o)) { const g = C.decor.get(o.kind)?.item.group; return C.decors.filter(c => c.item.group === g && c.item.kind !== o.kind); }
-  const p = C.product.get(o.product.id)?.product || o.product, form = q => q.spec?.shape; return C.products.filter(c => c.product.id !== p.id && c.product.group === p.group && form(c.product) === form(p) && (c.product.elev > 1000) === (p.elev > 1000)).sort((a, b) => Math.abs(a.product.h - p.h) - Math.abs(b.product.h - p.h));
+  const p = C.product.get(o.product.id)?.product || o.product, form = q => (q.spec?.shape || '') + (q.spec?.recess > 0) + (q.spec?.shape === 'goc' ? q.spec.plan : ''); return C.products.filter(c => c.product.id !== p.id && c.product.group === p.group && form(c.product) === form(p) && (c.product.elev > 1000) === (p.elev > 1000)).sort((a, b) => Math.abs(a.product.h - p.h) - Math.abs(b.product.h - p.h));
 }
 /** Thay mẫu tại chỗ: số đo đã sửa tay được giữ, số đo theo mẫu cũ đổi theo mẫu mới; lưng vẫn tựa tường. */
 function swapFor(o, c) {
   const from = isProduct(o) ? o.product : C.decor.get(o.kind).item, to = c.product || c.item, dims = q => (q.size ? { w: q.size[0], d: q.size[1], h: q.size[2], z: q.z } : { w: q.w, d: q.d, h: q.h, z: q.elev }), a = dims(from), b = dims(to), keepW = c.product && a.d === b.d && a.h === b.h;
-  if (c.product) { o.product = copy(c.product); o.spec = null; o.stone = c.product.cost_mode === 'boctach' && c.product.spec.top_rails; S.bay = null; } else { if (o.color === from.color) o.color = to.color; o.kind = to.kind; }
+  if (c.product) { o.product = copy(c.product); o.spec = null; o.stone = c.product.cost_mode === 'boctach' && c.product.spec.top_rails; S.bay = S.part = null; } else { if (o.color === from.color) o.color = to.color; o.kind = to.kind; }
   if (o.w === a.w && !keepW) resize(o, 'r', b.w); if (o.d === a.d) resize(o, 'f', b.d); if (o.h === a.h) o.h = b.h; if (o.z === a.z) o.z = b.z; commit([o.id]);
 }
 const addTiles = (r, i, s) => block(h('h5', {}, 'Thêm cửa vào tường này'), h('div.tk-tiles', { role: 'group', 'aria-label': 'Thêm cửa' }, Object.entries(DOORS).map(([k, v]) => h('button', { type: 'button', 'aria-label': `Thêm ${v.name}`, title: `Thêm ${v.name}`, onclick: () => { menu.close(); addDoor(k, r, i, s); } }, icon(k), h('span', {}, v.name.replace(' / ban công', ''))))));
@@ -938,6 +958,7 @@ function drawPill() {
 
 // ------------------------------------------------------------- Phím tắt
 addEventListener('keydown', e => {
+  if (craft?.isOpen) return;
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Enter' && e.target.matches('.tk-pan input, .tk-name')) e.target.blur(); return; }
   const o = S.picked(), k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
   if (e.key === 'Escape') { if (S.placing) cancelPlacing(); else if (plan.tool) setTool(null); else if (v3?.walk) v3.stopWalk(); else S.pick(null); }
@@ -965,13 +986,15 @@ addEventListener('keydown', e => {
 (async () => {
   let D;
   try { D = await (await api(`/thiet-ke/${id}/du-lieu`)).json(); } catch (e) { root.replaceChildren(h('p.empty', {}, 'Không mở được bản vẽ: ' + e.message)); return; }
-  C = { products: D.products, decors: D.decor, finishes: D.finishes, floors: D.floors, boards: D.boards, grains: new Set(D.grains), hinges: D.hinges, slides: D.slides, handles: D.handles, sliders: D.sliders, tracks: D.tracks, company: D.company, product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])), board: new Map(D.boards) };
+  C = { products: D.products, decors: D.decor, finishes: D.finishes, floors: D.floors, boards: D.boards, grains: new Set(D.grains), hinges: D.hinges, slides: D.slides, handles: D.handles, sliders: D.sliders, tracks: D.tracks, styles: D.styles, pulls: D.pulls, racks: D.racks, cuts: D.cuts, milled: D.milled, thick: D.thick, company: D.company, product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])), board: new Map(D.boards) };
   S.d = D.design; S.info = D.info; rev = D.rev; base = JSON.stringify(S.d); S.mats = new Materials(D.finishes, D.floors);
   try { view = localStorage.getItem('tk-view') || (innerWidth < 900 ? '2d' : 'both'); } catch { /* bỏ qua */ }
   if (innerWidth < 900 && view === 'both') view = '2d';
   walkPad.append(...[['↑', .35, 0, 0], ['↺', 0, 0, .3], ['↻', 0, 0, -.3], ['↓', -.35, 0, 0]].map(([t, f, s, a]) => h('button', { 'aria-label': { '↑': 'Tiến', '↓': 'Lùi', '↺': 'Quay trái', '↻': 'Quay phải' }[t], onclick: () => { if (a) { v3.walk.yaw += a; v3.look(); } else v3.step(f, s); } }, t)), h('button.primary', { onclick: () => v3.stopWalk() }, 'Thoát'));
   P2.append(aid2); P3.append(walkPad, aid3);
   const hexes = new Map(C.finishes.map(f => [f[0], f])), hw = new Map([...C.hinges, ...C.slides, ...C.handles]);
+  craft = crafts({ h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own, spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o), hex: c => hexes.get(c)?.[2] || '#f3f1ec', panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
+    handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); } });
   md = elevations({ h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts, lay: o => layOf(o)?.lay || null, bayBox, hex: c => hexes.get(c)?.[2] || '#d8d2c8', finish: c => hexes.get(c)?.[1], board: c => C.board.get(c), hardware: c => hw.get(c), company: () => C.company, print: printPages,
     setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
     opening: o => { const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0); return { kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''), leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1), leaf: hexes.get(q.color || 'soi')?.[2], frame: q.kind === 'di' ? '#f1ede5' : hexes.get(q.color)?.[2] || '#55555a', hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s] }; } });

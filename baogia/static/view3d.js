@@ -5,7 +5,9 @@ import {
   CanvasTexture, PMREMGenerator, DirectionalLight, HemisphereLight, SRGBColorSpace, NeutralToneMapping, PCFShadowMap, RepeatWrapping, DoubleSide,
   OrbitControls, RoomEnvironment, RoundedBoxGeometry, mergeGeometries,
 } from './three.js';
-import { walls, segs, poly, arcInfo, outer, holes, bounds, rad, depth, top, labelPoint, roomAt, freePoly, level, parent, blocks, inset, tray, arm, pieces, toPlan } from './geom.js';
+import { relief } from './panel.js';
+import { texture, props } from './texture.js';
+import { walls, segs, poly, arcInfo, outer, holes, niches, bounds, rad, depth, top, labelPoint, roomAt, roomFor, sunken, freePoly, level, parent, blocks, inset, tray, arm, pieces, toPlan } from './geom.js';
 
 const M = 0.001;
 let seed = 7;
@@ -14,35 +16,24 @@ const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647
 // ------------------------------------------------------------- Vật liệu
 function canvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; }
 function shade(hex, k) { const c = new Color(hex); return '#' + (k < 0 ? c.multiplyScalar(1 + k) : c.lerp(new Color('#fff'), k)).getHexString(); }
-function woodGrain(g, x, y, w, h, hex, dens = 1) {
-  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
-  g.fillStyle = hex; g.fillRect(x, y, w, h);
-  const cx = x + w * (0.25 + rnd() * 0.5), cy = y + h * rnd();
-  for (let i = 0; i < w / 2.2 * dens; i++) {
-    const px = x + rnd() * w, d = (px - cx) / w, a = 0.05 + rnd() * 0.12;
-    g.strokeStyle = shade(hex, rnd() < 0.72 ? -0.35 : 0.3); g.globalAlpha = a; g.lineWidth = 0.6 + rnd() * 1.6;
-    g.beginPath(); g.moveTo(px, y);
-    // Vân bè ra quanh một "tâm" để giống vân gỗ xẻ tiếp tuyến.
-    for (let t = 0; t <= 8; t++) { const yy = y + h * t / 8, b = Math.exp(-(((yy - cy) / h) ** 2) * 7); g.lineTo(px + d * w * 0.34 * b + (rnd() - 0.5) * 1.6, yy); }
-    g.stroke();
-  }
-  g.restore(); g.globalAlpha = 1;
-}
 function tex(c, mw, mh) {
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(1 / mw, 1 / mh); t.anisotropy = 8;
   return t;
 }
 const floorTex = {
-  g: hex => tex(canvas(768, 1024, (g, w, h) => {
-    const n = 6, pw = w / n;
-    for (let i = 0; i < n; i++) for (let k = -1, off = ((i * 0.37) % 1) * h; k < 2; k++) {
-      const y = off + k * h, tone = shade(hex, (rnd() - 0.5) * 0.16);
-      woodGrain(g, i * pw, y, pw, h, tone, 0.8);
-      g.fillStyle = 'rgba(40,25,10,.4)'; g.fillRect(i * pw, y, pw, 1.6);
-    }
-    g.fillStyle = 'rgba(40,25,10,.32)'; for (let i = 0; i < n; i++) g.fillRect(i * pw, 0, 1.4, h);
-  }), 1.14, 1.6),
+  g: (hex, code) => {
+    // Mỗi thanh ván lấy một mảnh khác nhau của cùng một tấm vân gỗ.
+    const src = texture('go', hex, code), n = 6;
+    return tex(canvas(768, 1024, (g, w, h) => {
+      const pw = w / n;
+      for (let i = 0; i < n; i++) for (let k = -1, off = ((i * 0.37) % 1) * h; k < 2; k++) {
+        const y = off + k * h, x0 = ((i * 137 + (k & 1) * 61) % (src.width - 100)), y0 = (i * 211 + (k & 1) * 97) % (src.height - 760); g.drawImage(src, x0, y0, 100, 760, i * pw, y, pw + 0.5, h);
+        g.fillStyle = (i * 7 + (k & 1) * 3) % 5 < 2 ? 'rgba(30,15,0,.09)' : (i * 5 + (k & 1)) % 4 < 1 ? 'rgba(255,245,230,.1)' : 'rgba(0,0,0,0)'; g.fillRect(i * pw, y, pw, h); g.fillStyle = 'rgba(40,25,10,.4)'; g.fillRect(i * pw, y, pw, 1.6);
+      }
+      g.fillStyle = 'rgba(40,25,10,.32)'; for (let i = 0; i < n; i++) g.fillRect(i * pw, 0, 1.4, h);
+    }), 1.14, 1.6);
+  },
   o: hex => tex(canvas(512, 512, (g, w) => {
     g.fillStyle = hex; g.fillRect(0, 0, w, w);
     for (let i = 0; i < 260; i++) { g.globalAlpha = 0.05; g.fillStyle = rnd() < 0.5 ? '#fff' : '#8a8378'; g.beginPath(); g.ellipse(rnd() * w, rnd() * w, 8 + rnd() * 50, 4 + rnd() * 16, rnd() * 3, 0, 7); g.fill(); }
@@ -55,6 +46,7 @@ export const FIXED = {
   nem: { color: '#f4f1ea', roughness: 0.95 }, goi: { color: '#ffffff', roughness: 0.95 }, goi2: { color: '#8c6a4f', roughness: 0.95 }, da: { color: '#ece9e4', roughness: 0.16, metalness: 0.02 },
   go: { color: '#6a4a33', roughness: 0.55 }, den: { color: '#242425', roughness: 0.5 }, trang: { color: '#f5f4f1', roughness: 0.5 }, xamtoi: { color: '#4c4e51', roughness: 0.5, metalness: 0.3 },
   su: { color: '#fafaf8', roughness: 0.12 }, kinhden: { color: '#0e0f11', roughness: 0.08, metalness: 0.2 }, vachbep: { color: '#b9babb', roughness: 0.4 },
+  may: { color: '#d9bd8b', roughness: 0.8 }, chai: { color: '#1f3a2b', roughness: 0.08, metalness: 0.1 },
   man: { color: '#11151c', roughness: 0.18, emissive: '#1b2a3c', emissiveIntensity: 0.55 }, guong: { color: '#dfe7ea', roughness: 0.03, metalness: 1 },
   la: { color: '#4d7442', roughness: 0.8 }, la2: { color: '#6b9152', roughness: 0.8 }, dat: { color: '#3f3227', roughness: 1 }, than: { color: '#6d5a3f', roughness: 0.9 },
   densang: { color: '#fff4dc', emissive: '#ffe2ad', emissiveIntensity: 1.5 }, chaoden: { color: '#f2e6cf', emissive: '#f0cf98', emissiveIntensity: 0.35, roughness: 0.9, side: DoubleSide },
@@ -69,8 +61,13 @@ export class Materials {
   finish(code, kind) {
     const f = this.f.get(code) || this.f.get('trang');
     return memo(`f:${f[0]}:${kind}`, () => {
-      const rough = { gloss: 0.1, fabric: 0.95, matte: 0.56 }[kind];
-      if (f[3]) return new MeshStandardMaterial({ map: tex(canvas(512, 1024, (g, w, h) => woodGrain(g, 0, 0, w, h, f[2])), 0.6, 1.25), roughness: Math.min(rough, 0.62) });
+      const rough = { gloss: 0.1, fabric: 0.95, matte: 0.56 }[kind], K = props(f[3]);
+      if (K) {
+        const c = texture(f[3], f[2], f[0]), o = { map: tex(c, ...K.size), roughness: kind === 'gloss' ? 0.12 : kind === 'fabric' ? 0.95 : K.rough, metalness: K.metal || 0 };
+        // Thớ gỗ, sợi vải nổi nhẹ để bắt sáng như bề mặt thật.
+        if (K.bump && kind !== 'gloss') { o.bumpMap = tex(c, ...K.size); o.bumpMap.colorSpace = ''; o.bumpScale = K.bump; }
+        return kind === 'gloss' ? new MeshPhysicalMaterial({ ...o, clearcoat: 1, clearcoatRoughness: 0.05 }) : new MeshStandardMaterial(o);
+      }
       return kind === 'gloss' ? new MeshPhysicalMaterial({ color: f[2], roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 }) : new MeshStandardMaterial({ color: f[2], roughness: rough });
     });
   }
@@ -79,6 +76,8 @@ export class Materials {
     if (key === 'thung' || key === 'hau') return this.finish(o.color2 || 'trang', 'matte');
     if (key === 'chinh') return this.finish(o.color, FABRIC.test(o.kind) ? 'fabric' : 'matte');
     if (key === 'kinh') return glass();
+    // Mây đan mắt cáo: nan chéo và nan đứng ngang, ô trống nhìn xuyên được.
+    if (key === 'may') return memo('may', () => { const t = tex(canvas(128, 128, (g, w) => { g.clearRect(0, 0, w, w); const line = (x0, y0, x1, y1, k, c) => { g.strokeStyle = c; g.lineWidth = k; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }; for (const [k, c] of [[15, '#a98552'], [11, '#dfc291'], [4, '#ecd6ad']]) { for (const p of [0, 64, 128]) { line(p, 0, p, w, k, c); line(0, p, w, p, k, c); } for (const p of [-128, -64, 0, 64, 128]) { line(p, 0, p + w, w, k * 0.72, c); line(p + w, 0, p, w, k * 0.72, c); } } }), 0.03, 0.03); return new MeshStandardMaterial({ map: t, roughness: 0.8, alphaTest: 0.5, side: DoubleSide }); });
     if (key === 'kinhmau') return memo('kinhmau', () => new MeshPhysicalMaterial({ color: '#d9e4df', roughness: 0.06, clearcoat: 1 }));
     if (key === 'tranh') return memo('tranh', () => new MeshStandardMaterial({ roughness: 0.9, map: tex(canvas(256, 256, (g, w) => {
       g.fillStyle = '#efe6d6'; g.fillRect(0, 0, w, w);
@@ -86,7 +85,7 @@ export class Materials {
     }), 0.9, 0.6) }));
     return memo('x:' + key, () => new MeshStandardMaterial(FIXED[key] || { color: '#bbb' }));
   }
-  floor(code) { const f = this.fl.get(code) || [...this.fl.values()][0]; return memo('s:' + f[0], () => new MeshStandardMaterial({ map: floorTex[f[3]](f[2]), roughness: f[3] === 'o' ? 0.3 : 0.55 })); }
+  floor(code) { const f = this.fl.get(code) || [...this.fl.values()][0]; return memo('s:' + f[0], () => new MeshStandardMaterial({ map: floorTex[f[3]](f[2], f[0]), roughness: f[3] === 'o' ? 0.3 : 0.55 })); }
   paint(hex) { return memo('p:' + hex, () => new MeshStandardMaterial({ color: hex, roughness: 0.96 })); }
 }
 
@@ -113,7 +112,25 @@ function raw(pos, nor, uv) {
   b.setAttribute('position', new Float32BufferAttribute(pos, 3)); b.setAttribute('normal', new Float32BufferAttribute(nor, 3)); b.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   return b;
 }
+/** Tấm có biên dạng: mặt trước cao thấp theo phần phay, thủng ở chỗ khoét. Tâm khối ở gốc như các khối khác. */
+function carved(p) {
+  const [form, [l, w]] = p.s, t = 3 - l - w, D = p.d, faces = relief(form, [D[l] * 10, D[w] * 10, D[t] * 10]), pos = [], nor = [], uv = [], off = [rnd() * 3, rnd() * 3], g = p.g === l ? 0 : 1, tone = [], T = D[t] * 10;
+  // Nướng bóng vào chỗ lõm: vách tối, đáy rãnh tối dần theo độ sâu; nhìn thẳng mặt vẫn thấy rõ phần phay.
+  const low = Math.max(1, ...faces.filter(f => !f[1]).flatMap(f => f[0].map(q => q[2]))), dark = (quad, dir) => { if (dir) return quad.map(() => (Math.abs(dir[2]) > 0.5 ? 1 : Math.max(...quad.map(q => q[2])) < T - 1 ? 0.5 : 0.86)); const z = quad.map(q => q[2]), level = Math.max(...z) - Math.min(...z) < 0.5; return z.map(v => (level ? (v > 0.5 ? 0.93 : 1) : 1 - 0.52 * (v / low) ** 1.3)); };
+  const at = q => { const v = [0, 0, 0]; v[l] = q[0] / 1e4 - D[l] * M / 2; v[w] = q[1] / 1e4 - D[w] * M / 2; v[t] = D[t] * M / 2 - q[2] / 1e4; return v; };
+  const cross = (a, b, c) => { const m = b.map((v, i) => v - a[i]), n = c.map((v, i) => v - a[i]); return [m[1] * n[2] - m[2] * n[1], m[2] * n[0] - m[0] * n[2], m[0] * n[1] - m[1] * n[0]]; };
+  for (const [quad, dir] of faces) {
+    // Hướng nhìn thấy: mặt trên nhìn ra trước, vách nhìn về phía trống.
+    const want = [0, 0, 0]; if (dir) { want[l] = dir[0]; want[w] = dir[1]; want[t] = -dir[2]; } else want[t] = 1;
+    const P = quad.map(at), C = dark(quad, dir); for (const [a, b, c] of [[0, 1, 2], [0, 2, 3]]) {
+      let n = cross(P[a], P[b], P[c]), len = Math.hypot(...n); if (len < 1e-12) continue; n = n.map(v => v / len); const back = n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0; if (back) n = n.map(v => -v);
+      for (const i of back ? [a, c, b] : [a, b, c]) { tone.push(C[i], C[i], C[i]); pos.push(...P[i]); nor.push(...n); const q = quad[i], along = q[g] / 1e4, side = (dir && Math.abs(dir[2]) < 0.5 ? q[1 - g] + q[2] : q[1 - g]) / 1e4; uv.push(side + off[0], along + off[1]); }
+    }
+  }
+  const b = raw(pos, nor, uv); if (form.c?.length) b.setAttribute('color', new Float32BufferAttribute(tone, 3)); return b;
+}
 function solid(p) {
+  if (p.s) return carved(p);
   const d = p.d.map(v => v * M), big = Math.max(...p.d) > 250;
   let g;
   switch (p.k) {
@@ -139,37 +156,51 @@ export function build(prims, o, mats, gloss) {
   // Cánh nâng xoay quanh cạnh trên.
   const axis = v => (v?.[0] === 1 ? [v[1], hinge(prims, v)] : v?.[0] === 4 ? [v[2], v[2]] : v?.[0] === 5 ? [sx, v[2], v[1]] : null);
   for (const p of prims) {
-    const key = p.v ? p.v.join() : '';
-    if (!parts.has(key)) parts.set(key, { v: p.v, by: new Map() });
+    const key = p.v ? p.v.join() + '|' + (p.t || '') : '';
+    if (!parts.has(key)) parts.set(key, { v: p.v, t: p.t, by: new Map() });
     const by = parts.get(key).by, ax = axis(p.v), [cx, cz, cy = 0] = ax || [sx, sz];
-    const g = solid(p).translate((p.o[0] + p.d[0] / 2 - cx) * M, (p.o[1] + p.d[1] / 2 - cy) * M, (p.o[2] + p.d[2] / 2 - cz) * M);
-    if (!by.has(p.m)) by.set(p.m, []);
-    by.get(p.m).push(g);
+    const g = solid(p);
+    if (p.t && !p.v) {
+      // Tấm đứng yên đặt xiên: quay quanh điểm giữa của nó.
+      const [a, m, n, deg] = p.t, c = a === 1 ? [m, 0, n] : a === 2 ? [m, n, 0] : [0, m, n], move = k => g.translate(...p.o.map((v, i) => k * (i === a ? 0 : (v + p.d[i] / 2 - c[i]) * M)));
+      move(1); g[['rotateX', 'rotateY', 'rotateZ'][a]](rad(deg / 100)); move(-1);
+    }
+    g.translate((p.o[0] + p.d[0] / 2 - cx) * M, (p.o[1] + p.d[1] / 2 - cy) * M, (p.o[2] + p.d[2] / 2 - cz) * M);
+    const kind = p.m + (g.attributes.color ? '*' : ''); if (!by.has(kind)) by.set(kind, []);
+    by.get(kind).push([g, p.p]);
     parts.get(key).at = ax && [(cx - sx) * M, (cz - sz) * M, cy * M];
   }
-  for (const { v, by, at } of parts.values()) {
+  for (const { v, t, by, at } of parts.values()) {
     const grp = v ? new Group() : root;
     if (v?.[0] === 4) {
       const out = new Group(), hz = hinge(prims, [1, v[1]]); out.position.set((v[1] - sx) * M, 0, (hz - sz) * M); grp.position.set((v[2] - v[1]) * M, 0, (v[2] - hz) * M);
       out.userData.v = [1, v[1], 0]; out.userData.fold = grp; out.add(grp); root.add(out);
-    } else if (v) { root.add(grp); if (at) grp.position.set(at[0], at[2], at[1]); grp.userData.v = v; }
-    for (const [m, list] of by) {
-      const mesh = new Mesh(list.length > 1 ? mergeGeometries(list) : list[0], mats.get(m, o, gloss));
-      mesh.castShadow = m !== 'kinh'; mesh.receiveShadow = m !== 'kinh';
+    } else if (v) {
+      if (at) grp.position.set(at[0], at[2], at[1]); grp.userData.v = v;
+      if (t) { const face = new Group(), [x, z] = [(t[1] - sx) * M, (t[2] - sz) * M]; face.position.set(x, 0, z); face.rotation.y = rad(t[3] / 100); grp.position.x -= x; grp.position.z -= z; face.add(grp); root.add(face); } else root.add(grp);
+    }
+    for (const [kind, list] of by) {
+      const m = kind.replace('*', '');
+      const mesh = new Mesh(list.length > 1 ? mergeGeometries(list.map(q => q[0])) : list[0][0], kind === m ? mats.get(m, o, gloss) : toned(mats.get(m, o, gloss))), clear = m === 'kinh' || m === 'may';
+      // Tam giác nào thuộc tấm nào, để bấm trúng đúng một tấm ván.
+      let n = 0; mesh.userData.panels = list.map(([g, p]) => [n += g.attributes.position.count / 3, p]);
+      mesh.castShadow = !clear; mesh.receiveShadow = m !== 'kinh';
       grp.add(mesh);
     }
   }
   return root;
 }
+/** Bản sao của vật liệu có nhân thêm bóng nướng sẵn ở từng đỉnh. */
+const toned = m => memo('t:' + m.uuid, () => { const q = m.clone(); q.vertexColors = true; return q; });
 const hinge = (prims, v) => Math.min(...prims.filter(p => p.v && p.v[1] === v[1] && p.v[0] === 1).map(p => p.o[2]));
 export function swing(root, open) {
-  for (const g of root.children) if (g.userData.v) {
-    const [t, , left] = g.userData.v;
+  root.traverse(g => {
+    if (!g.userData.v) return; const [t, , left] = g.userData.v;
     if (g.userData.fold) g.userData.fold.rotation.y = open ? 1.4 : 0;
     // `left` & 1 = bản lề trái, & 2 = sát dãy tủ vuông góc nên chỉ mở tới 90°.
     if (t === 5) g.rotation.x = open ? -1.45 : 0;
     else if (t === 1) g.rotation.y = open ? (left & 1 ? -1 : 1) * (left & 2 ? 1.54 : 1.75) : 0; else if (t === 3) g.position.x = open ? g.userData.v[1] * M : 0; else g.position.z = open ? g.userData.v[1] * M : 0;
-  }
+  });
 }
 const dispose = g => g.traverse(m => { if (m.geometry) m.geometry.dispose(); });
 
@@ -213,7 +244,7 @@ function buildFree(d, w, mats) {
   const s = p => ((p[0] - f.a[0]) * f.u[0] + (p[1] - f.a[1]) * f.u[1]) * M, s0 = s(poly[0]), s1 = s(poly[1]), N = [f.n[0], 0, f.n[1]], R = N.map(v => -v), U = [f.u[0], 0, f.u[1]], up = [0, 1, 0];
   const P = (q, y, back = 0) => [(f.a[0] + f.u[0] * q / M - f.n[0] * back / M) * M, y, (f.a[1] + f.u[1] * q / M - f.n[1] * back / M) * M];
   const face = buf(), rim = buf(), top = buf();
-  wallFace(face, P, s0, s1, H, hs, N); wallFace(face, (q, y) => P(q, y, t), s0, s1, H, hs, R);
+  wallFace(face, P, s0, s1, H, [...hs, ...niches(d, w, f)], N); wallFace(face, (q, y) => P(q, y, t), s0, s1, H, [...hs, ...niches(d, w, f, true)], R);
   quadTo(face, P(s0, 0), P(s0, H), P(s0, H, t), P(s0, 0, t), U.map(v => -v)); quadTo(face, P(s1, 0), P(s1, H), P(s1, H, t), P(s1, 0, t), U);
   quadTo(top, P(s0, H), P(s1, H), P(s1, H, t), P(s0, H, t), up);
   for (const o of hs) { const a = o.at * M, b = (o.at + o.w) * M, y0 = o.sill * M, y1 = Math.min(H, (o.sill + o.h) * M); quadTo(rim, P(a, y0), P(a, y1), P(a, y1, t), P(a, y0, t), U); quadTo(rim, P(b, y0), P(b, y1), P(b, y1, t), P(b, y0, t), U.map(v => -v)); if (y1 < H) quadTo(rim, P(a, y1), P(b, y1), P(b, y1, t), P(a, y1, t), [0, -1, 0]); if (y0 > 0) quadTo(rim, P(a, y0), P(b, y0), P(b, y0, t), P(a, y0, t), up); }
@@ -261,7 +292,7 @@ function buildRoom(d, r, mats) {
     root.add(m);
   }
   all.forEach((w, i) => {
-    const grp = new Group(), stub = new Group(), t = (w.thick - 1.5) * M, hs = holes(rooms, r, w), L = w.len * M;
+    const grp = new Group(), stub = new Group(), t = (w.thick - 1.5) * M, hs = holes(rooms, r, w), sunk = niches(d, r, w), L = w.len * M;
     // Phòng con chung mặt tường với phòng ngoài: nhích mặt tường vào 1 mm để hai màu sơn không chớp.
     const P = (s, y, back = 0) => PP(s, y, back - dy), PP = (s, y, back) => [(w.a[0] + w.u[0] * s / M - w.n[0] * back / M) * M, y, (w.a[1] + w.u[1] * s / M - w.n[1] * back / M) * M];
     if (up1) { // Mặt ngoài của phòng con, nhìn thấy khi đi trong phòng bao ngoài.
@@ -274,12 +305,12 @@ function buildRoom(d, r, mats) {
     // Mặt quay vào phòng phải là mặt trước: xét chiều đi của tường.
     const cw = w.u[0] * w.n[1] - w.u[1] * w.n[0] > 0;
     const quad = (B, a, b, c, d, nn) => { for (const q of cw ? [a, b, c, a, c, d] : [a, c, b, a, d, c]) { B.p.push(...q); B.n.push(...nn); B.t.push(q[0] + q[2], q[1]); } };
-    const cuts = [0, L]; hs.forEach(o => cuts.push(o.at * M, (o.at + o.w) * M));
+    const cuts = [0, L]; [...hs, ...sunk].forEach(o => cuts.push(o.at * M, (o.at + o.w) * M));
     const xs = [...new Set(cuts.map(v => Math.min(L, Math.max(0, v))))].sort((a, b) => a - b);
     for (let k = 0; k + 1 < xs.length; k++) {
       const [s0, s1] = [xs[k], xs[k + 1]], mid = (s0 + s1) / 2;
       if (s1 - s0 < 1e-5) continue;
-      const gapsY = hs.filter(o => o.at * M < mid && (o.at + o.w) * M > mid).map(o => [o.sill * M, Math.min(H, (o.sill + o.h) * M)]).sort((a, b) => a[0] - b[0]);
+      const gapsY = [...hs, ...sunk].filter(o => o.at * M < mid && (o.at + o.w) * M > mid).map(o => [o.sill * M, Math.min(H, (o.sill + o.h) * M)]).sort((a, b) => a[0] - b[0]);
       let y = 0;
       for (const [g0, g1] of [...gapsY, [H, H]]) { if (g0 - y > 1e-5) quad(face, P(s0, y), P(s1, y), P(s1, g0), P(s0, g0), N); y = Math.max(y, g1); }
       if (!gapsY.some(g => g[0] < 0.01)) quad(base, P(s0, 0, -0.012), P(s1, 0, -0.012), P(s1, 0.08, -0.012), P(s0, 0.08, -0.012), N);
@@ -401,7 +432,7 @@ export class View3D {
   }
   /** Đồng bộ cảnh với dữ liệu; chỉ dựng lại những gì đã đổi. */
   sync() {
-    const { d, mats } = this.st, sig = JSON.stringify(d.rooms.map(r => [r.pts, r.wt, r.arc, r.openings, r.thick, r.h, r.wall, r.ceil]));
+    const { d, mats } = this.st, dents = sunken(d).map(o => [o.x, o.y, o.z, o.w, o.d, o.h, o.rot]), sig = JSON.stringify(dents) + JSON.stringify(d.rooms.map(r => [r.pts, r.wt, r.arc, r.openings, r.thick, r.h, r.wall, r.ceil]));
     const live = new Set();
     for (const r of d.rooms) {
       live.add(r.id);
@@ -411,7 +442,7 @@ export class View3D {
       const b = buildRoom(d, r, mats); b.key = key; this.rooms.set(r.id, b); this.scene.add(b.root); this.light = true;
       this.leaves(b.root);
     }
-    const near = JSON.stringify([d.walls.map(w => [w.a, w.b, w.thick, w.arc]), d.rooms.map(r => [r.pts, r.arc, r.h])]);
+    const near = JSON.stringify([dents, d.walls.map(w => [w.a, w.b, w.thick, w.arc]), d.rooms.map(r => [r.pts, r.arc, r.h])]);
     for (const w of d.walls) {
       live.add(w.id);
       const key = near + JSON.stringify([w.h, w.wall, w.openings]), old = this.rooms.get(w.id);
@@ -458,7 +489,7 @@ export class View3D {
   faceObject(o) {
     this.stopWalk(); this.auto = null;
     const f = [-Math.sin(rad(o.rot)), Math.cos(rad(o.rot))], c = new Vector3(o.x * M, (o.z + o.h / 2) * M, o.y * M), k = Math.max(o.w, o.h, 900) * M * (arm(o) ? 1.25 : 1.75), q = arm(o) ? -1.05 : 0.35; // tủ góc nhìn chéo vào góc mở cánh
-    const px = c.x + f[0] * k - f[1] * k * q, pz = c.z + f[1] * k + f[0] * k * q, r = roomAt(this.st.d, o.x, o.y); let y = Math.max(c.y + 0.35, 1.5);
+    const px = c.x + f[0] * k - f[1] * k * q, pz = c.z + f[1] * k + f[0] * k * q, r = roomFor(this.st.d, o); let y = Math.max(c.y + 0.35, 1.5);
     // Phòng không đủ chỗ lùi: nâng mắt nhìn lên để thấy qua đầu bức tường chắn.
     if (r) for (let t = 0.1; t <= 1; t += 0.02) if (roomAt(this.st.d, (c.x + (px - c.x) * t) / M, (c.z + (pz - c.z) * t) / M) !== r) { y = Math.max(y, Math.min((r.h * M + 0.1) / t, r.h * M + 4)); break; }
     this.ctl.target.copy(c); this.cam.position.set(px, y, pz); this.ctl.update(); this.draw();
@@ -481,7 +512,13 @@ export class View3D {
     for (const w of this.st.badIds()) { const q = this.st.d.objects.find(x => x.id === w); if (q && q !== o) this.outline(q, '#d0402b'); }
     if (!o) return;
     this.outline(o, '#c4622d');
-    const b = this.st.bayBox?.(o);
+    const q = this.st.part3?.(o);
+    if (q) {
+      const box = new BoxGeometry(...q.d.map(v => v * M + 0.006)), e = new EdgesGeometry(box); box.dispose();
+      const l = new LineSegments(e, new LineBasicMaterial({ color: '#1d6fa5', depthTest: false, transparent: true })), [x, y] = toPlan(o, q.o[0] + q.d[0] / 2 - o.w / 2, q.o[2] + q.d[2] / 2 - depth(o) / 2);
+      l.renderOrder = 11; l.position.set(x * M, (o.z + q.o[1] + q.d[1] / 2) * M, y * M); l.rotation.y = -rad(o.rot); this.marks.add(l);
+    }
+    const b = !q && this.st.bayBox?.(o);
     if (b) {
       const box = new BoxGeometry(b.w * M, b.h * M, 0.03), l = new LineSegments(new EdgesGeometry(box), new LineBasicMaterial({ color: '#1d6fa5', depthTest: false, transparent: true })), [x, y] = toPlan(o, b.x + b.w / 2 - o.w / 2, depth(o) / 2 + 8); box.dispose();
       l.renderOrder = 10; l.position.set(x * M, (o.z + b.y + b.h / 2) * M, y * M); l.rotation.y = -rad(o.rot); this.marks.add(l);
@@ -518,13 +555,13 @@ export class View3D {
       while (g && g.userData.id === undefined && g.userData.opening === undefined && !g.userData.wall && g.userData.free === undefined && g.userData.room === undefined) g = g.parent;
       if (!g) continue;
       const u = g.userData;
-      return { id: u.id, free: u.free, opening: u.opening, wall: u.wall, room: u.room, p: x.point };
+      return { id: u.id, free: u.free, opening: u.opening, wall: u.wall, room: u.room, p: x.point, panel: x.object.userData.panels?.find(q => x.faceIndex < q[0])?.[1] };
     }
     return {};
   }
   ptr() {
     const el = this.el; let act = null, held = 0, right = null;
-    const menu = e => { const h = this.hit(e), o = this.st.picked(), sel = h.side && o ? { type: 'object', id: o.id } : target(h); this.st.menu(e, sel, h.p ? [h.p.x / M, h.p.z / M] : this.floor(e)?.slice(0, 2), h.p ? h.p.y / M : undefined); };
+    const menu = e => { const h = this.hit(e), o = this.st.picked(), sel = h.side && o ? { type: 'object', id: o.id } : target(h); this.st.menu(e, sel, h.p ? [h.p.x / M, h.p.z / M] : this.floor(e)?.slice(0, 2), h.p ? h.p.y / M : undefined, h.panel); };
     const target = h => (h.id ? { type: 'object', id: h.id } : h.opening ? { type: 'opening', id: h.opening } : h.free ? { type: 'free', id: h.free } : h.wall ? { type: 'wall', id: h.wall[0], wall: h.wall[1] } : h.room ? { type: 'room', id: h.room } : null);
     el.addEventListener('contextmenu', e => e.preventDefault());
     // Chuột phải: bấm mở menu, kéo thì dời khung nhìn.
@@ -559,7 +596,7 @@ export class View3D {
       clearTimeout(held); if (!act) return;
       const a = act, o = this.st.picked(); act = null; if (!this.walk) this.ctl.enabled = true;
       if (a.kind && a.moved) this.st.commit();
-      else if (!a.moved && e.type === 'pointerup' && o && a.h.id === o.id && this.st.pickAt?.(o, a.h.p.x / M, a.h.p.z / M, a.h.p.y / M)) { /* chọn khoang trong tủ đang mở */ }
+      else if (!a.moved && e.type === 'pointerup' && o && a.h.id === o.id && this.st.pickAt?.(o, a.h.p.x / M, a.h.p.z / M, a.h.p.y / M, false, a.h.panel)) { /* chọn khoang trong tủ đang mở */ }
       else if (!a.moved && e.type === 'pointerup') this.st.pick(target(a.h));
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);

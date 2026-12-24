@@ -1,9 +1,9 @@
-use super::{editor::{join_form, rates_form}, ui::*};
+use super::{editor::{craft_form, join_form, rates_form}, ui::*};
 use crate::{calc::*, edit::item_from, model::*, money::*};
 use maud::{Html, html};
 
 pub fn library(l: &Library, tab: &str) -> Html {
-    let tabs = [("san-pham", "Đơn giá bán"), ("van", "Ván"), ("nep", "Nẹp"), ("phu-kien", "Phụ kiện"), ("dinh-muc", "Định mức & lợi nhuận"), ("lien-ket", "Liên kết & khoan")];
+    let tabs = [("san-pham", "Đơn giá bán"), ("van", "Ván"), ("nep", "Nẹp"), ("phu-kien", "Phụ kiện"), ("dinh-muc", "Định mức & lợi nhuận"), ("kieu-canh", "Kiểu cánh & phay"), ("lien-ket", "Liên kết & khoan")];
     let body = html! {
         div.bar { h1 { "Bảng giá" } }
         p.mute { "Thay đổi ở đây áp dụng cho báo giá lập mới. Báo giá đã lập giữ nguyên giá cũ cho đến khi bạn bấm “Cập nhật giá vốn” trong báo giá đó. Các con số ban đầu là giá mẫu, hãy thay bằng giá nhập thực tế." }
@@ -13,6 +13,11 @@ pub fn library(l: &Library, tab: &str) -> Html {
             "nep" => (edges(l)),
             "phu-kien" => (hardware(l)),
             "dinh-muc" => { p { "Mặc định cho báo giá mới. Mỗi báo giá có thể chỉnh riêng trong khung “Nội bộ”." } (rates_form(&l.book.rates)) },
+            "kieu-canh" => {
+                p { "Phụ thu theo kiểu cánh và giá phay khoét, dùng cho báo giá mới. Mỗi báo giá chỉnh riêng được trong khung “Nội bộ”." }
+                (craft_form(&l.book.craft))
+                div.note { "Số ban đầu là số mẫu để chạy thử, không phải giá thị trường. Hãy thay bằng giá xưởng hoặc giá đơn vị gia công của bạn trước khi báo giá." }
+            },
             "lien-ket" => {
                 p { "Cách xưởng ghép tủ và khoan lỗ, dùng để dựng bản vẽ sản xuất và đếm ốc, chốt. Đây là mặc định cho báo giá mới; mỗi báo giá chỉnh riêng được trong khung “Nội bộ”." }
                 (join_form(&l.book.join))

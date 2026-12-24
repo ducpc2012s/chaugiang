@@ -1,7 +1,7 @@
 //! Trang danh sách và trang soạn báo giá.
 
 use super::ui::*;
-use crate::{calc::*, model::*, money::*, store::Row};
+use crate::{calc::*, model::*, money::*, store::Row, style::*};
 use maud::{Html, html};
 use rust_decimal::Decimal;
 
@@ -295,6 +295,12 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                         @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.is_cabinet() { "Nẹp thùng" } else { "Nẹp dán cạnh" }, "", edges())) }
                         @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.is_cabinet() { "Nẹp cánh" } else { "Nẹp dán cạnh" }, "", edges())) }
                     }
+                    @if s.is_cabinet() && !s.front.is_empty() { div.grid3 {
+                        (select(&sk("style"), s.style.code(), "Kiểu cánh", "", DoorStyle::ALL.iter().map(|u| (u.code(), u.label()))))
+                        (select(&sk("pull"), s.pull.code(), "Kiểu tay nắm", "", Pull::ALL.iter().map(|u| (u.code(), u.label()))))
+                        @if s.shape == Shape::Corner { (select(&sk("plan"), s.plan.code(), "Mặt bằng tủ góc", "", CornerPlan::ALL.iter().map(|u| (u.code(), u.label())))) }
+                        @else { (int("recess", s.recess, "Nẹp viền tủ âm tường (0 = đặt nổi)")) }
+                    } }
                     @if s.shape == Shape::Flat { div.grid3 { (auto("modules", s.modules, "Số tấm theo chiều dài")) } }
                     @if s.shape == Shape::Corner {
                         div.grid4 {
@@ -478,6 +484,10 @@ fn summary(x: &Ctx) -> Html {
                     summary { "Liên kết và khoan của báo giá này" }
                     (join_form(&q.book.join))
                 }
+                details {
+                    summary { "Giá kiểu cánh, phay khoét của báo giá này" }
+                    (craft_form(&q.book.craft))
+                }
             }
         }
     }
@@ -503,6 +513,16 @@ pub fn rates_form(r: &Rates) -> Html {
             (m("kerf", r.kerf, "Mạch cưa", "mm"))
             (m("trim", r.trim, "Xén mép tấm", "mm"))
         }
+    }
+}
+
+pub fn craft_form(c: &Craft) -> Html {
+    html! {
+        div.rates {
+            (input("craft.cnc", &fmt_money(c.cnc_per_m), "Phay khoét, bo cong CNC").num().suffix("đ/m").field())
+            @for s in DoorStyle::ALL.iter().filter(|s| **s != DoorStyle::Flat) { (input(&format!("craft.{}", s.code()), &fmt_money(c.door(*s)), s.label()).num().suffix("đ/m²").field()) }
+        }
+        p.mute { "Phụ thu tính trên diện tích cánh, đã gồm phay và hoàn thiện lại bề mặt; chưa gồm kính, gương, mây, tay nắm." }
     }
 }
 

@@ -1,10 +1,11 @@
 // Mặt bằng 2D: vẽ và thao tác trên canvas. Đơn vị là mm, chỉ đổi sang điểm ảnh khi vẽ.
-import { walls, segs, poly, outer, bounds, corners, depth, top, toPlan, toLocal, labelPoint, snapRoom, arcInfo, arcPts, freeze, pushWall, slideWall, alignWall, attached, moveCorner, moveEnd, setArc, clear, scan, near as onLine, inPoly, edgeDist, gaps, chainPoints, fmt, clamp, rad, hosts, freePoly, level, blocks, cargo, tray, osnap, anchors, arm, outlineLocal, roomAt } from './geom.js';
+import { flatten } from './panel.js';
+import { walls, segs, poly, outer, bounds, corners, depth, top, toPlan, toLocal, labelPoint, snapRoom, arcInfo, arcPts, freeze, pushWall, slideWall, alignWall, attached, moveCorner, moveEnd, setArc, clear, scan, near as onLine, inPoly, edgeDist, gaps, chainPoints, fmt, clamp, rad, hosts, freePoly, level, blocks, cargo, tray, osnap, anchors, arm, cutCorner, outlineLocal, roomAt } from './geom.js';
 
 const INK = '#2b2621', OAK = '#c4622d', WALL = '#4b443c', PAPER = '#fdfcfa';
 const KEYS = {
   taynam: '#4a4541', inox: '#cfd2d4', inoxtoi: '#8a8e91', nem: '#f6f3ec', goi: '#ffffff', goi2: '#a07c5e', da: '#eceae5', go: '#7d5a40', den: '#3a3a3c', trang: '#f6f5f2', xamtoi: '#5b5d60', su: '#fbfbf9',
-  kinhden: '#1d1f22', vachbep: '#c3c4c5', man: '#1b222c', guong: '#dfe7ea', la: '#5d8450', la2: '#7ba362', dat: '#4d4033', than: '#7d6a4e', densang: '#fff1cf', chaoden: '#f3e7cf', nuoc: '#cfe7ec', vairem: '#e4dac8', tuong: '#b3a99b', tranh: '#c98d5e',
+  kinhden: '#1d1f22', vachbep: '#c3c4c5', man: '#1b222c', guong: '#dfe7ea', la: '#5d8450', la2: '#7ba362', dat: '#4d4033', than: '#7d6a4e', densang: '#fff1cf', chaoden: '#f3e7cf', nuoc: '#cfe7ec', vairem: '#e4dac8', tuong: '#b3a99b', tranh: '#c98d5e', may: '#dcc598', chai: '#3f5a49',
 };
 const BLUE = '#3f6f8f';
 /** Góc chữ dọc theo hướng `u`, luôn đọc xuôi. */
@@ -110,7 +111,10 @@ export class Plan {
         const x = p.o[0] * kx - W / 2, z = p.o[2] * kz - D / 2, w = p.d[0] * kx, dd = p.d[2] * kz;
         if (Math.min(w, dd) * this.s < 0.4) continue;
         g.beginPath();
-        if (p.k === 'y' || p.k === 'c' || p.k === 'e') g.ellipse(x + w / 2, z + dd / 2, w / 2, dd / 2, 0, 0, 7);
+        // Đợt, đáy, nóc có biên dạng: vẽ đúng đường cong của tấm.
+        if (p.s && !p.s[1].includes(1) && p.s[0].o) { const [a] = p.s[1]; for (const [i, q] of flatten(p.s[0].o).entries()) { const v = [q[0] / 10, q[1] / 10]; if (a) v.reverse(); g[i ? 'lineTo' : 'moveTo'](x + v[0] * kx, z + v[1] * kz); } g.closePath(); }
+        else if (p.t?.[0] === 1) { const [, m, n, deg] = p.t, t = rad(-deg / 100), c = Math.cos(t), s = Math.sin(t); [[p.o[0], p.o[2]], [p.o[0] + p.d[0], p.o[2]], [p.o[0] + p.d[0], p.o[2] + p.d[2]], [p.o[0], p.o[2] + p.d[2]]].forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo']((m + (a - m) * c - (b - n) * s) * kx - W / 2, (n + (a - m) * s + (b - n) * c) * kz - D / 2)); g.closePath(); }
+        else if (p.k === 'y' || p.k === 'c' || p.k === 'e') g.ellipse(x + w / 2, z + dd / 2, w / 2, dd / 2, 0, 0, 7);
         else if (p.k === 'r') g.roundRect(x, z, w, dd, Math.min(p.r || 10, w / 2, dd / 2)); else g.rect(x, z, w, dd);
         g.fillStyle = this.color(p.m, o); g.fill(); g.strokeStyle = 'rgba(43,38,33,.42)'; g.lineWidth = lw * 0.7; g.stroke();
       }
@@ -126,7 +130,7 @@ export class Plan {
       g.setLineDash([]);
       this.bays(g, o, lw);
       // Vạch đậm = mặt trước, nơi mở cánh.
-      if (o.kind === 'sp' && D > 100) { g.strokeStyle = INK; g.lineWidth = lw * 2.6; line(L.slice(2, L.length > 4 ? 5 : 4)); g.stroke(); }
+      if (o.kind === 'sp' && D > 100) { g.strokeStyle = INK; g.lineWidth = lw * 2.6; line(L.slice(2, L.length > 5 ? 5 : 4)); g.stroke(); }
     } else if (bad) { g.strokeStyle = '#c4301c'; g.lineWidth = lw * 2; g.strokeRect(-W / 2, -D / 2, W, D); }
     g.restore();
   }
@@ -280,7 +284,7 @@ export class Plan {
     for (const b of [...this.boxes].reverse()) { const c = Math.cos(b.angle), s = Math.sin(b.angle), dx = x - b.x, dy = y - b.y; if (Math.abs(dx * c + dy * s) < b.w / 2 + 2 && Math.abs(-dx * s + dy * c) < b.h / 2 + 2 && b.act !== 'room') return { box: b }; }
     // Bấm đúng thân tường thì ưu tiên tường, dù có đồ kê sát.
     const wall = d.walls.some(w => inPoly(freePoly(d, w), mx, my)) || d.rooms.some(r => segs(r).some(w => { const s = (mx - w.a[0]) * w.u[0] + (my - w.a[1]) * w.u[1], k = -((mx - w.a[0]) * w.n[0] + (my - w.a[1]) * w.n[1]); return s > 0 && s < w.len && k > 0 && k < w.thick; }));
-    const inside = o => { const [lx, lz] = toLocal(o, mx, my), m = wall ? 0 : 3 / this.s; const a = arm(o); return Math.abs(lx) < o.w / 2 + m && Math.abs(lz) < Math.max(depth(o) / 2 + m, wall ? 0 : 7 / this.s) && (!a || lx < a - o.w / 2 + m || lz < a - o.d / 2 + m); };
+    const inside = o => { if (cutCorner(o)) return inPoly(outlineLocal(o).map(p => toPlan(o, ...p)), mx, my); const [lx, lz] = toLocal(o, mx, my), m = wall ? 0 : 3 / this.s; const a = arm(o); return Math.abs(lx) < o.w / 2 + m && Math.abs(lz) < Math.max(depth(o) / 2 + m, wall ? 0 : 7 / this.s) && (!a || lx < a - o.w / 2 + m || lz < a - o.d / 2 + m); };
     const cur = this.st.picked(); if (cur && inside(cur)) return { o: cur };
     const o = d.objects.filter(inside).sort((a, b) => (b.kind === 'tham' ? -1 : top(b)) - (a.kind === 'tham' ? -1 : top(a)))[0];
     if (o) return { o };

@@ -1,6 +1,7 @@
 // Bản vẽ mặt đứng, mặt cắt: chiếu thẳng góc chính các tấm ván mà lõi Rust dùng để dựng 3D và để cắt,
 // nên số đo trên bản vẽ không thể lệch với bảng cắt. Ở đây chỉ tính toán và dựng SVG, không giữ trạng thái.
-import { walls, holes, corners, depth, top, fmt, isProduct, inPoly, edgeDist, poly, roomAt, freePoly, toPlan } from './geom.js';
+import { flatten, rectPath } from './panel.js';
+import { rad, walls, holes, corners, depth, top, fmt, isProduct, inPoly, edgeDist, poly, roomAt, roomFor, freePoly, toPlan, sink } from './geom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.flat().filter(Boolean)); return n; };
@@ -24,14 +25,23 @@ export const onWall = (f, p) => { const q = [p[0] - f.O[0], p[1] - f.O[1]]; retu
 const wallMap = (f, o) => (x, y, z) => { const [s, t] = onWall(f, toPlan(o, x - o.w / 2, z - depth(o) / 2)); return [s, y + o.z, t]; };
 
 /** Hình chiếu của một khối. `cut`: mặt phẳng cắt, phần gần mắt hơn mặt cắt bị bỏ đi. */
-function flat(p, map, k, cut) {
+function flat(p, map0, k, cut) {
+  // Tấm đặt xiên quay quanh một trục của tủ trước khi chiếu.
+  const turn = p.t && (([a, m, n, deg]) => { const t = rad(deg / 100), c = Math.cos(t), s = Math.sin(t), [i, j] = a === 0 ? [1, 2] : a === 1 ? [2, 0] : [0, 1], [mi, mj] = (a === 1 ? [n, m] : [m, n]).map((v, q) => v * k[[i, j][q]]); return q => { const e = [...q], x = q[i] - mi, y = q[j] - mj; e[i] = mi + x * c - y * s; e[j] = mj + x * s + y * c; return e; }; })(p.t), map = turn ? (...q) => map0(...turn(q)) : map0;
   const a = p.o.map((v, i) => v * k[i]), b = p.o.map((v, i) => (v + p.d[i]) * k[i]), c = [];
   for (const x of [a[0], b[0]]) for (const y of [a[1], b[1]]) for (const z of [a[2], b[2]]) c.push(map(x, y, z));
   const at = i => [Math.min(...c.map(q => q[i])), Math.max(...c.map(q => q[i]))], [s0, s1] = at(0), [v0, v1] = at(1); let [t0, t1] = at(2);
   if (cut !== undefined && t0 >= cut - 0.01) return null;
   const hit = cut !== undefined && t1 > cut + 0.01, o = map(0, 0, 0), dir = i => { const e = map(...[0, 1, 2].map(j => +(j === i))); return e.map((v, j) => v - o[j]); };
-  const ax = { y: 1, c: 1, x: 0, z: 2 }[p.k], along = ax !== undefined && Math.abs(dir(ax)[2]) > 0.99;
-  return { p, s0, s1, v0, v1, t: hit ? cut : t1, cut: hit, round: p.k === 'e' || along, front: dir(2)[2] > 0.99, flip: dir(0)[0] < 0 };
+  const ax = { y: 1, c: 1, x: 0, z: 2 }[p.k], along = ax !== undefined && Math.abs(dir(ax)[2]) > 0.99, f = { p, s0, s1, v0, v1, t: hit ? cut : t1, cut: hit, round: p.k === 'e' || along, front: dir(2)[2] > 0.99, flip: dir(0)[0] < 0 };
+  // Nhìn vào mặt tấm: vẽ theo biên dạng thật, lỗ khoét và phần phay; tấm xiên nhìn cạnh là một tứ giác.
+  if (!hit && (p.s || p.t)) {
+    const [l, w] = p.s?.[1] || [0, 1, 2].filter(i => i !== [0, 1, 2].reduce((m, i) => (p.d[i] < p.d[m] ? i : m), 0)), n = 3 - l - w, thin = p.t && Math.abs(dir(n)[2]) <= 0.3 ? p.t[0] : null;
+    const spot = (u, v) => { const q = [0, 0, 0]; q[l] = (p.o[l] + u) * k[l]; q[w] = (p.o[w] + v) * k[w]; q[n] = (p.o[n] + p.d[n]) * k[n]; return map(...q).slice(0, 2); }, box = q => [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]].map(c => spot(c[0] / 10, c[1] / 10));
+    if (thin !== null && Math.abs(dir(thin)[2]) > 0.99) { const [i, j] = [0, 1, 2].filter(q => q !== thin), z = (a[thin] + b[thin]) / 2; f.path = [[[a[i], a[j]], [b[i], a[j]], [b[i], b[j]], [a[i], b[j]]].map(([x, y]) => { const q = [0, 0, 0]; q[i] = x; q[j] = y; q[thin] = z; return map(...q).slice(0, 2); })]; }
+    else if (p.s && Math.abs(dir(n)[2]) > 0.3) { const g = p.s[0]; f.path = [g.o?.length ? g.o : rectPath([p.d[l] * 10, p.d[w] * 10]), ...(g.h || [])].map(q => flatten(q).map(c => spot(c[0] / 10, c[1] / 10))); f.mills = dir(n)[2] > 0 ? (g.c || []).flatMap(m => (m[3] === 1 ? [box(m[0])] : [box(m[0]), m[1] && box(m[1])])).filter(Boolean) : []; }
+  }
+  return f;
 }
 /** Mọi khối của một vật, xếp từ xa tới gần: mặt trước gần hơn thì che mặt sau, đúng với các tấm không lồng nhau. */
 export function project(shape, o, map, { cut, skip } = {}) {
@@ -39,7 +49,7 @@ export function project(shape, o, map, { cut, skip } = {}) {
   return shape.prims.filter(p => !skip?.(p)).map(p => flat(p, map, k, cut)).filter(Boolean).sort((a, b) => a.t - b.t);
 }
 /** Cánh, mặt ngăn kéo, tay nắm: bỏ đi thì thấy lòng tủ. Cánh lùa đứng yên và mặt giả không có chuyển động nên nhận theo vị trí. */
-const THICK = 45, isFront = D => p => p.m === 'taynam' || ((p.m === 'canh' || p.m === 'kinh') && (!!p.v || (p.d[2] <= THICK && p.o[2] > D / 2)));
+const THICK = 45, FACE = new Set(['canh', 'kinh', 'may', 'guong']), isFront = D => p => p.m === 'taynam' || (FACE.has(p.m) && (!!p.v || (p.d[2] <= THICK && p.o[2] > D / 2)));
 
 // ------------------------------------------------------------- Giấy vẽ
 /** Vùng vẽ: `k` điểm ảnh cho 1 mm, `box` = [trái, dưới, phải, trên] theo mm, `pad` = lề [trái, trên, phải, dưới] theo điểm ảnh. */
@@ -58,8 +68,11 @@ class Sheet {
   /** Chuỗi kích thước ngang tại độ cao `y` (điểm ảnh). `mute`: đoạn không ghi số (bề dày ván). */
   dimX(list, y, { mute, cls = '' } = {}) {
     const m = marks(list, 1); if (m.length < 2) return; this.line(this.X(m[0]) - 4, y, this.X(m.at(-1)) + 4, y, 'kt'); let up = 0;
+    // Nhiều ô đều nhau sát quá (ô chai): ghi một lần “5 × 106”.
+    const runs = {}, seg = m.slice(1).map((v, i) => [i + 1, Math.round(v - m[i])]).filter(q => !mute?.(q[1])); for (let a = 0; a < seg.length;) { let b = a + 1; while (b < seg.length && Math.abs(seg[b][1] - seg[a][1]) <= 1) b++; if (b - a > 2 && seg[a][1] * this.k < this.wide(fmt(seg[a][1]))) for (let j = a; j < b; j++) runs[seg[j][0]] = j > a ? 0 : [b - a, m[seg[a][0] - 1], m[seg[b - 1][0]]]; a = b; }
     m.forEach((v, i) => {
       const x = this.X(v); this.line(x - 3, y + 3, x + 3, y - 3, 'kt vach'); if (!i) return; const n = Math.round(v - m[i - 1]); if (mute?.(n)) { up = 0; return; }
+      if (i in runs) { up = 0; if (runs[i]) this.text((this.X(runs[i][1]) + this.X(runs[i][2])) / 2, y - 4, `${runs[i][0]} × ${fmt(n)}`, 'so ' + cls); return; }
       const px = (v - m[i - 1]) * this.k, tight = px < this.wide(fmt(n)); up = tight ? (up + 1) % 3 || 1 : 0; this.text(x - px / 2, y - 4 - up * this.fs * (tight ? 0.95 : 0), fmt(n), 'so ' + cls);
     });
   }
@@ -79,7 +92,9 @@ function draw(S, list, o, ink, { cut = false } = {}) {
   for (const f of list) {
     const { p } = f, glass = p.m === 'kinh', base = ink.of(p.m, o), fill = f.cut ? (ink.color ? mix(base, '#3a2a1c', 0.5) : '#6d665e') : ink.color ? (p.m === 'hau' ? mix(base, '#6b5a48', 0.14) : cut && !glass ? mix(base, '#ffffff', 0.35) : base) : p.m === 'taynam' ? '#4a443d' : ['den', 'man', 'kinhden', 'vachbep'].includes(p.m) ? '#dcd9d4' : '#ffffff';
     const at = { fill, class: 'khoi' + (f.cut ? ' cat' : ''), 'fill-opacity': glass && !f.cut ? 0.45 : undefined }, W = (f.s1 - f.s0) * S.k, H = (f.v1 - f.v0) * S.k;
-    if (f.round && !f.cut) S.add('ellipse', { cx: S.X((f.s0 + f.s1) / 2), cy: S.Y((f.v0 + f.v1) / 2), rx: W / 2, ry: H / 2, ...at });
+    const go = l => 'M' + l.map(q => S.X(q[0]).toFixed(1) + ' ' + S.Y(q[1]).toFixed(1)).join('L') + 'Z';
+    if (f.path) { S.add('path', { d: f.path.map(go).join(''), 'fill-rule': 'evenodd', ...at }); if (f.mills?.length && W > 14) S.add('path', { d: f.mills.map(go).join(''), class: 'phay' }); }
+    else if (f.round && !f.cut) S.add('ellipse', { cx: S.X((f.s0 + f.s1) / 2), cy: S.Y((f.v0 + f.v1) / 2), rx: W / 2, ry: H / 2, ...at });
     else if (p.k === 'c' && !f.cut) { const t = p.r / 100, m = Math.max(1, t), c = S.X((f.s0 + f.s1) / 2), a = W / 2 * t / m, b = W / 2 / m; S.add('polygon', { points: `${c - a},${S.Y(f.v1)} ${c + a},${S.Y(f.v1)} ${c + b},${S.Y(f.v0)} ${c - b},${S.Y(f.v0)}`, ...at }); }
     else S.rect(f.s0, f.v0, f.s1, f.v1, { ...at, rx: p.k === 'r' && !f.cut ? Math.min(p.r * S.k, W / 2, H / 2) : undefined });
     if (f.front && !f.cut && p.v && (p.m === 'canh' || p.m === 'kinh') && W > 12 && H > 12) sign(S, f);
@@ -99,7 +114,7 @@ const HUNG = 400;
 /** Những gì thấy khi đứng trong phòng nhìn vào một mặt tường. `c.shape(o)`, `c.point(o)`, `c.fixed(o)`: hình khối, điểm điện nước, đồ gắn cố định. */
 export function wallScene(d, r, w, back, c) {
   const f = wallFrame(w, back), free = !!r.a, room = free ? roomAt(d, (r.a[0] + r.b[0]) / 2 + f.N[0] * r.thick, (r.a[1] + r.b[1]) / 2 + f.N[1] * r.thick) : r, H = r.h, span = o => { const q = corners(o).map(p => onWall(f, p)), s = q.map(v => v[0]), t = q.map(v => v[1]); return { s0: Math.min(...s), s1: Math.max(...s), t0: Math.min(...t), t1: Math.max(...t) }; };
-  const all = d.objects.filter(o => !room || roomAt(d, o.x, o.y) === room || edgeDist(poly(room), [o.x, o.y]) < 60).map(o => ({ o, ...span(o) })).filter(q => q.s1 > 1 && q.s0 < f.len - 1 && q.t1 > 0 && q.t0 > -120);
+  const all = d.objects.filter(o => !room || roomFor(d, o) === room || edgeDist(poly(room), [o.x, o.y]) < 60).map(o => ({ o, ...span(o) })).filter(q => q.s1 > 1 && q.s0 < f.len - 1 && q.t1 > 0 && (q.t0 > -120 || sink(q.o)));
   const near = all.filter(q => q.t0 < 150), under = q => near.find(n => n !== q && isProduct(n.o) && q.o.z > n.o.z + 1 && inPoly(corners(n.o), q.o.x, q.o.y) && q.o.z <= top(n.o) + 30);
   const items = all.filter(q => near.includes(q) || under(q)).map(q => ({ ...q, on: !!under(q), point: c.point(q.o) })), 
     // Đồ rời: chỉ những món đứng giữa phòng; đồ áp các tường khác nằm bên cạnh hoặc sau lưng người nhìn.
@@ -174,18 +189,20 @@ export function detailOf(o, shape, { lay, plinth = 0, bay = 0, inside = false, a
   const flatBoards = P.filter(p => p.d[1] <= THICK).map(p => [p.o[1] - 4, p.o[1] + p.d[1] + 4]), want = plinth + (lay ? lay.tiers[0] : o.h - plinth) * 0.55; let cutY = want; for (let i = 0; i < 200; i++) { const y = want + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 5; if (y > plinth + 20 && y < o.h - 20 && !flatBoards.some(q => y > q[0] && y < q[1])) { cutY = y; break; } }
   const tiers = lay ? lay.tiers.reduce((l, t) => [...l, l.at(-1) + t], [plinth]) : [], zones = b ? b.tiers.flatMap((l, t) => (b.cabin.void && !t ? [] : l.flatMap(z => [plinth + z.y, plinth + z.y + z.h]))) : [];
   const fronts = P.filter(p => isFront(D)(p) && p.m !== 'taynam').map(p => p.o[2] + p.d[2]), box = P.filter(p => !p.v && p.m === 'thung').map(p => p.o[2] + p.d[2]);
-  return { cutX, cutY, plinth, bays, rooms, W: o.w, H, D, h: o.h, marks: { x: marks([0, ...bays.flatMap(q => [q.x, q.x + q.w]), o.w], 1), y: marks([0, plinth, ...tiers, ...zones, o.h, H], 1), sec: marks([0, o.h, H, ...boardsAt(P, cutX).flat()], 0.5), depth: marks([0, ...(box.length ? [Math.max(...box)] : []), ...(fronts.length ? [Math.max(...fronts)] : []), D], 1), posts: marks([0, o.w, ...postsAt(P, cutY).flat()], 0.5) } };
+  // Nẹp viền tủ âm tường, phào… nhô ra ngoài khổ tủ.
+  const ext = Math.max(0, ...P.filter(p => !p.v && p.o[2] >= 0).flatMap(p => [-p.o[0], p.o[0] + p.d[0] - o.w, -p.o[1], p.o[1] + p.d[1] - H]));
+  return { cutX, cutY, plinth, bays, rooms, ext: ext > 100 ? 0 : ext, W: o.w, H, D, h: o.h, marks: { x: marks([0, ...bays.flatMap(q => [q.x, q.x + q.w]), o.w], 1), y: marks([0, plinth, ...tiers, ...zones, o.h, H], 1), sec: marks([0, o.h, H, ...boardsAt(P, cutX).flat()], 0.5), depth: marks([0, ...(box.length ? [Math.max(...box)] : []), ...(fronts.length ? [Math.max(...fronts)] : []), D], 1), posts: marks([0, o.w, ...postsAt(P, cutY).flat()], 0.5) } };
 }
 const PAD = [58, 34, 50, 32], padOf = fs => PAD.map(v => v * fs / 11);
 /** Kích thước giấy của một hình chi tiết ở tỉ lệ `k`, để xếp hình trước khi vẽ. */
-export const figSize = (d, kind, k, fs = 11) => { const PAD = padOf(fs), w = kind === 'cat' || kind === 'trai' || kind === 'canh' ? d.D : d.W, h = kind === 'bang' || kind === 'tren' ? d.D : d.H; return [(w + 40) * k + PAD[0] + PAD[2], (h + 40) * k + PAD[1] + PAD[3]]; };
+export const figSize = (d, kind, k, fs = 11) => { const PAD = padOf(fs), w = kind === 'cat' || kind === 'trai' || kind === 'canh' ? d.D : d.W, h = kind === 'bang' || kind === 'tren' ? d.D : d.H; return [(w + 40 + 2 * (d.ext || 0)) * k + PAD[0] + PAD[2], (h + 40 + 2 * (d.ext || 0)) * k + PAD[1] + PAD[3]]; };
 /** Vẽ một hình chi tiết: `truoc` mặt đứng, `trong` bỏ cánh, `cat` mặt cắt đứng, `bang` mặt cắt bằng, `trai`, `canh`, `tren` nhìn từ ngoài. */
 export function drawFig(kind, o, shape, d, k, ink, { fs = 11, box = null, name = '', cutMarks = true } = {}) {
-  const flatTop = kind === 'bang' || kind === 'tren', side = kind === 'cat' || kind === 'trai' || kind === 'canh', W = side ? d.D : d.W, H = d.H;
-  const S = new Sheet(k, flatTop ? [-20, -d.D - 20, W + 20, 20] : [-20, -20, W + 20, H + 20], padOf(fs), name, fs), u = fs / 11, cut = kind === 'cat' ? -d.cutX : kind === 'bang' ? d.cutY : undefined;
+  const flatTop = kind === 'bang' || kind === 'tren', side = kind === 'cat' || kind === 'trai' || kind === 'canh', W = side ? d.D : d.W, H = d.H, E = 20 + (d.ext || 0);
+  const S = new Sheet(k, flatTop ? [-E, -d.D - E, W + E, E] : [-E, -E, W + E, H + E], padOf(fs), name, fs), u = fs / 11, cut = kind === 'cat' ? -d.cutX : kind === 'bang' ? d.cutY : undefined;
   const map = VIEWS[{ truoc: 'truoc', trong: 'truoc', cat: 'trai', trai: 'trai', canh: 'canh', bang: 'tren', tren: 'tren' }[kind]](o);
   draw(S, project(shape, o, map, { cut, skip: kind === 'trong' ? isFront(depth(o)) : null }), o, ink, { cut: cut !== undefined });
-  const X0 = S.X(-20), X1 = S.X(W + 20), Y0 = S.Y(S.box[1]), Y1 = S.Y(S.box[3]), thin = n => n <= THICK;
+  const X0 = S.X(-E), X1 = S.X(W + E), Y0 = S.Y(S.box[1]), Y1 = S.Y(S.box[3]), thin = n => n <= THICK;
   if (!flatTop) S.line(X0 - 6, S.Y(0), X1 + 6, S.Y(0), 'san');
   if (kind === 'truoc') { if (d.marks.x.length > 2) S.dimX(d.marks.x, Y1 - 8); S.dimX([0, W], Y0 + 20 * u, { cls: 'tong' }); S.dimY([0, H], X0 - 22 * u, { cls: 'tong' }); if (d.marks.y.length > 2) S.dimY(d.marks.y, X1 + 12 * u, { side: 1 }); }
   else if (kind === 'trong') {

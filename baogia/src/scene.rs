@@ -1,7 +1,7 @@
 //! Hình khối 3D: tủ gỗ dựng từ chính bảng bóc tách, đồ trang trí dựng từ khối
 //! cơ bản nên kéo giãn được mà không méo. Giao diện chỉ vẽ lại những gì ở đây.
 
-use crate::{calc::*, model::*};
+use crate::{calc::*, form::*, model::*};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -39,24 +39,69 @@ pub struct Prim {
     /// hoặc `[4, x bản lề, x nếp gập]` (cánh thứ hai của tủ góc).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub v: Option<[i64; 3]>,
+    /// Tấm thứ mấy trong danh sách tấm gửi kèm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p: Option<usize>,
+    /// Biên dạng của tấm, kèm trục chiều dài và chiều rộng.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub s: Option<(Form, [u8; 2])>,
+    /// Quay cả tấm quanh một trục: [trục, hai toạ độ điểm quay, phần trăm độ].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t: Option<[i64; 4]>,
 }
 fn is_zero(v: &i64) -> bool {
     *v == 0
 }
 
 fn prim(k: Kind, o: [i64; 3], d: [i64; 3], m: &'static str, r: i64) -> Prim {
-    Prim { k, o, d: d.map(|x| x.max(1)), m, r, g: 1, v: None }
+    Prim { k, o, d: d.map(|x| x.max(1)), m, r, g: 1, v: None, p: None, s: None, t: None }
 }
 
 pub const STONE_T: i64 = 40;
 
+/// Một tấm để chọn và khoét trong giao diện.
+#[derive(Clone, Debug, Serialize)]
+pub struct Piece {
+    pub key: String,
+    pub name: String,
+    pub o: [i64; 3],
+    pub d: [i64; 3],
+    /// Dài, rộng, dày và trục của chiều dài, chiều rộng.
+    pub size: [i64; 3],
+    pub ax: [u8; 2],
+    pub band: [bool; 4],
+    /// Đặt ngoài theo m²: không khoét được. `ell` = tấm chữ L.
+    pub out: bool,
+    pub ell: [i64; 2],
+    #[serde(skip_serializing_if = "Form::plain")]
+    pub form: Form,
+}
+
+pub fn pieces(x: &Exploded, book: &PriceBook) -> Vec<Piece> {
+    x.panels.iter().map(|p| {
+        let (o, d) = p.own_frame().unwrap_or(([0; 3], [0; 3]));
+        Piece {
+            key: p.key.clone(), name: if p.name == "Đáy / nóc tủ" { if p.key.ends_with("#0") { "Đáy tủ" } else { "Nóc tủ" }.into() } else { p.name.clone() }, o, d, size: p.size,
+            ax: p.place.map_or([1, 0], |(_, l, w)| [l as u8, w as u8]), band: p.band, out: book.board(&p.board).is_none_or(|b| b.by_area), ell: p.notch, form: p.form.clone(),
+        }
+    }).collect()
+}
+
 /// Hình của một sản phẩm gỗ. `Err` = cấu tạo chưa dựng được, vẽ khối thay thế.
-pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool, book: &PriceBook) -> Vec<Prim> {
+pub fn product(s: &Spec, size: (i64, i64, i64), stone: bool, by_spec: bool, book: &PriceBook) -> Vec<Prim> {
+    let x = if by_spec { explode(s, size.0, size.1, size.2, book) } else { Exploded::default() };
+    shapes(&x, s, size, stone, by_spec, book)
+}
+
+pub fn shapes(x: &Exploded, s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool, book: &PriceBook) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     if by_spec {
-        for p in explode(s, w, d, h, book).placed {
+        let mut whole = std::collections::BTreeSet::new();
+        for p in &x.placed {
+            let panel = p.panel.map(|i| &x.panels[i]);
             let area = book.board(&p.board).is_some_and(|b| b.by_area);
             let (k, m, r) = match p.role {
+                Role::Insert => (Kind::Box, match p.board.as_str() { "may" => "may", "guong" => "guong", _ => "kinh" }, 0),
                 _ if area => (Kind::Box, "kinh", 0),
                 Role::Front => (Kind::Box, "canh", 0),
                 Role::Carcass => (Kind::Box, "thung", 0),
@@ -65,6 +110,10 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
                 Role::Rod => (if p.d[2] > p.d[0] { Kind::CylZ } else { Kind::CylX }, "inox", 0),
                 Role::Mattress => (Kind::Round, "nem", 50),
                 Role::Pillow => (Kind::Round, "goi", 55),
+                Role::Knob => (Kind::Ball, "taynam", 0),
+                Role::Led => (Kind::Box, "densang", 0),
+                Role::Bottle => (Kind::CylZ, "chai", 0),
+                Role::Rail => (Kind::CylZ, "inox", 0),
             };
             let v = match p.motion {
                 Motion::Fixed => None,
@@ -74,7 +123,24 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
                 Motion::Fold(x, fold) => Some([4, x, fold]),
                 Motion::Lift(y, z) => Some([5, y, z]),
             };
-            out.push(Prim { v, g: p.grain as u8, ..prim(k, p.o, p.d, m, r) });
+            let (mut o, mut size, mut shape) = (p.o, p.d, None);
+            if let Some(q) = panel.filter(|q| !q.form.plain()) {
+                let (_, l, wd) = q.place.unwrap_or((p.o, Axis::Y, Axis::X));
+                let mut form = q.form.clone();
+                if q.notch != [0, 0] {
+                    // Tấm chữ L có lỗ: vẽ liền một tấm thay cho hai hộp.
+                    if !whole.insert(p.panel) {
+                        continue;
+                    }
+                    (o, size) = q.own_frame().unwrap_or((o, size));
+                    let [a, b] = [q.size[0] * 10, q.size[1] * 10];
+                    let [c, e] = [a - q.notch[0] * 10, b - q.notch[1] * 10];
+                    form.outline = [(0, 0), (a, 0), (a, e), (c, e), (c, b), (0, b)].map(|(x, y)| Vtx { x, y, r: 0, e: 0 }).to_vec();
+                }
+                shape = Some((form, [l as u8, wd as u8]));
+            }
+            let t = p.tilt.map(|t| [t.axis as i64, t.at[0], t.at[1], t.deg]);
+            out.push(Prim { v, g: p.grain as u8, p: p.panel, s: shape, t, ..prim(k, o, size, m, r) });
         }
     }
     if out.is_empty() {
@@ -465,26 +531,56 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
     p
 }
 
-/// Màu hoàn thiện: mã, tên, màu nền, có vân gỗ. Cùng một loại ván giá không
+/// Màu hoàn thiện: mã, tên, màu nền, kiểu vân (rỗng = trơn, `go`, `goth` = gỗ vân bè, vân thẳng…), nhóm. Cùng một loại ván giá không
 /// đổi theo màu nên màu nằm ở thiết kế, không nằm ở bảng giá.
-pub const FINISHES: &[(&str, &str, &str, bool)] = &[
-    ("soi", "Vân sồi sáng", "#c8a06c", true),
-    ("tan-bi", "Vân tần bì", "#dcc7a4", true),
-    ("teak", "Vân teak", "#a66f3c", true),
-    ("oc-cho", "Vân óc chó", "#6a4530", true),
-    ("go-do", "Vân gõ đỏ", "#87452a", true),
-    ("soi-xam", "Vân sồi xám", "#a3988a", true),
-    ("trang", "Trắng", "#f3f1ec", false),
-    ("kem", "Kem", "#e9dfce", false),
-    ("be", "Be cát", "#d2c2aa", false),
-    ("hong-dat", "Hồng đất", "#d3a797", false),
-    ("dat-nung", "Đất nung", "#b0613f", false),
-    ("xanh-reu", "Xanh rêu", "#66745a", false),
-    ("xanh-bac", "Xanh bạc hà", "#a8c0b2", false),
-    ("xanh-than", "Xanh than", "#2e4056", false),
-    ("xam-nhat", "Xám nhạt", "#bdbcb8", false),
-    ("xam-dam", "Xám đậm", "#66686b", false),
-    ("den", "Đen", "#29292b", false),
+pub const FINISHES: &[(&str, &str, &str, &str, &str)] = &[
+    ("soi", "Vân sồi sáng", "#c8a06c", "go", "Vân gỗ"),
+    ("soi-trang", "Vân sồi trắng", "#ddccb0", "go", "Vân gỗ"),
+    ("tan-bi", "Vân tần bì", "#dcc7a4", "goth", "Vân gỗ"),
+    ("thong", "Vân thông", "#d9b27c", "go", "Vân gỗ"),
+    ("teak", "Vân teak", "#a66f3c", "goth", "Vân gỗ"),
+    ("anh-dao", "Vân anh đào", "#a8643f", "go", "Vân gỗ"),
+    ("tram", "Vân tràm", "#9c6b3f", "go", "Vân gỗ"),
+    ("cam-xe", "Vân căm xe", "#7f3f26", "goth", "Vân gỗ"),
+    ("huong", "Vân gỗ hương", "#93482f", "go", "Vân gỗ"),
+    ("go-do", "Vân gõ đỏ", "#87452a", "go", "Vân gỗ"),
+    ("oc-cho", "Vân óc chó", "#6a4530", "go", "Vân gỗ"),
+    ("oc-cho-dam", "Vân óc chó đậm", "#4b3226", "goth", "Vân gỗ"),
+    ("soi-xam", "Vân sồi xám", "#a3988a", "go", "Vân gỗ"),
+    ("soi-khoi", "Vân sồi hun khói", "#5d5044", "go", "Vân gỗ"),
+    ("mun", "Vân gỗ mun", "#33292a", "goth", "Vân gỗ"),
+    ("trang", "Trắng", "#f3f1ec", "", "Màu trơn"),
+    ("trang-am", "Trắng ấm", "#ece6da", "", "Màu trơn"),
+    ("kem", "Kem", "#e9dfce", "", "Màu trơn"),
+    ("be", "Be cát", "#d2c2aa", "", "Màu trơn"),
+    ("xam-kem", "Xám be", "#b9afa1", "", "Màu trơn"),
+    ("xam-nhat", "Xám nhạt", "#bdbcb8", "", "Màu trơn"),
+    ("xam-dam", "Xám đậm", "#66686b", "", "Màu trơn"),
+    ("den", "Đen", "#29292b", "", "Màu trơn"),
+    ("hong-phan", "Hồng phấn", "#dfc3ba", "", "Màu trơn"),
+    ("hong-dat", "Hồng đất", "#d3a797", "", "Màu trơn"),
+    ("dat-nung", "Đất nung", "#b0613f", "", "Màu trơn"),
+    ("do-dun", "Đỏ đun", "#6f2b2b", "", "Màu trơn"),
+    ("vang-mu", "Vàng mù tạt", "#c4973f", "", "Màu trơn"),
+    ("xanh-bac", "Xanh bạc hà", "#a8c0b2", "", "Màu trơn"),
+    ("xanh-reu", "Xanh rêu", "#66745a", "", "Màu trơn"),
+    ("xanh-la", "Xanh lá đậm", "#33493c", "", "Màu trơn"),
+    ("xanh-khoi", "Xanh khói", "#8ea2ae", "", "Màu trơn"),
+    ("co-vit", "Xanh cổ vịt", "#24535a", "", "Màu trơn"),
+    ("xanh-than", "Xanh than", "#2e4056", "", "Màu trơn"),
+    ("nau-dat", "Nâu đất", "#6d5443", "", "Màu trơn"),
+    ("da-trang", "Vân đá trắng", "#eceae6", "da", "Đá, bê tông"),
+    ("da-xam", "Vân đá xám", "#8f9091", "da", "Đá, bê tông"),
+    ("da-marquina", "Vân đá đen", "#1f1f21", "da", "Đá, bê tông"),
+    ("da-travertine", "Vân travertine", "#d6c7ae", "tra", "Đá, bê tông"),
+    ("terrazzo", "Đá mài terrazzo", "#e4dfd6", "maicat", "Đá, bê tông"),
+    ("be-tong", "Bê tông", "#a4a29d", "betong", "Đá, bê tông"),
+    ("be-tong-dam", "Bê tông đậm", "#6c6b69", "betong", "Đá, bê tông"),
+    ("vai-lanh", "Vân vải lanh", "#cdbfa9", "vai", "Vải, kim loại"),
+    ("vai-xam", "Vân vải xám", "#8b8d8f", "vai", "Vải, kim loại"),
+    ("nhom-xuoc", "Kim loại xước", "#b4b5b6", "kl", "Vải, kim loại"),
+    ("dong-xuoc", "Đồng xước", "#a97c4f", "kl", "Vải, kim loại"),
+    ("den-xuoc", "Kim loại đen", "#3b3b3d", "kl", "Vải, kim loại"),
 ];
 
 /// Sàn: mã, tên, màu, kiểu hoa văn (g = gỗ, o = gạch ô vuông).

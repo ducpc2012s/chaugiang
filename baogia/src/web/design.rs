@@ -1,7 +1,7 @@
 //! Tab thiết kế 3D: danh sách, khung trang vẽ và dữ liệu cho giao diện.
 
 use super::{App, Edit, Err, Res, S, XLSX, download, drawings, goto, production, ui::*};
-use crate::{calc::calc_quote, design::*, model::*, money::fmt_money, production::plan, scene, store::{DesignRow, Store}};
+use crate::{calc::calc_quote, design::*, form::CutKind, model::*, money::fmt_money, production::plan, scene, store::{DesignRow, Store}, style::{DoorStyle, Pull, Rack}};
 use axum::{
     Form, Json,
     extract::{Path, Query, State},
@@ -107,12 +107,16 @@ pub async fn editor(State(app): S, Path(id): Path<i64>) -> Res<Html> {
     Ok(page_with(title, Tab::Design, html! { div #tk data-id=(id) { p.mute.dang { "Đang mở bản vẽ…" } } }, Some("/static/design.js")))
 }
 
-fn geometry(lib: &Library, r: &Shape3) -> Vec<scene::Prim> {
+/// Hình khối và danh sách tấm ván (để chọn, khoét) của một vật.
+fn geometry(lib: &Library, r: &Shape3) -> (Vec<scene::Prim>, Vec<scene::Piece>) {
     let size = (r.w.clamp(1, 30_000), r.d.clamp(0, 30_000), r.h.clamp(1, 30_000));
     match (&r.spec, r.kind.as_str()) {
-        (Some(s), PRODUCT) if crate::edit::check_spec(s).is_ok() => scene::product(s, size, r.stone, r.by_spec, &lib.book),
-        (_, PRODUCT) => scene::product(&Spec::default(), size, r.stone, false, &lib.book),
-        (_, k) => scene::decor_prims(k, size),
+        (Some(s), PRODUCT) if crate::edit::check_spec(s).is_ok() => {
+            let x = if r.by_spec { crate::calc::explode(s, size.0, size.1, size.2, &lib.book) } else { Default::default() };
+            (scene::shapes(&x, s, size, r.stone, r.by_spec, &lib.book), scene::pieces(&x, &lib.book))
+        }
+        (_, PRODUCT) => (scene::product(&Spec::default(), size, r.stone, false, &lib.book), vec![]),
+        (_, k) => (scene::decor_prims(k, size), vec![]),
     }
 }
 
@@ -171,6 +175,10 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),
         "edges": named(lib.book.edges.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
         "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
+        "thick": lib.book.boards.iter().map(|b| (b.id.clone(), json!(b.thickness))).collect::<serde_json::Map<_, _>>(),
+        "styles": DoorStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "pulls": Pull::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
+        "racks": Rack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "cuts": CutKind::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
+        "milled": DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>(),
         "cornerHinge": crate::edit::CORNER_HINGE,
         "company": set.company.name,
     })))
@@ -227,7 +235,10 @@ pub struct Shape3 {
 
 pub async fn shapes(State(app): S, Json(list): Json<Vec<Shape3>>) -> Res<Json<Value>> {
     let lib = app.store().library()?;
-    let out: serde_json::Map<String, Value> = list.iter().take(500).map(|r| (r.key.clone(), json!({ "prims": geometry(&lib, r), "lay": cabins(&lib, r) }))).collect();
+    let out: serde_json::Map<String, Value> = list.iter().take(500).map(|r| {
+        let (prims, panels) = geometry(&lib, r);
+        (r.key.clone(), json!({ "prims": prims, "panels": panels, "lay": cabins(&lib, r) }))
+    }).collect();
     Ok(Json(Value::Object(out)))
 }
 

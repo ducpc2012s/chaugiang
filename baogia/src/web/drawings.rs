@@ -2,7 +2,7 @@
 //! dựng ngay trên máy chủ, đơn vị là mm trên giấy A4 ngang.
 
 use super::ui::*;
-use crate::{calc::*, joinery::*, model::*, production::*};
+use crate::{calc::*, form::{MillKind, bounds}, joinery::*, model::*, production::*};
 use maud::{Html, html};
 use std::fmt::Write;
 
@@ -246,11 +246,58 @@ fn card(q: &Quote, u: &Cabinet, k: usize) -> Html {
                             td {} td { "Rãnh hậu" small { (if g.top { "mặt vẽ" } else { "mặt sau" }) } } td.r { "—" } td.r { (mm10(g.depth)) }
                             td { (mm10(x0)) " → " (mm10(x1)) } td { (mm10(y0)) " → " (mm10(y1)) }
                         } }
+                        @for (what, side, depth, x, y) in form_rows(b) { tr {
+                            td {} td { (what) @if !side.is_empty() { small { (side) } } } td.r { "—" } td.r { (depth) } td { (x) } td { (y) }
+                        } }
                     }
                 }
             }
         }
     }
+}
+
+/// Các dòng khoét, bo cong, phay mặt trong bảng của một tấm: việc gì, mặt nào, sâu, X, Y.
+pub fn form_rows(b: &Blank) -> Vec<(String, &'static str, String, String, String)> {
+    let f = &b.form;
+    let span = |a: i64, c: i64| format!("{} → {}", mm10(a), mm10(c));
+    let mut out = vec![];
+    for h in &f.holes {
+        let r = bounds(h);
+        let (a, c) = (r[2] - r[0], r[3] - r[1]);
+        let round = a == c && h.iter().all(|v| (v.r * 2 - a).abs() <= 1);
+        let what = if round { format!("Lỗ khoét Φ{}", mm10(a)) } else { format!("Lỗ khoét {} × {}", mm10(a), mm10(c)) };
+        out.push((what, "", "suốt".to_string(), if round { format!("tâm {}", mm10((r[0] + r[2]) / 2)) } else { span(r[0], r[2]) }, if round { format!("tâm {}", mm10((r[1] + r[3]) / 2)) } else { span(r[1], r[3]) }));
+    }
+    if !f.outline.is_empty() {
+        let mut r: Vec<i64> = f.outline.iter().map(|v| v.r.abs()).filter(|r| *r > 0).collect();
+        r.sort();
+        r.dedup();
+        out.push((if r.is_empty() { "Cắt biên theo hình".into() } else { format!("Cắt biên theo hình, R {}", r.iter().map(|v| mm10(*v)).collect::<Vec<_>>().join(" · ")) }, "", "suốt".into(), "xem hình".into(), "xem hình".into()));
+    }
+    let side = if b.under { "mặt sau" } else { "mặt vẽ" };
+    // Rãnh cùng kiểu, cùng cỡ thì ghi chung một dòng.
+    let mut seen: Vec<(MillKind, i64, i64, bool)> = vec![];
+    for m in &f.mills {
+        let r = m.rect;
+        if m.kind == MillKind::Flat {
+            let what = match m.isle { Some(i) => format!("Phay hạ nền, chừa giữa {} × {}", mm10(i[2] - i[0]), mm10(i[3] - i[1])), None => "Phay hạ nền".into() };
+            out.push((what, side, mm10(m.depth), span(r[0], r[2]), span(r[1], r[3])));
+            continue;
+        }
+        let tall = r[2] - r[0] >= r[3] - r[1];
+        let wide = if tall { r[3] - r[1] } else { r[2] - r[0] };
+        let key = (m.kind, m.depth, wide, tall);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let same: Vec<_> = f.mills.iter().filter(|q| { let t = q.rect[2] - q.rect[0] >= q.rect[3] - q.rect[1]; (q.kind, q.depth, if t { q.rect[3] - q.rect[1] } else { q.rect[2] - q.rect[0] }, t) == key }).collect();
+        let kind = match m.kind { MillKind::Vee => "rãnh chữ V", MillKind::Flute => "rãnh lòng máng", _ => "mặt dốc" };
+        let lo = |k: usize| same.iter().map(|q| q.rect[k]).min().unwrap_or(0);
+        let hi = |k: usize| same.iter().map(|q| q.rect[k]).max().unwrap_or(0);
+        out.push((format!("{} {kind} rộng {}", same.len(), mm10(wide)), side, mm10(m.depth), span(lo(0), hi(2)), span(lo(1), hi(3))));
+    }
+    out
 }
 
 /// Giãn các nhãn sát nhau ra ít nhất `gap`, giữ thứ tự và nằm trong [lo, hi].
@@ -280,8 +327,14 @@ fn drill_svg(b: &Blank, rows: &[Row], grain: bool) -> String {
         v.dedup();
         v
     };
-    let xs = uniq(&|h| h.x, b.size[0] * 10, b.slots.iter().flat_map(|g| [g.rect[0], g.rect[2]]).collect());
-    let ys = uniq(&|h| h.y, b.size[1] * 10, b.slots.iter().flat_map(|g| [g.rect[1], g.rect[3]]).collect());
+    // Mốc của biên dạng: đỉnh đường bao, khung lỗ khoét, khung phần phay hạ nền (rãnh soi đều thì ghi chữ).
+    let marks = |k: usize| -> Vec<i64> {
+        let at = |v: &crate::form::Vtx| if k == 0 { v.x } else { v.y };
+        let mill = b.form.mills.iter().filter(|m| m.kind == MillKind::Flat).take(3).flat_map(|m| [m.rect[k], m.rect[k + 2]]);
+        b.form.outline.iter().map(at).chain(b.form.holes.iter().map(|h| bounds(h)).flat_map(|r| [r[k], r[k + 2]])).chain(mill).chain(b.slots.iter().flat_map(|g| [g.rect[k], g.rect[k + 2]])).collect()
+    };
+    let xs = uniq(&|h| h.x, b.size[0] * 10, marks(0));
+    let ys = uniq(&|h| h.y, b.size[1] * 10, marks(1));
     const GAP: f64 = 2.7;
     // Tấm hẹp mà nhiều cao độ thì chữ cần chỗ cao hơn chính tấm.
     let room = (ys.len() as f64 - 1.0) * GAP;
@@ -301,7 +354,28 @@ fn drill_svg(b: &Blank, rows: &[Row], grain: bool) -> String {
     }
     let flip = |(x, y): (i64, i64)| (if b.notch_at[0] { x } else { l - x }, if b.notch_at[1] { y } else { w - y });
     let line: String = pts.iter().map(|p| flip(*p)).map(|(x, y)| format!("{:.2},{:.2} ", px(x), py(y))).collect();
-    let _ = write!(o, r#"<polygon class="tb" points="{line}"/>"#);
+    // Đường khép kín có cung: đi ngược chiều kim đồng hồ trên giấy nên cung dương là cờ quét 0.
+    let trace = |p: &[crate::form::Vtx]| -> String {
+        let mut d = format!("M{:.2} {:.2}", px(p[0].x), py(p[0].y));
+        for i in 0..p.len() {
+            let (a, c) = (p[i], p[(i + 1) % p.len()]);
+            let _ = if a.r == 0 { write!(d, "L{:.2} {:.2}", px(c.x), py(c.y)) } else { let r = a.r.abs() as f64 * s; write!(d, "A{r:.3} {r:.3} 0 0 {} {:.2} {:.2}", u8::from(a.r < 0), px(c.x), py(c.y)) };
+        }
+        d + "Z"
+    };
+    if b.form.outline.is_empty() {
+        let _ = write!(o, r#"<polygon class="tb" points="{line}"/>"#);
+    } else {
+        let _ = write!(o, r#"<rect class="kho" x="{:.2}" y="{:.2}" width="{pw:.2}" height="{ph:.2}"/><path class="tb" d="{}"/>"#, px(0), py(w), trace(&b.form.outline));
+    }
+    for m in &b.form.mills {
+        for r in [Some(m.rect), m.isle].into_iter().flatten() {
+            let _ = write!(o, r#"<rect class="phay{}" x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}"/>"#, if b.under { " sau" } else { "" }, px(r[0]), py(r[3]), (r[2] - r[0]) as f64 * s, (r[3] - r[1]) as f64 * s);
+        }
+    }
+    for h in &b.form.holes {
+        let _ = write!(o, r#"<path class="khoet" d="{}"/>"#, trace(h));
+    }
     if nl > 0 {
         let (a, c, d) = (flip((l, w - nw)), flip((l - nl, w - nw)), flip((l - nl, w)));
         let _ = write!(o, r#"<polyline class="nep" points="{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}"/>"#, px(a.0), py(a.1), px(c.0), py(c.1), px(d.0), py(d.1));
@@ -310,8 +384,16 @@ fn drill_svg(b: &Blank, rows: &[Row], grain: bool) -> String {
         let (cx, cy) = (ox + pw / 2.0, oy - ph / 2.0);
         let _ = write!(o, r#"<path class="van" d="M{:.1} {cy:.1}h22m-3 -1.2l3 1.2l-3 1.2m-16 -2.4l-3 1.2l3 1.2"/><text class="vt" x="{cx:.1}" y="{:.1}">chiều vân</text>"#, cx - 11.0, cy - 1.6);
     }
+    // Nẹp chạy theo cả đoạn cong, đoạn khoét của cạnh có nẹp.
+    for (a, c, on) in b.form.segments(b.band) {
+        if on {
+            let r = a.r.abs() as f64 * s;
+            let to = if a.r == 0 { "L".to_string() } else { format!("A{r:.3} {r:.3} 0 0 {} ", u8::from(a.r < 0)) };
+            let _ = write!(o, r#"<path class="nep" d="M{:.2} {:.2}{to}{:.2} {:.2}"/>"#, px(a.x), py(a.y), px(c.x), py(c.y));
+        }
+    }
     for (on, (x0, y0, x1, y1)) in b.band.iter().zip([(0, 0, l, 0), (0, w, l, w), (0, 0, 0, w), (l, 0, l, w)]) {
-        if *on {
+        if *on && b.form.outline.is_empty() {
             let _ = write!(o, r#"<line class="nep" x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}"/>"#, px(x0), py(y0), px(x1), py(y1));
         }
     }
@@ -540,10 +622,22 @@ fn blocks(u: &Cabinet, ids: &[usize], open: bool, all: bool) -> Vec<Block> {
     out.into_iter().map(|b| b.1).collect()
 }
 
-/// Các hình lắp ráp của một hạng mục: tủ nhỏ một hình; dãy nhiều thùng thì một hình chung và mỗi thùng một hình.
+/// Hình lắp ráp chỉ vẽ tấm vuông góc; tấm đặt xiên thì kể tên.
 fn views(u: &Cabinet) -> Vec<(String, String)> {
+    let mut v = square_views(u);
+    let mut k: Vec<usize> = u.exploded.panels.iter().zip(&u.drilled.of).filter(|(p, _)| p.tilt.is_some()).map(|(_, k)| *k).collect();
+    k.sort();
+    k.dedup();
+    if let (Some(first), false) = (v.first_mut(), k.is_empty()) {
+        first.0 += &format!(". Tấm lắp xiên không vẽ ở đây: {}", k.iter().map(|k| format!("{} {}", u.code_of(*k), u.drilled.blanks[*k].name.to_lowercase())).collect::<Vec<_>>().join("; "));
+    }
+    v
+}
+
+/// Tủ nhỏ một hình; dãy nhiều thùng thì một hình chung và mỗi thùng một hình.
+fn square_views(u: &Cabinet) -> Vec<(String, String)> {
     let x = &u.exploded;
-    let solid: Vec<usize> = (0..x.panels.len()).filter(|i| x.panels[*i].place.is_some()).collect();
+    let solid: Vec<usize> = (0..x.panels.len()).filter(|i| x.panels[*i].place.is_some() && x.panels[*i].tilt.is_none()).collect();
     if solid.is_empty() {
         return vec![];
     }

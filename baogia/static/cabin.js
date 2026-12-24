@@ -44,7 +44,7 @@ export const PRESETS = [
   ['Ngăn kéo + cánh', () => [zone('keo', { h: 160, n: 1 }), zone('canh', { shelves: 1 })]], ['Hở', () => [zone('ho', { shelves: 1 })]],
   ['Hai cánh nâng', () => [zone('nang'), zone('nang')]],
   ['Treo áo', () => [zone('canh', { shelves: 1, rod: true })], true], ['Treo áo + ngăn kéo', () => [zone('canh', { rod: true, shelves: 1 }), zone('keo', { h: 400, n: 2 })], true],
-  ['Đợt gấp đồ', () => [zone('canh', { shelves: 5 })], true], ['Lò + vi sóng', () => [zone('canh', { shelves: 1 }), zone('tb', { h: 400 }), zone('tb', { h: 600 }), zone('keo', { h: 500, n: 2 })], true],
+  ['Đợt gấp đồ', () => [zone('canh', { shelves: 5 })], true], ['Ô chai vuông', () => [zone('ho', { rack: 'o' })]], ['Ô chai chéo', () => [zone('ho', { rack: 'cheo' })]], ['Ly + chai rượu', () => [zone('ho', { h: 420, shelves: 1, rack: 'ly', led: true }), zone('ho', { rack: 'o' })], true], ['Lò + vi sóng', () => [zone('canh', { shelves: 1 }), zone('tb', { h: 400 }), zone('tb', { h: 600 }), zone('keo', { h: 500, n: 2 })], true],
 ];
 
 // ------------------------------------------------------------- Ghép góc
@@ -151,10 +151,16 @@ export function joiner({ spec, can, plain }) {
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.filter(Boolean)); return n; };
 /** Ký hiệu một ô trong khung x, y, w, h (y từ trên xuống, điểm ảnh). */
-function symbol(z, x, y, w, h, near = [false, false], mm = 1000) {
+function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0) {
   const out = [], line = (a, b, c, d, cls) => out.push(el('line', { x1: a, y1: b, x2: c, y2: d, class: cls })), box = (a, b, c, d, cls) => out.push(el('rect', { x: a, y: b, width: Math.max(0.5, c), height: Math.max(0.5, d), class: cls }));
   const inside = () => { for (let i = 1; i <= z.shelves; i++) line(x + 2, y + h * i / (z.shelves + 1), x + w - 2, y + h * i / (z.shelves + 1), 'dot'); if (z.rod) line(x + 4, y + h * 0.12, x + w - 4, y + h * 0.12, 'rod'); for (let i = 1; i <= z.inner; i++) { const g = Math.min(h * 0.12, 16); box(x + 4, y + h - g * i - 1, w - 8, g - 2, 'in'); } };
-  if (z.kind === 'ho') { box(x, y, w, h, 'ho'); inside(); }
+  // Ô chai: lưới ô vuông hoặc chữ X ở phần đáy; giá ly: hàng ly treo ngược dưới nóc.
+  const rack = () => {
+    if (!z.rack || z.rack === 'khong') return; if (z.rack === 'ly') { const n = Math.max(3, Math.min(8, Math.round(w / 14))); for (let i = 0; i < n; i++) { const c = x + w * (i + 0.5) / n, r = Math.min(4, w / n * 0.35); line(c, y + 1, c, y + 7, 'ly'); out.push(el('path', { d: `M${c - r} ${y + 13}q0 -6 ${r} -6q${r} 0 ${r} 6Z`, class: 'ly' })); } return; }
+    const g = z.rack_h ? Math.min(h, h * z.rack_h / Math.max(1, tall)) : h, t = y + h - g; if (z.rack === 'cheo') { const n = Math.max(1, Math.round(g / w)); for (let i = 0; i < n; i++) { const a = t + g * i / n, b = t + g * (i + 1) / n; line(x, a, x + w, b, 'ly'); line(x + w, a, x, b, 'ly'); if (i) line(x, a, x + w, a, 'ly'); } }
+    else { const c = Math.max(2, Math.round(mm / 105)), k = Math.max(1, Math.round(g / (w / c))); for (let i = 1; i < c; i++) line(x + w * i / c, t, x + w * i / c, y + h, 'ly'); for (let i = 0; i < k; i++) line(x, t + g * i / k, x + w, t + g * i / k, 'ly'); }
+  };
+  if (z.kind === 'ho') { box(x, y, w, h, 'ho'); inside(); rack(); }
   else if (z.kind === 'tb') { box(x, y, w, h, 'tb'); box(x + w * 0.12, y + h * 0.2, w * 0.76, h * 0.62, 'may'); }
   else if (z.kind === 'gia') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); line(x + 2, y + h - 2, x + w - 2, y + 2, 'mo'); }
   else if (z.kind === 'keo') { const n = Math.max(1, z.n); for (let i = 0; i < n; i++) { box(x + 1, y + h * i / n + 1, w - 2, h / n - 2, 'mat'); line(x + w * 0.35, y + h * i / n + Math.min(8, h / n / 2), x + w * 0.65, y + h * i / n + Math.min(8, h / n / 2), 'tay'); } }
@@ -168,7 +174,7 @@ function symbol(z, x, y, w, h, near = [false, false], mm = 1000) {
   return out;
 }
 /** Hình nhỏ của một mẫu khoang. */
-export const mini = zones => { const [hs] = fitSizes(700, zones.map(z => z.h * 0.75), 60); let y = 0; return el('svg', { viewBox: '0 0 34 40', class: 'tk-mini', 'aria-hidden': 'true' }, ...zones.flatMap((z, i) => { const h = hs[i] / 700 * 38, r = symbol(z, 1, 1 + y, 32, h); y += h; return r; })); };
+export const mini = zones => { const [hs] = fitSizes(700, zones.map(z => z.h * 0.75), 60); let y = 0; return el('svg', { viewBox: '0 0 34 40', class: 'tk-mini', 'aria-hidden': 'true' }, ...zones.flatMap((z, i) => { const h = hs[i] / 700 * 38, r = symbol(z, 1, 1 + y, 32, h, undefined, z.rack === 'o' ? 500 : 1000); y += h; return r; })); };
 
 /** Vẽ mặt đứng tủ. `act.pick(i, t, z)`, `act.drag(loại, …)`, `act.dim(i)`. */
 export function elevation(o, s, lay, sel, W, act) {
@@ -189,7 +195,7 @@ export function elevation(o, s, lay, sel, W, act) {
     b.tiers.forEach((slots, t) => slots.forEach((q, z) => {
       if (b.cabin.void && !t) { if (!z) g.append(hot(X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k, i, 0, 0, `Khoang ${i + 1}, trống`)); return; }
       const [x, y, w, h] = [X(b.x), Y(q.y + q.h), b.w * k, q.h * k];
-      g.append(...symbol(q.zone, x, y, w, h, near, b.w));
+      g.append(...symbol(q.zone, x, y, w, h, near, b.w, q.h));
       if (mine && sel.t === t && sel.z === z) g.append(el('rect', { x: x + 1, y: y + 1, width: w - 2, height: Math.max(1, h - 2), class: 'chon' }));
       g.append(hot(x, y, w, h, i, t, z, `Khoang ${i + 1}, ô ${z + 1}: ${KINDS.find(n => n[0] === q.zone.kind)[1]}`));
     }));

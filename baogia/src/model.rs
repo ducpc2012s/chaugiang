@@ -1,6 +1,8 @@
 //! Cấu trúc dữ liệu: bảng giá, báo giá, cấu tạo sản phẩm.
 
 use crate::cabin::{Cabin, End};
+use crate::form::Cut;
+use crate::style::*;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
@@ -246,6 +248,29 @@ impl Default for Rates {
     }
 }
 
+/// Tiền gia công thêm cho cánh phay kiểu và nét khoét. Tấm thường không dùng tới nên báo giá cũ không đổi.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Craft {
+    /// Phay khoét, bo cong theo mét đường dao.
+    pub cnc_per_m: i64,
+    /// Phụ thu một mét vuông cánh theo kiểu, gồm phay và sơn hoặc phủ lại; mã kiểu → đồng.
+    pub doors: std::collections::BTreeMap<String, i64>,
+}
+
+impl Default for Craft {
+    fn default() -> Self {
+        let doors = [("khung", 250_000), ("phao", 380_000), ("soi", 180_000), ("lam", 350_000), ("lasach", 420_000), ("kinh", 220_000), ("vom", 280_000), ("may", 220_000), ("guong", 60_000)];
+        Craft { cnc_per_m: 15_000, doors: doors.into_iter().map(|(k, v)| (k.to_string(), v)).collect() }
+    }
+}
+
+impl Craft {
+    pub fn door(&self, s: DoorStyle) -> i64 {
+        self.doors.get(s.code()).copied().unwrap_or(0)
+    }
+}
+
 /// Giá vật tư và định mức. Mỗi báo giá giữ một bản chụp riêng để giá thị
 /// trường thay đổi không làm sai lệch báo giá đã lập.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -256,6 +281,8 @@ pub struct PriceBook {
     pub rates: Rates,
     #[serde(default)]
     pub join: Joinery,
+    #[serde(default)]
+    pub craft: Craft,
 }
 
 impl PriceBook {
@@ -313,6 +340,7 @@ impl PriceBook {
                 *h = n.clone();
             }
         }
+        self.craft = lib.craft.clone();
         self.merge_missing(lib);
     }
 }
@@ -378,6 +406,16 @@ pub struct Spec {
     pub ends: [End; 2],
     pub parts: Vec<CustomPart>,
     pub extras: Vec<ExtraHw>,
+    /// Kiểu cánh và tay nắm chung của tủ; từng ô, từng cánh có thể đặt khác.
+    pub style: DoorStyle,
+    pub pull: Pull,
+    /// Kiểu riêng của từng cánh lùa, từ trái sang.
+    pub leaves: Vec<Leaf>,
+    /// Nét khoét trên các tấm không thuộc khoang nào (tủ cánh lùa, tủ góc, bàn, kệ…).
+    pub cuts: Vec<Cut>,
+    pub plan: CornerPlan,
+    /// Tủ âm tường: bề rộng nẹp viền che khe quanh tủ; 0 = tủ đặt nổi.
+    pub recess: i64,
 }
 
 impl Default for Spec {
@@ -391,6 +429,7 @@ impl Default for Spec {
             end_panels: 0, hinge: s(), slide: s(), handle: s(), leg: s(),
             sliding: 0, slider: s(), track: s(), arm: 0, cabins: vec![], ends: [End::default(); 2],
             parts: vec![], extras: vec![],
+            style: DoorStyle::Flat, pull: Pull::Bar, leaves: vec![], cuts: vec![], plan: CornerPlan::Ell, recess: 0,
         }
     }
 }

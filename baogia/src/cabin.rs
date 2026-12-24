@@ -2,8 +2,11 @@
 //! Tủ khai bằng số đếm (số khoang, khoang ngăn kéo…) cũng được đổi về cùng dạng này,
 //! nên bảng cắt, hình 3D và mặt đứng để chỉnh tay đều đi từ một nguồn.
 
+use crate::form::Cut;
 use crate::model::*;
+use crate::style::*;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Bề rộng khoang tối đa khi tự chia.
 pub const MAX_MODULE: i64 = 900;
@@ -52,7 +55,7 @@ impl ZoneKind {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Zone {
     pub kind: ZoneKind,
@@ -69,6 +72,39 @@ pub struct Zone {
     pub rod: bool,
     /// Ván mặt riêng (vd cánh kính); rỗng = theo ván cánh của tủ.
     pub front: String,
+    /// Kiểu cánh, tay nắm riêng của ô; không có = theo tủ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<DoorStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull: Option<Pull>,
+    /// Kiểu riêng của từng cánh (từ trái sang) hoặc từng ngăn kéo (từ dưới lên).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leaves: Vec<Leaf>,
+    /// Nét khoét trên đợt, cánh, vách của ô.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Cut>,
+    /// Ô đựng rượu; `rack_h` = chiều cao phần ô chai tính từ đáy, 0 = hết ô.
+    pub rack: Rack,
+    pub rack_h: i64,
+    /// Đèn LED dưới nóc ô.
+    pub led: bool,
+}
+
+impl Default for Zone {
+    fn default() -> Self {
+        Zone {
+            kind: ZoneKind::Door, h: 0, n: 0, side: 0, shelves: 0, inner: 0, rod: false, front: String::new(),
+            style: None, pull: None, leaves: vec![], cuts: vec![], rack: Rack::None, rack_h: 0, led: false,
+        }
+    }
+}
+
+impl Zone {
+    /// Kiểu cánh và tay nắm của cánh thứ `j`.
+    pub fn look(&self, s: &Spec, j: usize) -> (DoorStyle, Pull) {
+        let l = self.leaves.get(j).copied().unwrap_or_default();
+        (l.style.or(self.style).unwrap_or(s.style), l.pull.or(self.pull).unwrap_or(s.pull))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -82,6 +118,11 @@ pub struct Cabin {
     pub zones: Vec<Zone>,
     /// Các ô của thùng kịch trần, từ trên xuống; rỗng = một ô cánh.
     pub up: Vec<Zone>,
+    /// Đầu tủ hở bo tròn: mọi ô để hở, bỏ hồi phía ngoài.
+    pub tip: Tip,
+    /// Nét khoét trên hồi, đáy, nóc, hậu: tên tấm có tiền tố “tầng/”.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Cut>,
 }
 
 /// Một đầu dãy tủ (trái hoặc phải, nhìn từ phía trước).
@@ -262,6 +303,7 @@ pub fn layout(s: &Spec, w: i64, h: i64) -> Layout {
                 z if z.is_empty() => vec![Zone { kind: if s.front.is_empty() { ZoneKind::Open } else { ZoneKind::Door }, ..Zone::default() }],
                 z => z.clone(),
             };
+            let zones: Vec<Zone> = if cabin.tip.side == 0 { zones } else { zones.into_iter().map(|z| if z.kind.has_front() { Zone { kind: ZoneKind::Open, inner: 0, rod: false, ..z } } else { z }).collect() };
             let (hs, tight) = fit_sizes(*th, &zones.iter().map(|z| z.h).collect::<Vec<_>>(), MIN_ZONE);
             if tight {
                 notes.push(format!("Khoang {}: tổng chiều cao các ô lớn hơn thùng tủ nên đã thu nhỏ theo tỉ lệ", i + 1));
@@ -287,6 +329,49 @@ impl Spec {
     }
     pub fn has_lift(&self) -> bool {
         !self.slides() && self.zones().any(|z| z.kind == ZoneKind::Lift)
+    }
+    /// Các cặp kiểu cánh, tay nắm đang dùng trên tủ.
+    pub fn looks(&self) -> Vec<(DoorStyle, Pull)> {
+        let mut out: Vec<(DoorStyle, Pull)> = vec![];
+        let mut add = |v| if !out.contains(&v) { out.push(v) };
+        if self.slides() {
+            for k in 0..self.sliding.max(2) as usize {
+                let l = self.leaves.get(k).copied().unwrap_or_default();
+                add((l.style.unwrap_or(self.style), l.pull.unwrap_or(self.pull)));
+            }
+        } else if self.cabins.is_empty() || self.shape != Shape::Box {
+            add((self.style, self.pull));
+        } else {
+            for c in self.cabins.iter().filter(|c| c.tip.side == 0) {
+                let up = if c.up.is_empty() { vec![Zone::default()] } else { vec![] };
+                for z in c.zones.iter().chain(&c.up).chain(&up).filter(|z| z.kind.has_front()) {
+                    let n = if z.kind == ZoneKind::Fixed { 1 } else { z.leaves.len().max(1).max(z.n.max(0) as usize) };
+                    (0..n).for_each(|j| add(z.look(self, j)));
+                }
+            }
+        }
+        out
+    }
+    /// Mọi kiểu cánh, tay nắm, nét khoét khác mức thường, để biết hai cấu tạo có cùng giá không.
+    pub fn custom(&self) -> Vec<String> {
+        let mut out = vec![];
+        let mut say = |k: &str, v: serde_json::Value| out.push(format!("{k}{v}"));
+        let (plain, z0) = (Spec::default(), Zone::default());
+        if self.style != plain.style || self.pull != plain.pull { say("s", json!((self.style, self.pull))); }
+        if self.slides() && !self.leaves.is_empty() { say("l", json!(self.leaves)); }
+        if !self.cuts.is_empty() { say("c", json!(self.cuts)); }
+        if self.shape == Shape::Corner && self.plan != plain.plan { say("p", json!(self.plan)); }
+        if self.recess > 0 { say("r", json!(self.recess)); }
+        for (i, c) in self.cabins.iter().enumerate() {
+            if c.tip.side > 0 { say(&format!("t{i}"), json!(c.tip)); }
+            if !c.cuts.is_empty() { say(&format!("k{i}"), json!(c.cuts)); }
+            for (n, z) in c.zones.iter().chain(&c.up).enumerate() {
+                if (z.style, z.pull, &z.leaves, &z.cuts, z.rack, z.led) != (z0.style, z0.pull, &z0.leaves, &z0.cuts, z0.rack, z0.led) {
+                    say(&format!("z{i}.{n}"), json!((z.style, z.pull, &z.leaves, &z.cuts, (z.rack, z.rack_h), z.led)));
+                }
+            }
+        }
+        out
     }
     /// Ván mặt riêng của từng ô, không trùng lặp.
     pub fn other_fronts(&self) -> Vec<&str> {

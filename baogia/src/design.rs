@@ -216,6 +216,19 @@ impl Object {
         let (sn, c) = self.rot.to_radians().sin_cos();
         Some([(x0, b), (x1, b), (x1, b + 60.0), (x0, b + 60.0)].map(|(x, z)| [self.x + x * c - z * sn, self.y + x * sn + z * c]))
     }
+    /// Tủ âm tường: thân nằm trong hốc tường, chỉ mặt trước quay ra phòng.
+    fn sunk(&self) -> bool {
+        self.product.as_deref().filter(|p| self.kind == PRODUCT && p.cost_mode == CostMode::Spec).is_some_and(|p| {
+            let s = self.spec.as_ref().unwrap_or(&p.spec);
+            s.shape == Shape::Box && s.recess > 0
+        })
+    }
+    /// Điểm giữa mặt trước, dời ra `by` mm.
+    fn front(&self, by: f64) -> P2 {
+        let (s, c) = self.rot.to_radians().sin_cos();
+        let z = self.d.max(8) as f64 / 2.0 + by;
+        [self.x - z * s, self.y + z * c]
+    }
     fn hits(&self, other: &Object, inset: f64) -> bool {
         let b = other.feet(inset);
         self.feet(inset).iter().any(|p| b.iter().any(|q| overlap(p, q)))
@@ -976,7 +989,7 @@ fn same_materials(a: &Spec, b: &Spec) -> bool {
     (a.shape, &a.carcass, &a.front, &a.back, &a.edge, &a.front_edge) == (b.shape, &b.carcass, &b.front, &b.back, &b.edge, &b.front_edge)
         && (&a.hinge, &a.slide, &a.handle, &a.leg, &a.parts, &a.extras) == (&b.hinge, &b.slide, &b.handle, &b.leg, &b.parts, &b.extras)
         // Cánh lùa và cánh mở là hai loại tủ khác giá.
-        && a.other_fronts() == b.other_fronts() && a.has_lift() == b.has_lift()
+        && a.other_fronts() == b.other_fronts() && a.has_lift() == b.has_lift() && a.custom() == b.custom()
         && a.slides() == b.slides() && (!a.slides() || (&a.slider, &a.track) == (&b.slider, &b.track))
 }
 
@@ -1034,11 +1047,24 @@ fn finishing(d: &Design, n: usize) -> Vec<(&'static str, &'static str, Decimal)>
 
 /// Phòng nhỏ nhất chứa vật, để đồ đặt trong phòng con không tính cho phòng bao ngoài.
 fn room_of(d: &Design, o: &Object) -> Option<usize> {
-    let p = [o.x, o.y];
+    let p = if o.sunk() { o.front(30.0) } else { [o.x, o.y] };
     (0..d.rooms.len()).filter(|i| d.rooms[*i].contains(p)).min_by_key(|i| d.rooms[*i].area2().abs()).or_else(|| {
         let near = d.rooms.iter().enumerate().map(|(i, r)| (i, r.edge_dist(p))).min_by(|a, b| a.1.total_cmp(&b.1))?;
         (near.1 <= 600.0).then_some(near.0)
     })
+}
+
+/// Bề dày bức tường mà tủ âm đang nằm trong; `None` = mặt trước chưa ngang mặt tường nào.
+fn niche_wall(d: &Design, r: &Room, o: &Object) -> Option<f64> {
+    let p = o.front(0.0);
+    let off = |w: &Wall| {
+        let e = [p[0] - w.a[0], p[1] - w.a[1]];
+        let s = e[0] * w.u[0] + e[1] * w.u[1];
+        (s > 0.0 && s < w.len).then_some(e[0] * w.n[0] + e[1] * w.n[1])
+    };
+    let mine = r.walls().into_iter().filter(|w| off(w).is_some_and(|k| (0.0..=45.0).contains(&k))).map(|w| r.thick_of(w.i));
+    let free = d.walls.iter().filter(|w| w.arc == 0).filter(|w| off(&w.face()).is_some_and(|k| (0.0..=45.0).contains(&k) || (0.0..=45.0).contains(&(-k - w.thick as f64)))).map(|w| w.thick as f64);
+    mine.chain(free).next()
 }
 
 /// Gom các vật đã đặt thành hạng mục theo từng phòng; vật giống hệt nhau thành một dòng.
@@ -1233,7 +1259,17 @@ pub fn warnings(d: &Design) -> Vec<Warning> {
                 let wrap = b.poly.iter().flat_map(|v| feet.iter().filter(|f| poly_contains(*f, *v)).map(|f| poly_dist(f, *v)));
                 poke.chain(wrap).fold(m, f64::max)
             });
-            if through > 5.0 {
+            if let Some(s) = o.spec.as_ref().or(o.product.as_deref().map(|p| &p.spec)).filter(|s| o.sunk() && s.plinth == 0 && o.z < s.recess) {
+                warn(&[o.id], format!("Nẹp viền dưới của {} thấp hơn sàn: đặt cách sàn ít nhất {} mm", o.label(), s.recess));
+            }
+            if let Some(t) = o.sunk().then(|| niche_wall(d, r, o)).flatten() {
+                let need = o.d - 17;
+                if need as f64 > t + 1.0 {
+                    warn(&[o.id], format!("{} cần hốc sâu {need} mm nhưng tường chỉ dày {} mm: dựng vách giả, xây hộp phía sau hoặc giảm chiều sâu tủ", o.label(), t.round()));
+                }
+            } else if o.sunk() && through <= 5.0 {
+                warn(&[o.id], format!("{} là tủ âm tường nhưng chưa nằm trong tường: kéo vào một bức tường, hoặc bỏ nẹp âm tường", o.label()));
+            } else if through > 5.0 {
                 warn(&[o.id], format!("{} xuyên tường {} mm", o.label(), through.round()));
             } else if inner[n].0.iter().any(|b| o.z < b.h && feet.iter().any(|f| net_area(f, Some(&b.poly), &[]) > 6.0 * (o.w + o.d) as f64)) {
                 // Tường mỏng cắt ngang giữa tủ: không góc nào nằm trong tường.

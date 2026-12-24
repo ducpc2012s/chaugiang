@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS designs(
   rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, body TEXT NOT NULL);
 ";
 /// Tăng khi thư viện sản phẩm mẫu có thêm mẫu mới cần bổ sung vào dữ liệu cũ.
-const LIBRARY_VERSION: i64 = 5;
+const LIBRARY_VERSION: i64 = 6;
 const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin";
 
 /// Bỏ dấu tiếng Việt để "chi hoa" tìm được "Chị Hoà".

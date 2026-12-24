@@ -211,7 +211,11 @@ const rect = (o, x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map
 /** Chân đế gồm một hình chữ nhật, tủ góc là hai. */
 export const pieces = o => { const m = arm(o), a = o.w / 2, b = depth(o) / 2; return m ? [rect(o, -a, -b, a, m - b), rect(o, -a, -b, m - a, b)] : [corners(o)]; };
 /** Đường bao trong toạ độ của vật. */
-export const outlineLocal = o => { const m = arm(o), a = o.w / 2, b = depth(o) / 2; return m ? [[-a, -b], [a, -b], [a, m - b], [m - a, m - b], [m - a, b], [-a, b]] : [[-a, -b], [a, -b], [a, b], [-a, b]]; };
+let cutFn = () => false;
+/** Tủ góc vát chéo: mặt cánh nối thẳng hai đầu nhánh. */
+export const setCut = f => { cutFn = f; };
+export const cutCorner = o => cutFn(o);
+export const outlineLocal = o => { const m = arm(o), a = o.w / 2, b = depth(o) / 2; return m && cutFn(o) ? [[-a, -b], [a, -b], [a, m - b], [m - a, b], [-a, b]] : m ? [[-a, -b], [a, -b], [a, m - b], [m - a, m - b], [m - a, b], [-a, b]] : [[-a, -b], [a, -b], [a, b], [-a, b]]; };
 /** Phòng nhỏ nhất chứa điểm, để phòng con được chọn trước phòng bao ngoài. */
 export const roomAt = (d, x, y) => d.rooms.filter(r => contains(r, x, y)).sort((a, b) => size2(a) - size2(b))[0];
 /** Mặt tường quay về phía điểm (x, y) của tường tự do và mặt ngoài của phòng con. */
@@ -241,20 +245,21 @@ const ghost = k => ['tham', 'den-tha', 'den-op', 'rem', 'o-dien', 'cong-tac', 't
 /** Vị trí tốt nhất khi kéo vật tới (x, y): áp lưng vào tường, khít cạnh nhau, vào góc. */
 export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) {
   if (free) return { x: Math.round(x), y: Math.round(y), rot: o.rot };
-  const dep = depth(o);
+  // Tủ âm tường: thân lùi vào tường, chỉ nẹp viền nổi ra ngoài.
+  const dep = depth(o) - 2 * sink(o);
   let best = null;
   const rc = roomAt(d, x, y);
   if (arm(o)) { const c = cornerSpot(d, o, x, y); if (c) return c; }
   if (wall) {
     for (const f of backs(d, x, y, rc)) {
       const px = x - f.w.a[0], py = y - f.w.a[1], s = px * f.w.u[0] + py * f.w.u[1], dist = px * f.w.n[0] + py * f.w.n[1];
-      if (s < 0 || s > f.w.len || dist < -f.r.thick / 2 || dist > dep / 2 + 350) continue;
+      if (s < 0 || s > f.w.len || dist < Math.min(-f.r.thick / 2, dep / 2 - 50) || dist > Math.max(dep / 2, 0) + 350) continue;
       const score = Math.abs(dist - dep / 2); if (!best || score < best.score) best = { score, w: f.w, s, r: f.r, holes: f.holes };
     }
     for (const r of d.rooms) for (const w of walls(r)) {
       if (w.arc) continue;
       const px = x - w.a[0], py = y - w.a[1], s = px * w.u[0] + py * w.u[1], dist = px * w.n[0] + py * w.n[1];
-      if (s < -150 || s > w.len + 150 || dist < -200 || dist > dep / 2 + 350) continue;
+      if (s < -150 || s > w.len + 150 || dist < Math.min(-200, dep / 2 - 200) || dist > Math.max(dep / 2, 0) + 350) continue;
       if (!contains(r, x, y) && dist > 0) continue;
       const score = Math.abs(dist - dep / 2) + (r === rc ? 0 : 200);
       if (!best || score < best.score) best = { score, w, s, r };
@@ -264,7 +269,7 @@ export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) 
     const { w, r } = best, rot = facing(w.n);
     const h = o.w / 2, cand = [h, w.len - h];
     const span = pts => { const c = pts.map(p => [(p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1], (p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1]]);
-      const lo = Math.min(...c.map(p => p[0])), hi = Math.max(...c.map(p => p[0])), n0 = Math.min(...c.map(p => p[1])), n1 = Math.max(...c.map(p => p[1])); return n0 > dep || n1 < 1 ? null : [lo, hi]; };
+      const lo = Math.min(...c.map(p => p[0])), hi = Math.max(...c.map(p => p[0])), n0 = Math.min(...c.map(p => p[1])), n1 = Math.max(...c.map(p => p[1])); return n0 > Math.max(dep, 20) || n1 < 1 ? null : [lo, hi]; };
     for (const q of d.objects) {
       if (q === o || q.id === o.id || ghost(q.kind) || q.kind === 'tham') continue;
       for (const pc of pieces(q)) { const e = span(pc); if (!e) continue; const [lo, hi] = e; cand.push(lo - h, hi + h); if (!zHit(q, o)) cand.push(lo + h, hi - h, (lo + hi) / 2); }
@@ -292,10 +297,27 @@ export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) 
 }
 
 /** Khoảng trống bên trái / phải (nhìn từ phía trước) tới tường hoặc vật kế bên. */
+// ------------------------------------------------------------- Tủ âm tường
+/** Phần thân tủ chìm vào tường, 0 nếu là tủ đặt nổi. Trang thiết kế cài hàm đọc cấu tạo tủ. */
+let sinkFn = () => 0;
+export const setSink = f => { sinkFn = f; };
+export const sink = o => sinkFn(o);
+/** Phòng chứa một vật; tủ âm tường tính theo mặt trước. */
+export const roomFor = (d, o) => (sink(o) ? roomAt(d, ...toPlan(o, 0, depth(o) / 2 + 30)) : roomAt(d, o.x, o.y));
+/** Các tủ có nẹp âm tường. */
+export const sunken = d => d.objects.filter(o => sink(o));
+/** Ô khoét trên một mặt tường cho tủ âm: chỉ những tủ có mặt trước ngang mặt tường đó. */
+export function niches(d, r, w, back = false) {
+  if (w.arc) return []; const n = back ? w.n.map(v => -v) : w.n, t = back ? w.thick : 0;
+  return sunken(d).flatMap(o => {
+    const f = [-Math.sin(rad(o.rot)), Math.cos(rad(o.rot))], p = toPlan(o, 0, sink(o) - depth(o) / 2), e = [p[0] - w.a[0], p[1] - w.a[1]], at = e[0] * w.u[0] + e[1] * w.u[1], off = e[0] * n[0] + e[1] * n[1] + t;
+    return f[0] * n[0] + f[1] * n[1] > 0.99 && Math.abs(off) < 25 && at > 0 && at < w.len ? [{ at: at - o.w / 2, w: o.w, sill: o.z, h: o.h, o, niche: true }] : [];
+  });
+}
 export function gaps(d, o) {
   const out = [Infinity, Infinity], dep = depth(o) / 2, w = o.w / 2, m = arm(o), front = m ? m - dep : dep;
-  const r = roomAt(d, o.x, o.y), ring = r ? poly(r) : [];
-  if (r) for (const lz of [-dep + 4, (front - dep) / 2, front - 4]) {
+  const r = roomFor(d, o), ring = r ? poly(r) : [];
+  if (r) for (const lz of sink(o) ? [front - 4] : [-dep + 4, (front - dep) / 2, front - 4]) {
     for (const [side, dir] of [[0, -1], [1, 1]]) for (const [i, a] of ring.entries()) {
       const p = toLocal(o, ...a), q = toLocal(o, ...ring[(i + 1) % ring.length]);
       if ((p[1] > lz) === (q[1] > lz)) continue;
@@ -373,7 +395,7 @@ const leans = (p, m, faceOnly) => {
 export const attached = (d, w) => hosts(d).some(q => q !== w && (q.a && ENDS.some(k => leans(q[k], { r: w, i: 0 })) || walls(q).some(v => ENDS.some(k => leans(w[k], { r: q, i: v.i })))));
 /** Đồ vật áp lưng vào mặt tường (tủ góc: cả hông trái), cùng những thứ đặt trên hay trong nó. */
 function backed(d, faces) {
-  const on = o => faces.some(f => { const e = sub([o.x, o.y], f.a), s = dot(e, f.u), k = dot(e, f.n), t = Math.abs(((o.rot - facing(f.n)) % 360 + 540) % 360 - 180); return s > -2 && s < f.len + 2 && (t < 0.5 && Math.abs(k - depth(o) / 2) <= 3 || arm(o) && Math.abs(t - 90) < 0.5 && Math.abs(k - o.w / 2) <= 3 && dot([Math.cos(rad(o.rot)), Math.sin(rad(o.rot))], f.n) > 0.9); });
+  const on = o => faces.some(f => { const e = sub([o.x, o.y], f.a), s = dot(e, f.u), k = dot(e, f.n), t = Math.abs(((o.rot - facing(f.n)) % 360 + 540) % 360 - 180); return s > -2 && s < f.len + 2 && (t < 0.5 && Math.abs(k - depth(o) / 2 + sink(o)) <= 3 || arm(o) && Math.abs(t - 90) < 0.5 && Math.abs(k - o.w / 2) <= 3 && dot([Math.cos(rad(o.rot)), Math.sin(rad(o.rot))], f.n) > 0.9); });
   const list = d.objects.filter(on);
   return [...list, ...d.objects.filter(q => !list.includes(q) && !ghost(q.kind) && list.some(o => isProduct(o) && pieces(o).some(c => inPoly(c, q.x, q.y))))];
 }

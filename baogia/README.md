@@ -51,7 +51,7 @@ Bấm chuột phải lên mặt bằng, mặt đứng hoặc hình 3D, menu hi�
 | Chuột phải vào | Chỉnh được |
 |---|---|
 | Cửa | Loại cửa, hướng mở, số cánh, rộng × cao × cách sàn, cỡ hay dùng, màu cánh, vị trí trên tường, nhân bản, đưa ra giữa tường |
-| Tủ, đồ gỗ | Mẫu của đúng khoang vừa bấm, kích thước, màu, đổi sang mẫu khác cùng loại, góc giao, kéo kín tường, xoay, nhân bản, nhìn gần, xem mặt đứng chi tiết |
+| Tủ, đồ gỗ | Kiểu cánh, tay nắm (của đúng cánh vừa bấm hoặc cả bộ), khoét lỗ và bo góc tấm ván, bo đầu tủ, bộ phong cách, mẫu của đúng khoang vừa bấm, kích thước, màu, đổi sang mẫu khác cùng loại, góc giao, kéo kín tường, xoay, nhân bản, nhìn gần, xem mặt đứng chi tiết |
 | Đồ trang trí | Kích thước, màu, xoay, đổi mẫu |
 | Tường | Thêm cửa ngay chỗ bấm, dài, dày, cao, khoảng thông thủy, uốn cong, thêm góc, màu tường, xem mặt đứng của tường |
 | Sàn phòng | Tên, cao trần, trần giật cấp, sàn, màu tường, thêm đồ vào chỗ vừa bấm, xem mặt đứng các tường |
@@ -130,6 +130,47 @@ Bấm đúp một tủ trên mặt bằng hoặc hình 3D, bảng thông số hi
 
 Tủ chưa chỉnh khoang vẫn khai nhanh theo số lượng như trước. Tủ cánh lùa và tủ góc liền khối có cách chia riêng.
 
+### Kiểu cánh, tay nắm, bộ phong cách
+
+Chuột phải vào một cánh → **Kiểu cánh** hoặc **Tay nắm**. Chọn phạm vi ở đầu bảng: **Cánh này**, **Cả ô**, **Cả khoang** hay **Cả tủ**, rồi bấm hình mẫu; hình 3D, mặt đứng, bảng cắt và giá đổi theo ngay.
+
+- **10 kiểu cánh**: phẳng, khung nổi (shaker), phào tân cổ điển, soi rãnh dọc, lam sóng, lá sách, khung kính, khung kính vòm, mây đan, dán gương.
+- **13 kiểu tay nắm**: thanh, núm tròn, thanh dài, tay nắm âm (chén lắp chìm), nhôm ốp mép, rãnh nhôm gola, khoét bán nguyệt, khoét máng ở mép, vát mép, lỗ tròn móc tay, lỗ bầu dục, nhấn mở, không tay nắm.
+- **Bộ phong cách**: 12 bộ (Tối giản, Bắc Âu, Japandi, Tân cổ điển, Đông Dương, Công nghiệp…) đổi kiểu cánh, tay nắm và màu trong một lần bấm.
+- Kiểu phay vào mặt cánh cần ván sơn hoặc hút PVC. Đang dùng ván phủ melamine, laminate, acrylic thì có cảnh báo lộ lõi.
+- Cánh quá nhỏ cho kính, mây (dưới 240 mm) tự về khung nổi và có báo.
+
+### Khoét lỗ, cắt cung, bo góc tấm ván
+
+Chuột phải vào tủ → **Khoét lỗ, bo góc tấm ván** (trỏ vào tấm nào thì mở đúng tấm đó). Cửa sổ hiện tấm ván nhìn thẳng, chọn nét rồi kéo tới chỗ cần hoặc gõ số.
+
+| Nét | Dùng cho |
+|---|---|
+| Lỗ tròn, lỗ chữ nhật, lỗ bầu dục | Luồn dây, ổ điện, lỗ thoát khí, lỗ móc tay |
+| Khoét cung ở mép | Bán nguyệt trên đợt, hõm ghế ngồi |
+| Khoét máng ở mép | Rãnh tay nắm, chừa ống nước |
+| Bo tròn góc, vát góc | Góc tủ hở, góc bàn |
+| Cong cả cạnh | Đợt cong, mặt bàn cong |
+
+- Vị trí đo từ đầu, giữa hoặc cuối cạnh, nên **tủ đổi kích thước thì nét khoét đi theo tấm**.
+- **Chép sang tấm cùng loại** để khoét đồng loạt mọi đợt. `Delete` xoá nét, `Ctrl+Z` hoàn tác.
+- Khoét trúng ốc cam, chốt hay bản lề thì bản vẽ sản xuất báo đỏ, không tự dời.
+- Nẹp dán theo cả đoạn cong. Nẹp dày khó uốn vào cung nhỏ: thử với máy của xưởng trước khi nhận bán kính dưới 100 mm.
+
+**Bo đầu tủ**: chuột phải → **Bo đầu tủ** → chọn đầu trái, đầu phải, bo tròn hay vát. Đầu tủ đang có cánh thì phần mềm thêm một khoang hở rộng tối đa 350 mm để bo. Cả đáy, nóc, đợt và len chân cong theo.
+
+### Tủ rượu, tủ âm tường, tủ góc chéo
+
+Thư viện có thêm 27 mẫu; mẫu nào cũng tính lại số cánh, số đợt, số ô theo kích thước đang nhập.
+
+- **Ô rượu**: trong bảng khoang, chọn **Ô vuông từng chai**, **Ô chéo chữ X** hoặc **Giá treo ly**. Ô vuông lọt lòng khoảng 100 mm cho chai 750 ml ([đường kính chai 70–89 mm](https://wineracks.com/pages/wine-bottle-dimensions-sizes)), giá sâu tối đa 320 mm. Kéo tủ rộng ra thì số ô tự tăng.
+- **Tủ âm tường**: mẫu “Tủ rượu âm tường”, “Hốc kệ trang trí âm tường”, hoặc bật **Tủ âm tường, có nẹp viền** cho tủ bất kỳ. Kéo vào tường là tủ chìm hẳn, chỉ nẹp viền nổi ra. Tường mỏng hơn tủ thì báo cần hốc sâu bao nhiêu. Phần mềm không kiểm tra kết cấu tường: đục tường chịu lực phải hỏi kỹ sư.
+- **Tủ góc**: chọn mặt bằng **chữ L** hoặc **cắt chéo 45°**. Có tủ áo góc chéo, tủ bếp treo góc chéo, tủ góc kính trưng bày, kệ góc bo tròn, kệ góc vát.
+
+### Màu và vật liệu
+
+47 màu chia bốn nhóm: vân gỗ, màu trơn, đá và bê tông, vải và kim loại. Vân do phần mềm tự vẽ, mô phỏng gần giống để khách hình dung, **không phải mã màu của hãng**; chốt màu bằng mẫu ván thật.
+
 ### Hai dãy tủ giao nhau ở góc
 
 Đặt hoặc kéo một tủ tới chạm tủ vuông góc với nó, phần mềm tự ghép góc:
@@ -161,6 +202,7 @@ Mở từ: trang vẽ → **⋯ → Bản vẽ sản xuất, lỗ khoan, tem**; 
 
 - **Tờ đầu mỗi tủ**: hình tách rời có đánh số, phụ kiện cho một chiếc, việc thợ phải làm tay, bảng tấm với khổ thành phẩm và **khổ cắt đã trừ nẹp**. Dãy nhiều thùng có hình cả dãy và hình từng thùng.
 - **Bản khoan từng tấm**: tọa độ tính từ góc trái dưới của tấm đã dán nẹp, cạnh nẹp vẽ đậm. Lỗ nét đứt nằm ở mặt sau hoặc cạnh tấm. Bảng bên cạnh ghi loại lỗ, đường kính, độ sâu, tọa độ.
+- **Tấm có khoét, bo, phay** vẽ đúng hình thật kèm khung khổ phôi, tọa độ nét khoét, vùng phay và độ sâu; cột Chi tiết trong bảng cắt và Excel ghi “phay CNC theo bản vẽ”.
 - **Số hiệu tấm** như `T3-05` (tủ 3, tấm 5) dùng chung cho bản vẽ, bảng cắt, sơ đồ cắt, tem và Excel. Tấm giống hệt nhau trong cùng một tủ dùng chung một số hiệu.
 - **Tem dán tấm**: 24 tem 70 × 37 mm mỗi tờ A4, mã QR chứa số hiệu, tên tấm và khổ cắt.
 - **Excel** có thêm tờ **Lỗ khoan**, mỗi dòng một lỗ.
@@ -246,6 +288,7 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 | Trần giật cấp, đèn LED | Chưa có đơn giá, phải nhập. Knauf nêu 150.000–280.000 đ/m² cho trần giật cấp ([Knauf](https://knauf.com/vi-VN/ung-dung/tran/tran-thach-cao/tran-thach-cao-giat-cap)) |
 | Ốc cam, chốt gỗ, vít 7×50, chốt đỡ đợt | **Ước lượng**, không tìm được giá niêm yết |
 | Laminate, Acrylic, Plywood, kính, phụ kiện khác, thuê ngoài | Ước lượng |
+| Phụ thu kiểu cánh, giá phay khoét CNC, tay nắm kiểu mới, MDF sơn, mây, gương, kính 5 mm | **Số tự đặt để chạy thử**, không tìm được nguồn dùng được. Sửa ở **Bảng giá → Kiểu cánh & phay** |
 | Nhân công, chi phí chung, hao hụt, lợi nhuận | Ước lượng; không tìm được nguồn công khai đáng tin, xưởng cần lấy từ số liệu của mình |
 
 ## Dùng chung nhiều máy
@@ -254,12 +297,13 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 
 ## Giới hạn hiện tại
 
-- Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Tủ góc vát chéo, góc không vuông, chi tiết cong khai báo từng chi tiết trong “Chi tiết ván”. Tủ góc chưa có mặt cắt trong khung Mặt đứng, chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
+- Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Góc phòng không vuông khai báo từng chi tiết trong “Chi tiết ván”. Cánh và hồi cong (uốn ván) chưa có: chỉ cắt cong trong mặt tấm phẳng. Cánh gập của tủ góc chữ L chỉ dùng tay nắm gắn mặt, chưa có kiểu kính, mây, gương. Tủ góc chưa có mặt cắt trong khung Mặt đứng, chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
 - Khoang góc khuất chưa có mâm xoay hay kệ kéo góc; thêm ở phụ kiện khác. Nẹp bù ở đầu tủ sát tường không tự thêm.
 - Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Mặt đứng tường cong vẽ theo dây cung, không trải phẳng. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
 - Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
 - Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
 - Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối.
+- Hình lắp ráp tách rời vẽ tấm cong thành hộp chữ nhật và không vẽ tấm đặt xiên (vách chéo ô rượu, cánh tủ góc chéo); có ghi tên các tấm đó.
 - Bản vẽ sản xuất chưa xuất DXF hay mã máy CNC. Máy khoan, máy CNC dùng tờ **Lỗ khoan** trong Excel thì phải tự nhập hoặc chuyển đổi.
 - Giá vốn tính theo % hao hụt. Công trình nhỏ mua chẵn tấm có thể tốn hơn; trang **Vật tư & cắt ván** hiện rõ khoản chênh này.
 
@@ -270,6 +314,8 @@ src/
 ├── money.rs       đọc/định dạng số, đọc số tiền bằng chữ
 ├── model.rs       cấu trúc dữ liệu
 ├── cabin.rs       chia khoang, ô, góc khuất và nẹp bù
+├── form.rs        biên dạng tấm: khoét, bo, cung, phần phay
+├── style.rs       kiểu cánh, tay nắm, ô rượu, mặt bằng tủ góc
 ├── calc.rs        bóc tách, giá vốn, đơn giá, tổng hợp
 ├── joinery.rs     hệ liên kết, lỗ khoan, rãnh, khổ cắt từng tấm
 ├── nesting.rs     xếp chi tiết lên tấm

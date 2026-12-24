@@ -3,7 +3,9 @@
 //! để vẽ bản khoan. Mọi vị trí lỗ tính bằng phần mười mm.
 
 use crate::calc::*;
+use crate::form::Form;
 use crate::model::*;
+use crate::style::DoorStyle;
 
 pub const CAM: &str = "lk-cam";
 pub const DOWEL: &str = "lk-chot";
@@ -154,6 +156,10 @@ pub struct Blank {
     pub holes: Vec<Hole>,
     pub slots: Vec<Slot>,
     pub qty: i64,
+    /// Bo góc, khoét và phần phay, trong hệ của hình vẽ; phay mặt cánh nằm ở mặt không vẽ nếu `under`.
+    pub form: Form,
+    pub under: bool,
+    pub style: DoorStyle,
 }
 
 impl Blank {
@@ -163,6 +169,7 @@ impl Blank {
         Part {
             name: self.name.clone(), board: self.board.clone(), l: self.size[0], w: self.size[1], qty: self.qty, edge: self.edge.clone(),
             edge_l: n(self.band[0], self.band[1]), edge_w: n(self.band[2], self.band[3]), front: self.front, notch: self.notch,
+            trim: self.form.edge_mm(self.band), cnc: self.form.cnc, style: self.style,
         }
     }
 }
@@ -211,7 +218,15 @@ const Y: usize = 1;
 const Z: usize = 2;
 
 fn slab(p: &Panel) -> Option<Slab> {
-    let (o, d) = p.frame()?;
+    if p.tilt.is_some() {
+        return None;
+    }
+    own_slab(p)
+}
+
+/// Hộp của tấm trong hệ trục trước khi đặt xiên.
+fn own_slab(p: &Panel) -> Option<Slab> {
+    let (o, d) = p.own_frame()?;
     let (_, l, w) = p.place?;
     let (l, w) = (l as usize, w as usize);
     Some(Slab { lo: o.map(|v| v * 10), hi: [0, 1, 2].map(|k| (o[k] + d[k]) * 10), l, w, t: 3 - l - w })
@@ -219,7 +234,7 @@ fn slab(p: &Panel) -> Option<Slab> {
 
 /// Các tấm ghép cứng với nhau. Cánh, đợt, len chân, hậu và đáy ngăn kéo có cách lắp riêng.
 fn framed(p: &Panel) -> bool {
-    ["Hồi tủ", "Đáy", "Nóc góc", "Giằng", "Vách ngang", "Vách ngăn", "Thành ngăn kéo", "Đầu", "Vai giường", "Đuôi giường", "Thanh đỡ", "Mặt bàn", "Chân hồi", "Yếm bàn"]
+    ["Hồi tủ", "Đáy", "Nóc góc", "Giằng", "Vách ngang", "Vách ngăn", "Đợt bo", "Nóc ô chai", "Thành ngăn kéo", "Đầu", "Vai giường", "Đuôi giường", "Thanh đỡ", "Mặt bàn", "Chân hồi", "Yếm bàn"]
         .iter().any(|n| p.name.starts_with(n)) && !p.name.starts_with("Đáy ngăn kéo")
 }
 
@@ -349,6 +364,13 @@ impl Shop<'_> {
             (p[ax], p[along], p[se.t]) = (sf.face(sign), s, se.mid(se.t));
             p
         };
+        // Vách có tấm ghép vào cả hai mặt cùng một cao độ: lệch hàng lỗ mặt này 16 mm để hai hàng không xuyên vào nhau.
+        let met = mains.iter().chain(&dowels).any(|s| {
+            let p = point(*s);
+            self.bores[f].iter().any(|h| h.joint > 0 && h.axis as usize == ax && h.at[ax] != p[ax] && (0..3).all(|k| k == ax || (h.at[k] - p[k]).abs() < 80))
+        });
+        let off = if met { 160 } else { 0 };
+        let (mains, dowels) = (mains.into_iter().map(|s| s + off).collect::<Vec<_>>(), dowels.into_iter().map(|s| s + off).collect::<Vec<_>>());
         let axis = Axis::ALL[ax];
         for s in mains {
             self.joint += 1;
@@ -474,7 +496,9 @@ impl Shop<'_> {
                 let steps: Vec<i64> = if extra { (1..=self.j.shelf_adj).flat_map(|k| [k * 320, -k * 320]).collect() } else { vec![0] };
                 for dy in steps {
                     let y = s.lo[Y] - 25 + dy;
-                    let holes = [s.hi[Z] - 170, s.lo[Z] + 370].map(|z| [end, y, z]);
+                    // Đợt bo góc thì chốt trước lùi vào tới chỗ cạnh còn thẳng.
+                    let front = s.lo[Z] + p.form.reach(sign < 0, [p.size[0] * 10, p.size[1] * 10]).max(600.min(s.hi[Z] - s.lo[Z]));
+                    let holes = [front - 170, s.lo[Z] + 370.min(front - s.lo[Z] - 400)].map(|z| [end, y, z]);
                     if extra {
                         // Nấc chỉnh không được rơi vào tấm ngang khác hay lỗ đã có.
                         let tight = self.shelves_at(c, sign).iter().any(|(o, a, b)| *o != i && y > a - 200 && y < b + 200);
@@ -504,7 +528,10 @@ impl Shop<'_> {
     /// Chén trên cánh, đế trên hồi. Bản lề nào rơi vào đợt hay lỗ khác thì tự dời.
     fn hinges(&mut self) {
         for i in 0..self.x.panels.len() {
-            let (p, Some(d)) = (&self.x.panels[i], self.slab[i]) else { continue };
+            let p = &self.x.panels[i];
+            let Some(d) = (if p.tilt.is_some() && p.role == Role::Front { own_slab(p) } else { self.slab[i] }) else { continue };
+            // Cánh trên mặt chéo: khoan chén như thường, còn đế thì theo dưỡng của bản lề góc.
+            self.slab[i] = Some(d);
             // Trục chạy dọc theo các bản lề, trục từ mép bản lề vào giữa cánh.
             let (run, edge, inward) = match p.motion {
                 Motion::Swing(_, left, _) if p.role == Role::Front => (Y, if left { d.lo[X] } else { d.hi[X] }, if left { 1 } else { -1 }),
@@ -517,12 +544,14 @@ impl Shop<'_> {
             };
             let across = X + Y - run;
             let post = (0..self.slab.len()).find(|c| {
-                *c != i && self.x.panels[*c].unit == p.unit && self.x.panels[*c].role == Role::Carcass && self.slab[*c].is_some_and(|v| {
+                *c != i && p.tilt.is_none() && self.x.panels[*c].unit == p.unit && self.x.panels[*c].role == Role::Carcass && self.slab[*c].is_some_and(|v| {
                     let (a, b) = v.overlap(&d, run);
                     v.t == across && v.hi[Z] == d.lo[Z] && v.lo[across] - 30 <= edge && edge <= v.hi[across] + 30 && b - a >= (d.hi[run] - d.lo[run]) * 8 / 10
                 })
             });
-            if post.is_none() {
+            if p.tilt.is_some() {
+                self.note("Cánh trên mặt chéo: dùng bản lề góc 45°, đế khoan theo dưỡng của hãng");
+            } else if post.is_none() {
                 self.note(format!("{}: phía bản lề không có hồi hay vách để bắt đế, cần thêm đố đứng", p.name));
             }
             let len = d.hi[run] - d.lo[run];
@@ -574,14 +603,26 @@ impl Shop<'_> {
     }
 
     fn handles(&mut self) {
+        for h in self.x.placed.iter().filter(|p| p.role == Role::Knob && p.tilt.is_none()) {
+            let c = [0, 1, 2].map(|k| h.o[k] * 10 + h.d[k] * 5);
+            let hit = (0..self.slab.len()).find(|i| self.x.panels[*i].role == Role::Front && self.x.panels[*i].motion == h.motion && self.slab[*i].is_some_and(|s| s.t == Z && s.hi[Z] == h.o[2] * 10 && s.lo[X] < c[X] && c[X] < s.hi[X] && s.lo[Y] < c[Y] && c[Y] < s.hi[Y]));
+            if let Some(i) = hit {
+                self.face(i, 1, c, 50, i64::MAX, Use::Handle, 0);
+            }
+        }
+        // Thanh 24 mm nhô ra là tay nắm bắt vít; loại dẹt là tay nắm âm, nhôm mép cánh.
+        let bar = |p: &&Placed| p.role == Role::Handle && (p.d.contains(&24) || p.d[2] == 6) && p.tilt.is_none();
+        if self.x.placed.iter().any(|p| p.role == Role::Handle && !p.d.contains(&24) && p.d[2] != 6) {
+            self.note("Thanh dài, tay nắm âm, nhôm mép cánh và gola: khoan, phay theo mẫu tay nắm thật");
+        }
         let cc = self.j.handle_cc * 10;
         if cc == 0 {
-            if self.x.placed.iter().any(|p| p.role == Role::Handle) {
+            if self.x.placed.iter().any(|p| bar(&p)) {
                 self.note("Tay nắm chưa khoan sẵn: nhập khoảng cách hai lỗ ở Bảng giá → Liên kết & khoan nếu dùng tay nắm bắt vít");
             }
             return;
         }
-        for h in self.x.placed.iter().filter(|p| p.role == Role::Handle) {
+        for h in self.x.placed.iter().filter(bar) {
             let c = [0, 1, 2].map(|k| h.o[k] * 10 + h.d[k] * 5);
             let run = if h.d[1] > h.d[0].max(h.d[2]) { Y } else if h.d[0] >= h.d[2] { X } else { Z };
             let hit = (0..self.slab.len()).find(|i| {
@@ -666,6 +707,10 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
         ("Vách đệm", "Vách đệm ngăn kéo bắt vít thẳng vào hồi hoặc vách bên cạnh"),
         ("Giát phản", "Giát phản thả lên khung, không khoan sẵn"),
         ("Mặt bàn", "Hai lớp mặt bàn dán keo, bắn vít từ mặt dưới, không khoan sẵn"),
+        ("Vách chéo", "Ô chéo đựng rượu: vát hai đầu vách theo góc ô, ngàm giữa cắt vuông rồi gọt theo góc chéo"),
+        ("Thanh ngang ô chai", "Lưới ô chai: cắm ngàm hai thanh vào nhau rồi đẩy cả lưới vào tủ, không cần khoan"),
+        ("Đợt bo", "Đợt ở đầu tủ bo: ghép cứng vào hồi và bắn vít từ hậu vào lưng đợt"),
+        ("Nẹp viền", "Nẹp viền tủ âm tường: chừa ô tường rộng và cao hơn tủ 10–20 mm, căn tủ xong mới bắt nẹp"),
         ("Vai giường", "Giường chịu lực lớn: thêm ke sắt góc và nẹp đỡ giát phản ngoài các liên kết này"),
     ] {
         if x.panels.iter().any(|p| p.name.starts_with(name)) {
@@ -676,6 +721,10 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
         s.note("Hậu ốp bắn vít hoặc ghim quanh mép, không khoan sẵn");
     }
 
+    let styles: std::collections::BTreeSet<&str> = x.panels.iter().filter(|p| p.style.milled()).map(|p| p.style.label()).collect();
+    if !styles.is_empty() {
+        s.note(format!("Cánh {}: phay theo hình mặt cánh trong bản vẽ, sơn hoặc hút phủ sau khi phay", styles.into_iter().map(str::to_lowercase).collect::<Vec<_>>().join(", ")));
+    }
     let count = |u: Use, f: &dyn Fn(&Bore) -> bool| s.bores.iter().flatten().filter(|b| b.usage == u && f(b)).count() as i64;
     let pins = x.panels.iter().filter(|p| p.name == "Đợt").count() as i64 * 4;
     // Mỗi chốt, mỗi vít có hai lỗ: một ở mặt, một ở cạnh.
@@ -683,7 +732,7 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
 
     let mut out = Drilled { hardware: hardware.into_iter().filter(|h| h.1 > 0).collect(), ..Drilled::default() };
     for (i, p) in x.panels.iter().enumerate() {
-        let b = blank(p, &s.names[i], s.slab[i], &s.bores[i], &s.slots[i], book);
+        let b = blank(p, &s.names[i], s.slab[i].or_else(|| own_slab(p)), &s.bores[i], &s.slots[i], book);
         let k = match out.blanks.iter_mut().position(|o| Blank { qty: b.qty, ..o.clone() } == b) {
             Some(k) => {
                 out.blanks[k].qty += b.qty;
@@ -691,7 +740,7 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
             }
             None => {
                 let k = out.blanks.len();
-                for c in clashes(&s.bores[i], &s.slots[i], s.slab[i]) {
+                for c in clashes(&s.bores[i], &s.slots[i], s.slab[i], &p.form) {
                     out.clashes.push((k, c));
                 }
                 out.blanks.push(b);
@@ -706,7 +755,7 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
 }
 
 /// Lỗ đụng nhau hoặc phạm ra ngoài tấm.
-fn clashes(bores: &[Bore], slots: &[Cut], slab: Option<Slab>) -> Vec<String> {
+fn clashes(bores: &[Bore], slots: &[Cut], slab: Option<Slab>, form: &Form) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut say = |s: String| if !out.contains(&s) { out.push(s) };
     let Some(s) = slab else { return out };
@@ -717,6 +766,11 @@ fn clashes(bores: &[Bore], slots: &[Cut], slab: Option<Slab>) -> Vec<String> {
         let h = a.hull();
         if (0..3).any(|k| h[k].0 < s.lo[k] || h[k].1 > s.hi[k]) {
             say(format!("lỗ {} phạm ra mép tấm", a.usage.label().to_lowercase()));
+        }
+        let end = { let mut e = a.at; e[a.axis as usize] += a.sign * a.depth; e };
+        let on = |p: [i64; 3]| [p[s.l] - s.lo[s.l], p[s.w] - s.lo[s.w]];
+        if form.hits([s.hi[s.l] - s.lo[s.l], s.hi[s.w] - s.lo[s.w]], on(a.at), on(end), a.dia / 2) {
+            say(format!("lỗ {} rơi vào phần khoét của tấm", a.usage.label().to_lowercase()));
         }
         if !a.through && a.axis as usize == s.t && s.hi[s.t] - s.lo[s.t] - a.depth < 20 {
             say(format!("lỗ {} sâu gần thủng tấm dày {} mm", a.usage.label().to_lowercase(), (s.hi[s.t] - s.lo[s.t]) / 10));
@@ -737,6 +791,7 @@ fn blank(p: &Panel, name: &str, slab: Option<Slab>, bores: &[Bore], slots: &[Cut
     let mut b = Blank {
         name: name.into(), board: p.board.clone(), edge: if raw.contains(&true) || p.notch != [0, 0] { p.edge.clone() } else { String::new() }, front: p.role == Role::Front,
         size: p.size, cut: [p.size[0] * 10 - less(raw[2], raw[3]), p.size[1] * 10 - less(raw[0], raw[1])], band: raw, notch: p.notch, notch_at: [true, true], holes: vec![], slots: vec![], qty: p.qty,
+        form: p.form.flip(false, false, [p.size[0] * 10, p.size[1] * 10]), under: false, style: p.style,
     };
     let Some(s) = slab else { return b };
     let score = |sign: i64| bores.iter().filter(|h| h.axis as usize == s.t && h.sign == -sign).count() + 3 * slots.iter().filter(|g| g.1 == sign).count();
@@ -752,6 +807,8 @@ fn blank(p: &Panel, name: &str, slab: Option<Slab>, bores: &[Bore], slots: &[Cut
         let (u, v) = (at[s.l] - s.lo[s.l], at[s.w] - s.lo[s.w]);
         (if fx > 0 { u } else { len - u }, if fy > 0 { v } else { wid - v })
     };
+    b.form = p.form.flip(fx < 0, fy < 0, [len, wid]);
+    b.under = !p.form.mills.is_empty() && main < 0;
     if fy < 0 {
         b.band.swap(0, 1);
     }
@@ -778,6 +835,7 @@ fn blank(p: &Panel, name: &str, slab: Option<Slab>, bores: &[Bore], slots: &[Cut
     // Tấm nẹp đều bốn cạnh xoay nửa vòng vẫn là nó: chọn một chiều để hai cánh đối xứng dùng chung bản vẽ.
     if b.band[0] == b.band[1] && b.band[2] == b.band[3] && p.notch == [0, 0] {
         let mut t = b.clone();
+        t.form = b.form.flip(true, true, [len, wid]);
         for h in &mut t.holes {
             (h.x, h.y) = (len - h.x, wid - h.y);
             h.side = match h.side { Side::Left => Side::Right, Side::Right => Side::Left, Side::Bottom => Side::Upper, Side::Upper => Side::Bottom, k => k };
@@ -788,7 +846,7 @@ fn blank(p: &Panel, name: &str, slab: Option<Slab>, bores: &[Bore], slots: &[Cut
         }
         t.holes.sort();
         t.slots.sort();
-        if (&t.holes, &t.slots) < (&b.holes, &b.slots) {
+        if (&t.holes, &t.slots, &t.form.outline, &t.form.holes, &t.form.mills) < (&b.holes, &b.slots, &b.form.outline, &b.form.holes, &b.form.mills) {
             b = t;
         }
     }

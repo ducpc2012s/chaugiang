@@ -27,7 +27,7 @@ fn sound(x: &Exploded, r: &Drilled, book: &PriceBook, who: &str) {
     let mut joints: std::collections::BTreeMap<usize, Vec<(usize, &Bore)>> = Default::default();
     for (i, list) in r.bores.iter().enumerate() {
         for b in list {
-            let (o, d) = x.panels[i].frame().unwrap();
+            let (o, d) = x.panels[i].own_frame().unwrap();
             // Miệng lỗ nằm trên mặt tấm, đáy lỗ không lọt ra ngoài.
             for k in 0..3 {
                 let (lo, hi) = (o[k] * 10, (o[k] + d[k]) * 10);

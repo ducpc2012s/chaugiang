@@ -123,6 +123,9 @@ async fn asset(Path(file): Path<String>) -> Response {
         "early.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/early.js")),
         "design.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/design.js")),
         "cabin.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/cabin.js")),
+        "craft.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/craft.js")),
+        "panel.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/panel.js")),
+        "texture.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/texture.js")),
         "menu.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/menu.js")),
         "drawing.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/drawing.js")),
         "elevation.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/elevation.js")),
@@ -404,7 +407,7 @@ async fn library_page(State(app): S, Query(g): Query<Group>) -> Res<Html> {
 }
 
 fn tab(s: &str) -> &str {
-    if ["van", "nep", "phu-kien", "dinh-muc", "lien-ket"].contains(&s) { s } else { "san-pham" }
+    if ["van", "nep", "phu-kien", "dinh-muc", "kieu-canh", "lien-ket"].contains(&s) { s } else { "san-pham" }
 }
 
 async fn library_edit(State(app): S, Query(g): Query<Group>, Form(e): Form<Edit>) -> Res<Html> {

@@ -1,6 +1,6 @@
 //! Xuất Excel. Thành tiền và tổng cộng là công thức sống để khách/kế toán kiểm tra được.
 
-use crate::{calc::*, joinery::Side, model::*, money::*, production::*, web::roman};
+use crate::{calc::*, joinery::Side, model::*, money::*, production::*, style::DoorStyle, web::roman};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use rust_xlsxwriter::*;
 
@@ -209,7 +209,7 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
             ws.write_with_format(row, 1, &x.code, &cell)?;
             ws.write_with_format(row, 2, &x.item, &cell)?;
             let note = if banded && x.part.notch != [0, 0] { ", dán nẹp 2 cạnh khoét" } else { "" };
-            ws.write_with_format(row, 3, format!("{}{note}", x.part.name), &cell)?;
+            ws.write_with_format(row, 3, format!("{}{note}{}", x.part.name, if x.part.cnc > 0 || x.part.style != DoorStyle::Flat { ", phay CNC theo bản vẽ" } else { "" }), &cell)?;
             for (c, v) in [(4, x.part.l), (5, x.part.w), (8, x.part.qty), (9, if banded { x.part.edge_l } else { 0 }), (10, if banded { x.part.edge_w } else { 0 })] {
                 ws.write_with_format(row, c, v as f64, &num)?;
             }

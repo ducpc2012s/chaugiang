@@ -1,5 +1,5 @@
 use super::ui::*;
-use crate::{calc::m2, model::*, money::*, production::*};
+use crate::{calc::m2, model::*, money::*, production::*, style::DoorStyle};
 use maud::{Html, html};
 use rust_decimal::Decimal;
 
@@ -82,7 +82,7 @@ fn board(b: &BoardPlan) -> Html {
             div.scroll { table.rows.tight {
                 thead { tr { th { "Mã" } th { "Hạng mục" } th { "Chi tiết" } th.r { "Thành phẩm" } th.r { "Cắt dài (vân)" } th.r { "Cắt rộng" } th.r { "SL" } th { "Dán cạnh" } } }
                 tbody { @for r in b.rows.iter() { tr {
-                    td.ma { (r.code) } td { (r.item) } td { (r.part.name) }
+                    td.ma { (r.code) } td { (r.item) } td { (r.part.name) @if r.part.cnc > 0 || r.part.style != DoorStyle::Flat { small { " · phay CNC theo bản vẽ" } } }
                     td.r { (r.part.l) "×" (r.part.w) } td.r { b { (mm10(r.cut[0])) } } td.r { b { (mm10(r.cut[1])) } } td.r { (r.part.qty) }
                     td { @if b.board.by_area { "—" } @else { (r.part.edge_note()) } }
                 } } }

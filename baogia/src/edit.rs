@@ -1,7 +1,7 @@
 //! Các thao tác sửa báo giá / bảng giá. Giao diện chỉ gửi "ô nào, giá trị gì";
 //! mọi kiểm tra và tính toán đều nằm ở đây và trong `calc`.
 
-use crate::{cabin::{Cabin, Zone}, calc::{self, LIFT}, model::*, money::*};
+use crate::{cabin::{Cabin, Zone}, calc::{self, LIFT}, form::Cut, model::*, money::*, style::*};
 use rust_decimal::Decimal;
 
 type Res<T = ()> = Result<T, String>;
@@ -71,6 +71,15 @@ fn tenths(v: &str, min: i64, max: i64) -> Res<i64> {
     if n < min * 10 { Err(format!("Nhập từ {min} đến {max} mm")) } else { Ok(n) }
 }
 
+/// Giá phay khoét CNC và phụ thu theo kiểu cánh.
+pub fn set_craft(c: &mut Craft, k: &str, v: &str) -> Res {
+    match k {
+        "cnc" => c.cnc_per_m = parse_money(v)?,
+        _ => { c.doors.insert(DoorStyle::from_code(k)?.code().to_string(), parse_money(v)?); }
+    }
+    Ok(())
+}
+
 /// Quy cách liên kết và khoan.
 pub fn set_join(j: &mut Joinery, k: &str, v: &str) -> Res {
     match k {
@@ -138,6 +147,7 @@ pub fn set_quote(q: &mut Quote, k: &str, v: &str) -> Res {
         ["vat"] => q.vat = if v == "khong" { None } else { Some(parse_dec(v, 100)?) },
         ["rate", f] => set_rate(&mut q.book.rates, f, v)?,
         ["join", f] => set_join(&mut q.book.join, f, v)?,
+        ["craft", f] => set_craft(&mut q.book.craft, f, v)?,
         ["pay", i, f] => set_payment(&mut q.payments, i, f, v)?,
         ["sec", id, "name"] => find_section(q, id)?.name = text(v, 200),
         ["item", id, f] => {
@@ -255,6 +265,25 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
         "end_panels" => s.end_panels = parse_int(v, 0, 10)?,
         "top_rails" => s.top_rails = flag(v),
         "band_all" => s.band_all = flag(v),
+        // Chọn cho cả tủ thì bỏ kiểu riêng của từng ô, từng cánh, giống trang thiết kế.
+        "style" => {
+            s.style = DoorStyle::from_code(v)?;
+            s.leaves.iter_mut().for_each(|l| l.style = None);
+            for z in s.cabins.iter_mut().flat_map(|c| c.zones.iter_mut().chain(&mut c.up)) {
+                z.style = None;
+                z.leaves.iter_mut().for_each(|l| l.style = None);
+            }
+        }
+        "pull" => {
+            s.pull = Pull::from_code(v)?;
+            s.leaves.iter_mut().for_each(|l| l.pull = None);
+            for z in s.cabins.iter_mut().flat_map(|c| c.zones.iter_mut().chain(&mut c.up)) {
+                z.pull = None;
+                z.leaves.iter_mut().for_each(|l| l.pull = None);
+            }
+        }
+        "plan" => s.plan = CornerPlan::from_code(v)?,
+        "recess" => s.recess = parse_int(v, 0, 300)?,
         _ => return Err(unknown(f)),
     }
     Ok(())
@@ -264,13 +293,23 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
 pub fn check_spec(s: &Spec) -> Res {
     let zone = |z: &Zone| (0..=MAX_MM).contains(&z.h) && (0..=12).contains(&z.n) && (0..=2).contains(&z.side) && (0..=30).contains(&z.shelves) && (0..=12).contains(&z.inner);
     let cabin = |c: &Cabin| (0..=MAX_MM).contains(&c.w) && c.zones.len() <= 12 && c.up.len() <= 12 && c.zones.iter().chain(&c.up).all(zone);
+    // Nét khoét và kiểu riêng từng cánh.
+    let cut = |c: &Cut| {
+        let mm = -MAX_MM..=MAX_MM;
+        c.on.len() <= 120 && c.at <= 3 && c.from.iter().all(|v| (-1..=1).contains(v)) && c.pos.iter().all(|v| mm.contains(v)) && [c.a, c.b, c.r].iter().all(|v| (0..=MAX_MM).contains(v))
+    };
+    let cuts = |v: &Vec<Cut>| v.len() <= 200 && v.iter().all(cut);
+    let zones = || s.cabins.iter().flat_map(|c| c.zones.iter().chain(&c.up));
+    if !cuts(&s.cuts) || !s.cabins.iter().all(|c| cuts(&c.cuts) && c.tip.side <= 2 && (0..=MAX_MM).contains(&c.tip.r)) || !zones().all(|z| cuts(&z.cuts) && z.leaves.len() <= 12 && (0..=MAX_MM).contains(&z.rack_h)) || s.leaves.len() > 12 {
+        return Err("Nét khoét hoặc kiểu cánh có con số vượt giới hạn cho phép".into());
+    }
     if s.cabins.len() > 60 || !s.cabins.iter().all(cabin) || !s.ends.iter().all(|e| (0..=5_000).contains(&e.blind) && (0..=1_000).contains(&e.filler)) {
         return Err("Khoang tủ có con số vượt giới hạn cho phép (tối đa 60 khoang, mỗi khoang 12 ô)".into());
     }
     let ok = [
         (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
         (s.plinth, 500), (s.upper_h, MAX_MM), (s.end_panels, 10), (s.drawers_per_module - 1, 11),
-        (s.sliding, 12), (s.arm, MAX_MM),
+        (s.sliding, 12), (s.arm, MAX_MM), (s.recess, 300),
     ].iter().all(|(v, max)| (0..=*max).contains(v));
     let parts = s.parts.len() <= 200 && s.parts.iter().all(|p| (0..=MAX_MM).contains(&p.l) && (0..=MAX_MM).contains(&p.w) && (0..=500).contains(&p.qty) && (0..=2).contains(&p.edge_l) && (0..=2).contains(&p.edge_w));
     let extras = s.extras.len() <= 100 && s.extras.iter().all(|e| (0..=1_000).contains(&e.qty));
@@ -292,7 +331,10 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
     match s.shape {
         Shape::Box | Shape::Corner => {
             out.extend(b(&s.carcass).map(|n| format!("Thùng: {n}")));
-            out.extend(b(&s.front).map(|n| format!("{}: {n}", if s.slides() { "Cánh lùa" } else { "Cánh" })));
+            let looks: Vec<(DoorStyle, Pull)> = s.looks();
+            let kinds: Vec<String> = DoorStyle::ALL.iter().filter(|k| **k != DoorStyle::Flat && looks.iter().any(|l| l.0 == **k)).map(|k| k.label().to_lowercase()).collect();
+            let kinds = if kinds.is_empty() { String::new() } else { format!(" ({})", kinds.join(", ")) };
+            out.extend(b(&s.front).map(|n| format!("{}{kinds}: {n}", if s.slides() { "Cánh lùa" } else { "Cánh" })));
             out.extend(s.other_fronts().into_iter().filter_map(&b).map(|n| format!("Ô riêng: {n}")));
             out.extend(b(&s.back).map(|n| format!("Hậu: {n}")));
         }
@@ -314,7 +356,15 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
             } else {
                 out.extend(h(&s.hinge));
             }
-            out.extend(h(&s.handle));
+            // Tay nắm ghi theo đúng kiểu đang dùng.
+            let looks = s.looks();
+            for k in Pull::ALL.iter().filter(|k| looks.iter().any(|l| l.1 == **k)) {
+                out.extend(match k.hardware() {
+                    _ if *k == Pull::Bar => h(&s.handle),
+                    Some((id, _)) => h(id).or_else(|| h(&s.handle)),
+                    None => Some(k.label().to_string()),
+                });
+            }
         }
         if s.has_lift() {
             out.extend(h(LIFT));
@@ -499,6 +549,7 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
     match k.split('.').collect::<Vec<_>>().as_slice() {
         ["rate", f] => set_rate(&mut l.book.rates, f, v)?,
         ["join", f] => set_join(&mut l.book.join, f, v)?,
+        ["craft", f] => set_craft(&mut l.book.craft, f, v)?,
         ["board", id, f] => {
             let b = l.book.boards.iter_mut().find(|b| b.id == *id).ok_or_else(gone)?;
             match *f {

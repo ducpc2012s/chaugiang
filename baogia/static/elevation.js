@@ -1,5 +1,5 @@
 // Khung "Mặt đứng": xem từng bức tường, bản vẽ chi tiết từng món, và in ra giấy đúng tỉ lệ.
-import { walls, bounds, poly, roomAt, fmt, isProduct, depth } from './geom.js';
+import { walls, bounds, poly, roomAt, roomFor, fmt, isProduct, depth } from './geom.js';
 import { el, wallScene, wallMarks, wallPad, drawWall, detailOf, drawFig, figSize, paperScale, PX } from './drawing.js';
 import { FIXED } from './view3d.js';
 
@@ -29,7 +29,7 @@ export function elevations(x) {
   }
   /** Tường mà một món áp vào: món phải hiện ở mặt đứng của tường đó, ưu tiên tường sau lưng. */
   function wallOf(o) {
-    const r = roomAt(S.d, o.x, o.y), q = rooms().find(v => (r ? v.id === r.id : !v.id)); if (!q) return null; const a = o.rot * Math.PI / 180, fwd = [-Math.sin(a), Math.cos(a)];
+    const r = roomFor(S.d, o), q = rooms().find(v => (r ? v.id === r.id : !v.id)); if (!q) return null; const a = o.rot * Math.PI / 180, fwd = [-Math.sin(a), Math.cos(a)];
     const l = faces(q).map(f => { const s = scene(f), it = s.items.find(i => i.o === o); return it && { f, k: (s.f.N[0] * fwd[0] + s.f.N[1] * fwd[1] > 0.9 ? 0 : 1000) + Math.abs(it.t0) }; }).filter(Boolean).sort((m, n) => m.k - n.k); return l[0] ? { room: q.id, key: l[0].f.key } : { room: q.id, key: null };
   }
 
@@ -46,7 +46,7 @@ export function elevations(x) {
     const s = spec(o), b = boxy(o), one = (t, v) => v && h('div', {}, h('dt', {}, t), h('dd', {}, v)), mat = c => x.board(c), by = o && x.byParts(o);
     return h('dl.md-so', {}, one('Kích thước', `${fmt(o.w)} × ${fmt(depth(o))} × ${fmt(o.h)} mm`), one('Đáy cách sàn', o.z > 0 && `${fmt(o.z)} mm`), by && [one('Ván thùng', mat(s.carcass)), one('Ván cánh', mat(s.front)), b && one('Ván hậu', mat(s.back))], x.byParts(o) && s.front && one('Màu cánh', x.finish(o.color)), b && one('Màu thùng', x.finish(o.color2 || 'trang')), b && [one('Bản lề', !s.sliding && x.hardware(s.hinge)), one('Ray ngăn kéo', x.hardware(s.slide)), one('Tay nắm', x.hardware(s.handle)), one('Phào chân', s.plinth > 0 && `${fmt(s.plinth)} mm`)], !isProduct(o) && !x.points.has(o.kind) && one('Màu', x.finish(o.color)), one('Mặt đá', o.stone && 'dày 40 mm'));
   }
-  const goods = () => { const by = new Map(); for (const o of S.d.objects) { if (!isProduct(o)) continue; const r = roomAt(S.d, o.x, o.y), k = r ? r.name || 'Phòng' : 'Ngoài phòng'; if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by]; };
+  const goods = () => { const by = new Map(); for (const o of S.d.objects) { if (!isProduct(o)) continue; const r = roomFor(S.d, o), k = r ? r.name || 'Phòng' : 'Ngoài phòng'; if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by]; };
 
   // ---- Dựng khung
   const seg = (list, label) => h('div.tk-seg', { role: 'group', 'aria-label': label }, list.map(([t, on, fn]) => h('button' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(on), onclick: fn }, t)));
@@ -85,7 +85,7 @@ export function elevations(x) {
     if (!o) { none('Chưa có món nội thất nào trong bản vẽ.'); return; }
     if (!S.shape(o).prims) { none('Đang dựng hình…'); return; }
     const q = detail(o), W = Math.max(280, body.clientWidth - 28), H = body.clientWidth < 700 ? 1e9 : Math.max(320, body.clientHeight - 116); let lo = 0.01, hi = 0.6; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (stack(q, m, W) <= H) lo = m; else hi = m; }
-    body.replaceChildren(h('div.md-ten', {}, h('h3', {}, x.name(o)), h('small', {}, roomAt(S.d, o.x, o.y)?.name || '')), h('div.md-bo', {}, figures(q, lo * zoom, 11, true)), h('div.md-duoi', {}, facts(o)), h('small.md-chu', {}, q.d.rooms.length ? 'Số ghi trong lòng tủ là rộng × cao lọt lòng. ' : '', q.many ? 'Bấm một khoang để dời vết cắt A–A tới khoang đó, chuột phải để đổi cấu tạo. ' : '', 'Nét đứt trên cánh chụm về phía tay nắm. Số đo mm.'));
+    body.replaceChildren(h('div.md-ten', {}, h('h3', {}, x.name(o)), h('small', {}, roomFor(S.d, o)?.name || '')), h('div.md-bo', {}, figures(q, lo * zoom, 11, true)), h('div.md-duoi', {}, facts(o)), h('small.md-chu', {}, q.d.rooms.length ? 'Số ghi trong lòng tủ là rộng × cao lọt lòng. ' : '', q.many ? 'Bấm một khoang để dời vết cắt A–A tới khoang đó, chuột phải để đổi cấu tạo. ' : '', 'Nét đứt trên cánh chụm về phía tay nắm. Số đo mm.'));
   }
 
   // ---- Bấm chọn
@@ -131,12 +131,12 @@ export function elevations(x) {
   }
   const wallPages = q => faces(q).filter(f => { const s = scene(f); return s.items.length || s.open.length; }).map(f => wallPage(q, f));
   function itemPages(list) {
-    const same = new Map(); for (const o of list) { if (!isProduct(o)) continue; const k = JSON.stringify([x.name(o), o.w, o.d, o.h, o.color, o.color2, o.stone, x.spec(o)]), r = roomAt(S.d, o.x, o.y)?.name; if (!same.has(k)) same.set(k, { o, n: 0, at: new Set() }); const q = same.get(k); q.n++; if (r) q.at.add(r); }
+    const same = new Map(); for (const o of list) { if (!isProduct(o)) continue; const k = JSON.stringify([x.name(o), o.w, o.d, o.h, o.color, o.color2, o.stone, x.spec(o)]), r = roomFor(S.d, o)?.name; if (!same.has(k)) same.set(k, { o, n: 0, at: new Set() }); const q = same.get(k); q.n++; if (r) q.at.add(r); }
     return [...same.values()].map(q => itemPage(q.o, q.n, [...q.at].join(', ')));
   }
   function printMenu(at) {
-    const c = current(), o = S.d.objects.find(q => q.id === obj), inRoom = r => S.d.objects.filter(q => (roomAt(S.d, q.x, q.y) || null) === r);
-    x.under(at, () => [mode === 'tu' && o ? menu.item(icon('front'), 'In món đang xem', () => x.print(() => [itemPage(o, 1, roomAt(S.d, o.x, o.y)?.name)])) : c?.f && menu.item(icon('wall'), 'In tường đang xem', () => x.print(() => [wallPage(c.q, c.f)])),
+    const c = current(), o = S.d.objects.find(q => q.id === obj), inRoom = r => S.d.objects.filter(q => (roomFor(S.d, q) || null) === r);
+    x.under(at, () => [mode === 'tu' && o ? menu.item(icon('front'), 'In món đang xem', () => x.print(() => [itemPage(o, 1, roomFor(S.d, o)?.name)])) : c?.f && menu.item(icon('wall'), 'In tường đang xem', () => x.print(() => [wallPage(c.q, c.f)])),
       c?.q && menu.item(icon('home'), `In cả ${c.q.name}`, () => x.print(() => [...wallPages(c.q), ...itemPages(inRoom(c.q.r))])), menu.item(icon('print'), 'In trọn bộ công trình', () => x.print(allPages))], 'In mặt đứng');
   }
   const allPages = () => [...rooms().flatMap(wallPages), ...itemPages(S.d.objects)];

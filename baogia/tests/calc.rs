@@ -276,6 +276,26 @@ fn nesting_worst_case_time() {
     assert!(t.elapsed().as_secs() < 30);
 }
 
+/// Hộp bao của tấm, kể cả tấm đặt xiên (quay bốn góc quanh trục của nó).
+fn turned(p: &baogia::calc::Placed) -> baogia::calc::Placed {
+    let mut p = p.clone();
+    if let Some(t) = p.tilt.take() {
+        let k: Vec<usize> = (0..3).filter(|k| *k != t.axis as usize).collect();
+        let (s, c) = (t.deg as f64 / 100.0).to_radians().sin_cos();
+        // Trục Y: thuận theo trục nghĩa là từ z sang x.
+        let s = if t.axis == Axis::Y { -s } else { s };
+        let pts = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(i, j)| {
+            let (a, b) = ((p.o[k[0]] + i * p.d[k[0]] - t.at[0]) as f64, (p.o[k[1]] + j * p.d[k[1]] - t.at[1]) as f64);
+            [t.at[0] as f64 + a * c - b * s, t.at[1] as f64 + a * s + b * c]
+        });
+        for n in 0..2 {
+            let (lo, hi) = pts.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q[n]), h.max(q[n])));
+            (p.o[k[n]], p.d[k[n]]) = (lo.ceil() as i64, (hi.floor() - lo.ceil()) as i64);
+        }
+    }
+    p
+}
+
 /// Hình 3D dựng từ chính bảng cắt: từng tấm trong hình phải đúng một tấm trong
 /// danh sách, và nằm gọn trong kích thước bao của tủ.
 #[test]
@@ -322,11 +342,13 @@ fn drawing_and_cut_list_are_the_same_boards() {
         drawn.sort();
         assert_eq!(cut, drawn, "{} {w}×{d}×{h}", p.name);
         let side = s.end_panels * 20;
-        for b in x.placed.iter().filter(|p| !p.board.is_empty()) {
+        for b in x.placed.iter().filter(|p| !p.board.is_empty()).map(turned) {
             // Thùng 1 khoang không cánh vẫn đủ sâu; tủ ngăn kéo sâu 420 trở lên luôn chứa được ray 250.
             let out = if s.shape == Shape::Corner { side } else { 0 };
-            assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= 0 && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20) + out, "{} {b:?} ngoài {w}×{d}×{h}", p.name);
-            if b.o[1] + b.d[1] > h {
+            // Nẹp viền tủ âm tường phủ ra ngoài miệng hốc.
+            let (side, g) = (side.max(s.recess), s.recess);
+            assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= -g && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20) + out, "{} {b:?} ngoài {w}×{d}×{h}", p.name);
+            if b.o[1] + b.d[1] > h + g {
                 assert!(x.warnings.iter().any(|w| w.contains("không đủ chỗ")), "{} {b:?} cao hơn {h}", p.name);
             }
         }
