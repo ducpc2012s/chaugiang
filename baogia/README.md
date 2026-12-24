@@ -50,8 +50,17 @@ Vào tab **Thiết kế 3D → Mở căn hộ mẫu** để xem thử, hoặc **
 | Đo vòng quanh phòng | Có sổ khảo sát: gõ dài từng tường rồi bấm mũi tên chỉ hướng. Lệch nhỏ (1% chu vi, tối đa 150 mm) được chia đều; lệch lớn thì báo hở bao nhiêu để đo lại |
 | Kéo khung, Vẽ từng góc | Phác nhanh, sau đó bấm vào số đo của tường để gõ số đúng |
 | Vẽ tường tự do | Vách ngăn, tường lửng, đoạn tường lẻ: bấm từng điểm, **không cần khép kín**, dừng lúc nào cũng được. Bấm lại điểm đầu thì vòng tường tự thành phòng |
+| Vẽ tường cong | Bấm hai đầu tường, rê chuột để uốn rồi bấm lần ba, hoặc gõ bán kính rồi `Enter`. Khi đang vẽ có thể đổi qua lại **Thẳng / Cong**, nên một vòng tường có thể gồm cả hai |
 
 Khi vẽ, điểm **tự bắt** vào góc (ô vuông), trung điểm (tam giác), giao điểm hoặc chỗ chạm tường (dấu chéo), cạnh tường (vòng tròn), và canh thẳng hàng với các góc khác. Tắt, bật bằng nút nam châm hoặc `F3`; giữ `Shift` để đi tự do. Muốn đúng số đo thì gõ chiều dài ngay khi đang vẽ, rồi `Enter` hoặc bấm về hướng muốn đi.
+
+**Dời tường mà hình không méo.** Bấm chọn bức tường rồi kéo thân tường: tường chỉ tịnh tiến song song, các tường nối vào tự dài ra hoặc ngắn lại và giữ nguyên hướng, dù tay rung. Tường ngăn hai phòng đi cùng cả hai phòng; tủ áp lưng vào tường đi theo tường. Phím mũi tên nhích 10 mm, `Shift` 100 mm, `Alt` 1 mm. Kéo chấm tròn ở góc cũng giữ nguyên các góc; muốn tường xiên thì tắt nút **Giữ góc** trên thanh công cụ hoặc giữ `Alt` khi kéo.
+
+**Số đo thông thủy (DIM).** Mỗi vách tự do và bức tường đang chọn luôn có số đo màu xanh từ mặt tường tới mặt tường đối diện ở cả hai phía, kể cả khi đang kéo. Bấm vào số, gõ kích thước cần có: bức tường tô cam tự dời tới đúng vị trí. Số màu nâu là chiều dài tường, cũng bấm để sửa được.
+
+**Bề dày tường.** Bấm chọn tường rồi bấm nhãn cam **Dày …** trên bản vẽ, hoặc chọn 70, 100, 110, 150, 200, 220 ở khung bên phải. Mỗi tường của phòng có thể dày khác nhau. Với tường phòng, mặt trong của phòng đang chọn đứng yên, bề dày nở về phía bên kia; với vách tự do, bề dày nở đều hai bên.
+
+**Uốn cong tường có sẵn**: chọn tường → **Uốn cong tường này**, rồi kéo chấm giữa cung hoặc gõ bán kính, độ vồng. Diện tích sàn, trần, sơn, len chân tường tính theo cung thật. Tường đang có cửa thì phải bỏ cửa trước khi uốn.
 
 **Phòng trong phòng** (nhà vệ sinh, kho, phòng thay đồ): kéo khung ngay bên trong phòng lớn. Diện tích phòng lớn tự trừ phòng con và bề dày tường của nó; dời phòng lớn thì mọi thứ bên trong đi theo. Tường tự do cũng trừ chân tường khỏi sàn, cộng hai mặt vào sơn và len chân tường, và nhận được cửa.
 
@@ -155,7 +164,7 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 ## Giới hạn hiện tại
 
 - Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Tủ góc vát chéo, góc không vuông, chi tiết cong khai báo từng chi tiết trong “Chi tiết ván”. Tủ góc chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
-- Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, tường cong, cầu thang, nhiều tầng trong một bản vẽ. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
+- Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
 - Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
 - Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
 - Sơ đồ cắt dùng đường cắt suốt và là lời giải tốt, không phải lời giải tối ưu tuyệt đối; chưa xuất file cho máy CNC.

@@ -246,7 +246,7 @@ fn nested_room_is_taken_out() {
 #[test]
 fn free_walls_are_measured() {
     let r = [room(1, "Phòng khách", 0, 0, 6000, 5000)];
-    let wall = |id, a, b, h| FreeWall { id, a, b, h, thick: 100, wall: "#ffffff".into(), openings: vec![] };
+    let wall = |id, a, b, h| FreeWall { id, a, b, h, thick: 100, arc: 0, wall: "#ffffff".into(), openings: vec![] };
     // Vách cao tới trần dài 2 m đứng giữa phòng.
     let mut w = vec![wall(5, [2000, 2500], [4000, 2500], 2700)];
     let s = room_size(&r, &w, 0);
@@ -271,6 +271,54 @@ fn free_walls_are_measured() {
     check(&mut d).unwrap();
     let old: Design = serde_json::from_str(r#"{"name":"cũ"}"#).unwrap(); // bản vẽ cũ chưa có trường này
     assert!(old.walls.is_empty());
+}
+
+/// Tường cong: đối chiếu với công thức hình tròn.
+#[test]
+fn curved_walls_are_measured() {
+    // Phòng 4 × 3 m, tường phải vồng ra thành nửa hình tròn bán kính 1,5 m; đi xuống nên vồng sang phải bản vẽ là bên trái, độ vồng âm.
+    let r = Room { arc: vec![0, -1500, 0, 0], ..room(1, "Khách", 0, 0, 4000, 3000) };
+    let s = room_size(std::slice::from_ref(&r), &[], 0);
+    // 12 + π·1,5²/2 = 15,534; chu vi 4 + 4 + 3 + π·1,5 = 15,712.
+    assert_eq!((s.area, s.ceiling, s.perimeter, s.skirt), (dec!(15.53), dec!(15.53), dec!(15.71), dec!(15.71)));
+    assert_eq!(s.wall, dec!(42.42)); // 15,712 × 2,7
+    // Lõm vào trong thì trừ đi đúng bấy nhiêu.
+    let s = room_size(&[Room { arc: vec![0, 1500], ..r.clone() }], &[], 0);
+    assert_eq!((s.area, s.perimeter), (dec!(8.47), dec!(15.71)));
+    // Góc phần tư bán kính 2 m: vách tự do dày 100 trong phòng 6 × 5 m.
+    let big = [room(1, "Khách", 0, 0, 6000, 5000)];
+    let q = FreeWall { id: 5, a: [2000, 2000], b: [4000, 4000], h: 2700, thick: 100, arc: -586, wall: "#ffffff".into(), openings: vec![] };
+    let s = room_size(&big, std::slice::from_ref(&q), 0);
+    // Dây cung 2.828, tim π/2 × 2 = 3,142 m → chân tường 0,314 m²; hai mặt (1,95 + 2,05) × π/2 + hai đầu 0,2.
+    assert_eq!((s.area, s.skirt), (dec!(29.69), dec!(28.48)));
+    // Viền trần chạy theo tường cong: đối chiếu với giao của đường tròn và đường thẳng khi tường cong không tiếp tuyến với tường thẳng.
+    let mut t = Room { arc: vec![0, -1000], ..r.clone() };
+    t.ceil = Ceil { drop: 150, border: 400, led: true };
+    let s = room_size(&[t.clone()], &[], 0);
+    // Tâm cung cách tường 625, R = 1625 → viền có R 1225, nửa dây cung 1100.
+    let half = (1100.0f64 / 1225.0).asin();
+    let side = 4000.0 - 625.0 + 1225.0 * half.cos() - 400.0;
+    let len = 2.0 * side + 2200.0 + 2.0 * half * 1225.0;
+    assert!((s.led.to_string().parse::<f64>().unwrap() - len / 1000.0).abs() < 0.02, "{} {len}", s.led);
+    let d = Design { rooms: vec![t], ..Design::default() };
+    assert_eq!(warnings(&d), []);
+    // Không nhận độ vồng quá mức, không nhận cửa trên tường cong.
+    let door = Opening { id: 6, kind: OpeningKind::Door, wall: 1, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false };
+    let ok = |r: Room| check(&mut Design { rooms: vec![r], ..Design::default() });
+    assert!(ok(r.clone()).is_ok());
+    assert!(ok(Room { arc: vec![0, 3100], ..r.clone() }).is_err());
+    assert!(ok(Room { openings: vec![door.clone()], ..r.clone() }).is_err());
+    assert!(ok(Room { arc: vec![], openings: vec![door], ..r }).is_ok());
+}
+
+/// Bề dày riêng từng tường: phòng ngoài trừ đúng chân tường của phòng con.
+#[test]
+fn each_wall_has_its_own_thickness() {
+    let wc = Room { wt: vec![200, 0, 300], ..room(2, "WC", 2000, 1500, 1500, 1000) };
+    let s = room_size(&[room(1, "Khách", 0, 0, 6000, 5000), wc.clone()], &[], 0);
+    // Ngang 1,5 + 0,1 + 0,1; dọc 1,0 + 0,2 + 0,3 → 30 − 1,7 × 1,5.
+    assert_eq!((s.area, s.skirt), (dec!(27.45), dec!(28.40)));
+    assert!(check(&mut Design { rooms: vec![Room { wt: vec![10], ..wc }], ..Design::default() }).is_err());
 }
 
 /// Trần giật cấp: khối lượng khai triển tính tay, dòng báo giá đổi theo kiểu trần.

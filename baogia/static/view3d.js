@@ -5,7 +5,7 @@ import {
   CanvasTexture, PMREMGenerator, DirectionalLight, HemisphereLight, SRGBColorSpace, NeutralToneMapping, PCFShadowMap, RepeatWrapping, DoubleSide,
   OrbitControls, RoomEnvironment, RoundedBoxGeometry, mergeGeometries,
 } from './three.js';
-import { walls, outer, holes, bounds, rad, depth, top, labelPoint, roomAt, freePoly, level, parent, blocks, inset, tray, arm, pieces } from './geom.js';
+import { walls, segs, poly, arcInfo, outer, holes, bounds, rad, depth, top, labelPoint, roomAt, freePoly, level, parent, blocks, inset, tray, arm, pieces } from './geom.js';
 
 const M = 0.001;
 let seed = 7;
@@ -171,6 +171,8 @@ export function swing(root, open) {
 const dispose = g => g.traverse(m => { if (m.geometry) m.geometry.dispose(); });
 
 const cap = () => memo('cap', () => new MeshStandardMaterial({ color: '#8f8579', roughness: 0.95, side: DoubleSide })), rimMat = () => memo('rim', () => new MeshStandardMaterial({ color: '#efebe3', roughness: 0.9, side: DoubleSide })), skirting = () => memo('len', () => new MeshStandardMaterial({ color: '#f7f5f1', roughness: 0.6 }));
+/** Pháp tuyến hướng tâm để tường cong đổ bóng mượt, không lộ từng đoạn. */
+function round(B, o, N) { for (let k = 0; k < B.p.length; k += 3) { const x = B.p[k] - o[0] * M, z = B.p[k + 2] - o[1] * M, l = Math.hypot(x, z) || 1, s = x * N[0] + z * N[2] < 0 ? -1 : 1; B.n[k] = s * x / l; B.n[k + 1] = 0; B.n[k + 2] = s * z / l; } }
 const buf = () => ({ p: [], n: [], t: [] });
 /** Tứ giác a-b-c-d quay mặt về phía `nn`. */
 function quadTo(B, a, b, c, d, nn) {
@@ -188,8 +190,22 @@ function wallFace(B, P, s0, s1, H, hs, N) {
 }
 const meshOf = (B, m, shadow) => { const q = new Mesh(raw(B.p, B.n, B.t), m); q.receiveShadow = true; q.castShadow = !!shadow; return q; };
 
+/** Tường tự do cong: chân tường là hai cung, `freePoly` trả nửa đầu là mặt phải, nửa sau đi ngược là mặt trái. */
+function buildBent(d, w, mats) {
+  const root = new Group(), grp = new Group(), q = freePoly(d, w), n = q.length / 2, H = w.h * M, V = (p, y) => [p[0] * M, y, p[1] * M], { o } = arcInfo(w.a, w.b, w.arc), face = buf(), top = buf(), at = k => [q[k], q[2 * n - 1 - k]];
+  for (let k = 0; k + 1 < n; k++) {
+    const [a, b] = at(k), [c, e] = at(k + 1), l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, N = [(a[0] - b[0]) / l, 0, (a[1] - b[1]) / l], R = N.map(v => -v);
+    for (const [s, t, m] of [[a, c, N], [b, e, R]]) { const B = buf(); quadTo(B, V(s, 0), V(t, 0), V(t, H), V(s, H), m); round(B, o, m); face.p.push(...B.p); face.n.push(...B.n); face.t.push(...B.t); }
+    quadTo(top, V(a, H), V(c, H), V(e, H), V(b, H), [0, 1, 0]);
+  }
+  for (const [k, j] of [[0, 1], [n - 1, n - 2]]) { const [a, b] = at(k), [c] = at(j), l = Math.hypot(a[0] - c[0], a[1] - c[1]) || 1; quadTo(face, V(a, 0), V(b, 0), V(b, H), V(a, H), [(a[0] - c[0]) / l, 0, (a[1] - c[1]) / l]); }
+  const r = roomAt(d, (w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2);
+  grp.add(meshOf(face, mats.paint(w.wall), true), meshOf(top, r && w.h < r.h - 5 ? mats.paint(w.wall) : cap())); grp.userData.free = w.id; root.add(grp);
+  return { root, parts: [{ always: true, grp, stub: new Group(), cut: new Group(), doors: [], a: new Vector3(), n: new Vector3() }] };
+}
 /** Tường tự do: khối hai mặt, có cửa, luôn nhìn thấy. */
 function buildFree(d, w, mats) {
+  if (w.arc) return buildBent(d, w, mats);
   const root = new Group(), grp = new Group(), f = walls(w)[0], t = w.thick * M, H = w.h * M, poly = freePoly(d, w), hs = w.openings.map(o => ({ at: o.at, w: o.w, h: o.h, sill: o.sill }));
   const s = p => ((p[0] - f.a[0]) * f.u[0] + (p[1] - f.a[1]) * f.u[1]) * M, s0 = s(poly[0]), s1 = s(poly[1]), N = [f.n[0], 0, f.n[1]], R = N.map(v => -v), U = [f.u[0], 0, f.u[1]], up = [0, 1, 0];
   const P = (q, y, back = 0) => [(f.a[0] + f.u[0] * q / M - f.n[0] * back / M) * M, y, (f.a[1] + f.u[1] * q / M - f.n[1] * back / M) * M];
@@ -207,11 +223,11 @@ function buildFree(d, w, mats) {
 /** Trần giật cấp: viền thấp quanh tường, thành đứng và ánh đèn hắt. */
 function buildTray(r, edge, mats, dy) {
   const g = new Group(), H = r.h * M - dy, L = (r.h - r.ceil.drop) * M - dy, V = (p, y) => [p[0] * M, y, p[1] * M], white = memo('tran', () => new MeshStandardMaterial({ color: '#fbfaf7', roughness: 1, emissive: '#fbfaf7', emissiveIntensity: 0.32 }));
-  const led = r.ceil.led, face = led ? inset(r, Math.max(1, r.ceil.border - 120)) || edge : edge, ring = buf(), side = buf(), glow = buf(), lip = buf(), n = r.pts.length, tint = [];
+  const led = r.ceil.led, face = led ? inset(r, Math.max(1, r.ceil.border - 120)) || edge : edge, ring = buf(), side = buf(), glow = buf(), lip = buf(), ring0 = poly(r), n = ring0.length, tint = [];
   const far = led ? [900, 700, 500, 300, 150].map(k => inset(r, r.ceil.border + k)).find(Boolean) : null;
-  walls(r).forEach((w, i) => {
+  segs(r).forEach((w, i) => {
     const j = (i + 1) % n, N = [w.n[0], 0, w.n[1]];
-    quadTo(ring, V(r.pts[i], L), V(r.pts[j], L), V(edge[j], L), V(edge[i], L), [0, -1, 0]);
+    quadTo(ring, V(ring0[i], L), V(ring0[j], L), V(edge[j], L), V(edge[i], L), [0, -1, 0]);
     quadTo(side, V(face[i], L), V(face[j], L), V(face[j], H), V(face[i], H), N);
     quadTo(lip, V(edge[i], L), V(edge[j], L), V(edge[j], L + 0.02), V(edge[i], L + 0.02), N);
     if (far) for (const [a, b, c, e, ka, kb] of [[face[i], face[j], far[j], far[i], 1, 0]]) { const k0 = glow.p.length; quadTo(glow, V(a, H - 0.004), V(b, H - 0.004), V(c, H - 0.004), V(e, H - 0.004), [0, -1, 0]); for (let k = k0; k < glow.p.length; k += 3) { const at = [glow.p[k], glow.p[k + 2]], on = [a, b].some(q => Math.hypot(q[0] * M - at[0], q[1] * M - at[1]) < 1e-6); tint.push(1, 0.8, 0.5, on ? ka * 0.85 : kb); } }
@@ -230,9 +246,9 @@ function buildTray(r, edge, mats, dy) {
 /** Tường, sàn, trần, cửa của một phòng. */
 function buildRoom(d, r, mats) {
   const rooms = d.rooms, up1 = parent(d, r), dy = level(d, r) * 0.0012, step = tray(r);
-  const root = new Group(), parts = [], H = r.h * M, out = outer(r, r.thick - 1.5), n = r.pts.length;
+  const root = new Group(), parts = [], H = r.h * M, out = outer(r, undefined, 1.5), ring = poly(r), n = ring.length, all = segs(r);
   const capM = cap(), white = skirting();
-  const shape = new Shape(r.pts.map(p => new Vector2(p[0] * M, p[1] * M)));
+  const shape = new Shape(ring.map(p => new Vector2(p[0] * M, p[1] * M)));
   for (const up of [true, false]) {
     const g = new ShapeGeometry(shape), p = g.attributes.position, nn = g.attributes.normal, idx = g.index.array;
     for (let i = 0; i < p.count; i++) { p.setXYZ(i, p.getX(i), up ? dy : H - dy, p.getY(i)); nn.setXYZ(i, 0, up ? 1 : -1, 0); }
@@ -241,14 +257,14 @@ function buildRoom(d, r, mats) {
     m.receiveShadow = up; m.userData.room = r.id; m.userData.ceiling = !up;
     root.add(m);
   }
-  walls(r).forEach((w, i) => {
-    const grp = new Group(), stub = new Group(), t = (r.thick - 1.5) * M, hs = holes(rooms, r, w), L = w.len * M;
+  all.forEach((w, i) => {
+    const grp = new Group(), stub = new Group(), t = (w.thick - 1.5) * M, hs = holes(rooms, r, w), L = w.len * M;
     // Phòng con chung mặt tường với phòng ngoài: nhích mặt tường vào 1 mm để hai màu sơn không chớp.
     const P = (s, y, back = 0) => PP(s, y, back - dy), PP = (s, y, back) => [(w.a[0] + w.u[0] * s / M - w.n[0] * back / M) * M, y, (w.a[1] + w.u[1] * s / M - w.n[1] * back / M) * M];
     if (up1) { // Mặt ngoài của phòng con, nhìn thấy khi đi trong phòng bao ngoài.
       const at = p => ((p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1]) * M, B = buf(), H2 = Math.min(H, up1.h * M);
-      wallFace(B, (s, y) => PP(s, y, r.thick * M), at(out[i]), at(out[(i + 1) % n]), H2, hs.filter(o => o.own), [-w.n[0], 0, -w.n[1]]);
-      const q = meshOf(B, mats.paint(up1.wall)); q.userData.wall = [r.id, i]; grp.add(q);
+      wallFace(B, (s, y) => PP(s, y, w.thick * M), at(out[i]), at(out[(i + 1) % n]), H2, hs.filter(o => o.own), [-w.n[0], 0, -w.n[1]]);
+      const q = meshOf(B, mats.paint(up1.wall)); q.userData.wall = [r.id, w.i]; grp.add(q);
     }
     const face = { p: [], n: [], t: [] }, rim = { p: [], n: [], t: [] }, base = { p: [], n: [], t: [] };
     const N = [w.n[0], 0, w.n[1]];
@@ -266,19 +282,21 @@ function buildRoom(d, r, mats) {
       if (!gapsY.some(g => g[0] < 0.01)) quad(base, P(s0, 0, -0.012), P(s1, 0, -0.012), P(s1, 0.08, -0.012), P(s0, 0.08, -0.012), N);
     }
     for (const o of hs) {
-      const s0 = Math.max(0, o.at * M), s1 = Math.min(L, (o.at + o.w) * M), y0 = o.sill * M, y1 = Math.min(H, (o.sill + o.h) * M), th = (o.own ? t : (o.gap || r.thick) * M / 2);
+      const s0 = Math.max(0, o.at * M), s1 = Math.min(L, (o.at + o.w) * M), y0 = o.sill * M, y1 = Math.min(H, (o.sill + o.h) * M), th = (o.own ? t : (o.gap || w.thick) * M / 2);
       quad(rim, P(s0, y0), P(s0, y0, th), P(s0, y1, th), P(s0, y1), [w.u[0], 0, w.u[1]]); quad(rim, P(s1, y0), P(s1, y0, th), P(s1, y1, th), P(s1, y1), [-w.u[0], 0, -w.u[1]]);
       quad(rim, P(s0, y1), P(s1, y1), P(s1, y1, th), P(s0, y1, th), [0, -1, 0]); quad(rim, P(s0, y0 + 0.001), P(s1, y0 + 0.001), P(s1, y0 + 0.001, th), P(s0, y0 + 0.001, th), [0, 1, 0]);
     }
     const j = (i + 1) % n, V = (p, y) => [p[0] * M, y, p[1] * M], edge = { p: [], n: [], t: [] };
-    quad(edge, V(r.pts[i], H), V(r.pts[j], H), V(out[j], H), V(out[i], H), [0, 1, 0]);
-    quad(edge, V(r.pts[i], 0), V(out[i], 0), V(out[i], H), V(r.pts[i], H), [-w.u[0], 0, -w.u[1]]); quad(edge, V(r.pts[j], 0), V(out[j], 0), V(out[j], H), V(r.pts[j], H), [w.u[0], 0, w.u[1]]);
-    const add = (G, B, m, sh) => { if (!B.p.length) return; const q = new Mesh(raw(B.p, B.n, B.t), m); q.receiveShadow = sh; q.userData.wall = [r.id, i]; G.add(q); return q; };
+    if (w.arc) { const { o } = arcInfo(r.pts[w.i], r.pts[(w.i + 1) % r.pts.length], w.arc); round(face, o, N); round(base, o, N); }
+    quad(edge, V(ring[i], H), V(ring[j], H), V(out[j], H), V(out[i], H), [0, 1, 0]);
+    // Giữa các đoạn của cùng một tường cong không có mặt đầu tường, để không lộ sọc đứng.
+    if (all[(i + n - 1) % n].i !== w.i) quad(edge, V(ring[i], 0), V(out[i], 0), V(out[i], H), V(ring[i], H), [-w.u[0], 0, -w.u[1]]); if (all[j].i !== w.i) quad(edge, V(ring[j], 0), V(out[j], 0), V(out[j], H), V(ring[j], H), [w.u[0], 0, w.u[1]]);
+    const add = (G, B, m, sh) => { if (!B.p.length) return; const q = new Mesh(raw(B.p, B.n, B.t), m); q.receiveShadow = sh; q.userData.wall = [r.id, w.i]; G.add(q); return q; };
     add(grp, face, mats.paint(r.wall), true); add(grp, base, white, true); const cut = add(grp, edge, capM, false);
     add(grp, rim, rimMat(), false);
     // Tường quay lưng về người xem chỉ còn chân tường thấp để nhìn vào trong.
     const low = { p: [], n: [], t: [] }, h0 = 0.09;
-    quad(low, V(r.pts[i], h0), V(r.pts[j], h0), V(out[j], h0), V(out[i], h0), [0, 1, 0]); quad(low, V(out[i], 0), V(out[j], 0), V(out[j], h0), V(out[i], h0), [-w.n[0], 0, -w.n[1]]);
+    quad(low, V(ring[i], h0), V(ring[j], h0), V(out[j], h0), V(out[i], h0), [0, 1, 0]); quad(low, V(out[i], 0), V(out[j], 0), V(out[j], h0), V(out[i], h0), [-w.n[0], 0, -w.n[1]]);
     add(stub, low, capM, false);
     root.add(grp, stub);
     const rec = { grp, stub, cut, a: new Vector3(...P(L / 2, H / 2)), n: new Vector3(...N), doors: [], room: r.id, i };
@@ -378,7 +396,7 @@ export class View3D {
   }
   /** Đồng bộ cảnh với dữ liệu; chỉ dựng lại những gì đã đổi. */
   sync() {
-    const { d, mats } = this.st, sig = JSON.stringify(d.rooms.map(r => [r.pts, r.openings, r.thick, r.h, r.wall, r.ceil]));
+    const { d, mats } = this.st, sig = JSON.stringify(d.rooms.map(r => [r.pts, r.wt, r.arc, r.openings, r.thick, r.h, r.wall, r.ceil]));
     const live = new Set();
     for (const r of d.rooms) {
       live.add(r.id);
@@ -388,7 +406,7 @@ export class View3D {
       const b = buildRoom(d, r, mats); b.key = key; this.rooms.set(r.id, b); this.scene.add(b.root); this.light = true;
       this.leaves(b.root);
     }
-    const near = JSON.stringify([d.walls.map(w => [w.a, w.b, w.thick]), d.rooms.map(r => [r.pts, r.h])]);
+    const near = JSON.stringify([d.walls.map(w => [w.a, w.b, w.thick, w.arc]), d.rooms.map(r => [r.pts, r.arc, r.h])]);
     for (const w of d.walls) {
       live.add(w.id);
       const key = near + JSON.stringify([w.h, w.wall, w.openings]), old = this.rooms.get(w.id);
@@ -419,7 +437,7 @@ export class View3D {
   }
   leaves(root) { root.traverse(g => { if (g.userData.leaf) g.rotation.y = this.open ? g.userData.leaf * 1.45 : 0; }); }
   setOpen(v) { this.open = v; for (const it of this.items.values()) swing(it.g, v); for (const b of this.rooms.values()) this.leaves(b.root); this.draw(); }
-  box() { const p = this.st.d.rooms.flatMap(r => r.pts).concat(this.st.d.walls.flatMap(w => [w.a, w.b]), this.st.d.objects.map(o => [o.x, o.y])); return p.length ? bounds(p) : [0, 0, 5000, 4000]; }
+  box() { const p = this.st.d.rooms.flatMap(poly).concat(this.st.d.walls.flatMap(w => [w.a, w.b]), this.st.d.objects.map(o => [o.x, o.y])); return p.length ? bounds(p) : [0, 0, 5000, 4000]; }
   aim() {
     const b = this.box(), cx = (b[0] + b[2]) / 2 * M, cz = (b[1] + b[3]) / 2 * M, R = Math.max(2, Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 * M) + 1;
     const s = this.sun; s.position.set(cx - R * 0.55, R * 2.1 + 3, cz + R * 0.75); s.target.position.set(cx, 0, cz);
@@ -439,7 +457,7 @@ export class View3D {
   }
   // Đi trong phòng: kéo để nhìn quanh, lăn chuột hoặc phím mũi tên để bước.
   startWalk(room) {
-    const p = room ? labelPoint(room, blocks(this.st.d, room)) : [2000, 2000], b = room ? bounds(room.pts) : [0, 0, 4000, 4000];
+    const p = room ? labelPoint(room, blocks(this.st.d, room)) : [2000, 2000], b = room ? bounds(poly(room)) : [0, 0, 4000, 4000];
     this.saved = [this.cam.position.clone(), this.ctl.target.clone()];
     const wide = b[2] - b[0] > b[3] - b[1], inset = 500;
     const at = room && roomAt(this.st.d, wide ? b[2] - inset : p[0], wide ? p[1] : b[3] - inset) === room ? (wide ? [b[2] - inset, p[1]] : [p[0], b[3] - inset]) : p;
