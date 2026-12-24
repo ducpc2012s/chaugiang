@@ -35,7 +35,7 @@ pub struct Prim {
     pub r: i64,
     /// Chiều vân gỗ: 0 = x, 1 = y, 2 = z.
     pub g: u8,
-    /// Mở cánh: `[1, x bản lề, bên trái?]`, `[2, quãng kéo ra, 0]`, `[3, quãng lùa ngang, 0]`
+    /// Mở cánh: `[1, x bản lề, 1 = bên trái, +2 = chỉ mở tới 90°]`, `[5, cao độ cạnh trên, z]` (cánh nâng), `[2, quãng kéo ra, 0]`, `[3, quãng lùa ngang, 0]`
     /// hoặc `[4, x bản lề, x nếp gập]` (cánh thứ hai của tủ góc).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub v: Option<[i64; 3]>,
@@ -68,10 +68,11 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
             };
             let v = match p.motion {
                 Motion::Fixed => None,
-                Motion::Swing(x, left) => Some([1, x, i64::from(left)]),
+                Motion::Swing(x, left, stop) => Some([1, x, i64::from(left) + 2 * i64::from(stop)]),
                 Motion::Slide(n) => Some([2, n, 0]),
                 Motion::Shift(n) => Some([3, n, 0]),
                 Motion::Fold(x, fold) => Some([4, x, fold]),
+                Motion::Lift(y, z) => Some([5, y, z]),
             };
             out.push(Prim { v, g: p.grain as u8, ..prim(k, p.o, p.d, m, r) });
         }
@@ -88,7 +89,11 @@ pub fn product(s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, by_spec: bool,
                 out.push(prim(Kind::Box, [0, h, 0], [w, STONE_T, a + 20], "da", 0));
                 out.push(prim(Kind::Box, [0, h, a + 20], [a + 20, STONE_T, d - a - 20], "da", 0));
             }
-            None => out.push(prim(Kind::Box, [0, h, 0], [w, STONE_T, d + 20], "da", 0)),
+            None => {
+                // Đầu đâm vào dãy vuông góc: đá dãy kia đã nhô 20 mm nên dãy này lùi lại cho khít.
+                let cut = s.ends.map(|e| if by_spec && e.butt { 20 } else { 0 });
+                out.push(prim(Kind::Box, [cut[0], h, 0], [w - cut[0] - cut[1], STONE_T, d + 20], "da", 0));
+            }
         }
     }
     out

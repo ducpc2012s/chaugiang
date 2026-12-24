@@ -94,6 +94,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/thiet-ke", get(design::index).post(design::index_act))
         .route("/thiet-ke/hinh", post(design::shapes))
         .route("/thiet-ke/khep", post(design::close_survey))
+        .route("/thiet-ke/mau", post(design::keep))
         .route("/thiet-ke/{id}", get(design::editor).put(design::save).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/thiet-ke/{id}/du-lieu", get(design::data))
         .route("/thiet-ke/{id}/bao-gia", post(design::to_quote))
@@ -116,6 +117,7 @@ async fn asset(Path(file): Path<String>) -> Response {
         "app.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/app.js")),
         "early.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/early.js")),
         "design.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/design.js")),
+        "cabin.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/cabin.js")),
         "plan.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/plan.js")),
         "view3d.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/view3d.js")),
         "geom.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/geom.js")),

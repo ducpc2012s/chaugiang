@@ -1,6 +1,7 @@
 //! Dữ liệu khởi tạo. Đơn giá là GIÁ MẪU để chạy thử, xưởng phải thay bằng giá
 //! nhập thực tế (xem README, mục "Nguồn của giá mẫu").
 
+use crate::cabin::{Cabin, Zone, ZoneKind};
 use crate::model::*;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -135,6 +136,25 @@ pub fn library() -> Library {
     add("bep-goc-duoi", bep, "Tủ bếp dưới góc L liền khối", MEL, Unit::Cai, 0, z, (900, 900, 810), Some(&corner(&lower, 600)));
     add("bep-goc-tren", bep, "Tủ bếp trên góc L liền khối", MEL, Unit::Cai, 0, z, (650, 650, 800), Some(&corner(&upper, 350)));
     add("tu-ao-goc", ngu, "Tủ quần áo góc L liền khối", MEL, Unit::Cai, 0, z, (1150, 1150, 2400), Some(&corner(&wardrobe, 600)));
+    // Cabin lẻ để ghép dãy, và mẫu tủ áo chia khoang sẵn.
+    use ZoneKind::*;
+    let z0 = |kind, h, n| Zone { kind, h, n, ..Zone::default() };
+    let cab = |zones| vec![Cabin { zones, ..Cabin::default() }];
+    let one = |s: &Spec, zones| Spec { drawer_modules: 0, shelves: 1, cabins: cab(zones), ..s.clone() };
+    let le = "Cabin lẻ (ghép dãy)";
+    add("cab-keo", le, "Cabin dưới 3 ngăn kéo", MEL, Unit::Cai, 0, z, (600, 600, 810), Some(&one(&lower, vec![z0(Drawer, 160, 1), z0(Drawer, 0, 2)])));
+    add("cab-canh", le, "Cabin dưới 2 cánh", MEL, Unit::Cai, 0, z, (800, 600, 810), Some(&one(&lower, vec![Zone { shelves: 1, ..z0(Door, 0, 2) }])));
+    add("cab-chau", le, "Cabin chậu rửa", MEL, Unit::Cai, 0, z, (900, 600, 810), Some(&one(&lower, vec![z0(Door, 0, 2)])));
+    add("cab-bep", le, "Cabin bếp từ, 2 ngăn kéo lớn", MEL, Unit::Cai, 0, z, (800, 600, 810), Some(&one(&lower, vec![z0(Drawer, 0, 2)])));
+    add("cab-lo", le, "Tủ cột lò nướng, lò vi sóng", MEL, Unit::Cai, 0, z, (600, 600, 2200), Some(&one(&tall, vec![Zone { shelves: 1, ..z0(Door, 0, 0) }, z0(Device, 400, 0), z0(Device, 600, 0), z0(Drawer, 500, 2)])));
+    add("cab-nang", le, "Cabin trên 2 tầng cánh nâng", MEL, Unit::Cai, 0, z, (900, 350, 800), Some(&one(&upper, vec![z0(Lift, 0, 1), z0(Lift, 0, 1)])));
+    add("cab-kinh", le, "Cabin trên cánh kính", MEL, Unit::Cai, 0, z, (800, 350, 800), Some(&one(&upper, vec![Zone { shelves: 2, front: "kinh".into(), ..z0(Door, 0, 2) }])));
+    let hang = |shelves, inner| Zone { rod: true, shelves, inner, ..z0(Door, 0, 2) };
+    add("tu-ao-khoang", ngu, "Tủ quần áo chia khoang", MEL, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec { inner_drawers: 0, cabins: vec![
+        Cabin { zones: vec![hang(1, 0)], ..Cabin::default() },
+        Cabin { zones: vec![Zone { shelves: 4, ..z0(Door, 0, 2) }, z0(Drawer, 600, 3)], ..Cabin::default() },
+        Cabin { zones: vec![hang(1, 2)], ..Cabin::default() },
+    ], ..wardrobe.clone() }));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("len-chan", ht, "Len chân tường", "", Unit::Md, 0, z, (0, 0, 0), None);
@@ -162,7 +182,7 @@ pub fn library() -> Library {
 
 fn elevation(id: &str) -> i64 {
     match id {
-        "bep-tren" | "bep-tren-acr" | "bep-goc-tren" => 1_450,
+        "bep-tren" | "bep-tren-acr" | "bep-goc-tren" | "cab-nang" | "cab-kinh" => 1_450,
         "bep-kt" => 2_250,
         "kinh-op" => 850,
         "ke-treo" => 1_400,
@@ -175,6 +195,8 @@ fn elevation(id: &str) -> i64 {
 /// Vật tư và mẫu thêm ở bản 3 (cánh lùa, tủ góc, trần giật cấp).
 const V3_HW: [&str; 4] = [crate::edit::CORNER_HINGE, "lua-pt", "lua-gc", "ray-lua"];
 const V3_PRODUCTS: [&str; 6] = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu-ao-goc", "tran-gc", "led-tran"];
+/// Mẫu thêm ở bản 4 (tủ chia khoang).
+const V4_PRODUCTS: [&str; 8] = ["cab-keo", "cab-canh", "cab-chau", "cab-bep", "cab-lo", "cab-nang", "cab-kinh", "tu-ao-khoang"];
 
 /// Bảng giá lập từ bản `from`: thêm vật tư và mẫu mới của các bản sau, không đụng tới giá
 /// và sản phẩm xưởng đã sửa hay đã xoá. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
@@ -188,7 +210,7 @@ pub fn upgrade(l: &mut Library, from: i64) {
         }
     }
     for p in new.products {
-        if from >= 2 && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) {
+        if from >= 2 && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) && !V4_PRODUCTS.contains(&p.id.as_str()) {
             continue;
         }
         match l.products.iter_mut().find(|q| q.id == p.id) {
@@ -206,7 +228,8 @@ pub fn upgrade(l: &mut Library, from: i64) {
             None => {
                 let s = &p.spec;
                 let known = p.cost_mode != CostMode::Spec
-                    || ([&s.carcass, &s.front, &s.back].iter().all(|b| b.is_empty() || l.book.board(b).is_some())
+                    || ([&s.carcass, &s.front, &s.back].into_iter().chain(s.zones().map(|z| &z.front)).all(|b| b.is_empty() || l.book.board(b).is_some())
+                        && (!s.has_lift() || l.book.hw(crate::calc::LIFT).is_some())
                         && [&s.edge, &s.front_edge].iter().all(|e| l.book.edge(e).is_some())
                         && [&s.hinge, &s.slide, &s.handle, &s.leg, &s.slider, &s.track].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
                         && s.extras.iter().all(|e| l.book.hw(&e.hw).is_some()));

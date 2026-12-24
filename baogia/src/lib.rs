@@ -1,3 +1,4 @@
+pub mod cabin;
 pub mod calc;
 pub mod design;
 pub mod edit;

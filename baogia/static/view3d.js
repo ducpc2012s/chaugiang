@@ -5,7 +5,7 @@ import {
   CanvasTexture, PMREMGenerator, DirectionalLight, HemisphereLight, SRGBColorSpace, NeutralToneMapping, PCFShadowMap, RepeatWrapping, DoubleSide,
   OrbitControls, RoomEnvironment, RoundedBoxGeometry, mergeGeometries,
 } from './three.js';
-import { walls, segs, poly, arcInfo, outer, holes, bounds, rad, depth, top, labelPoint, roomAt, freePoly, level, parent, blocks, inset, tray, arm, pieces } from './geom.js';
+import { walls, segs, poly, arcInfo, outer, holes, bounds, rad, depth, top, labelPoint, roomAt, freePoly, level, parent, blocks, inset, tray, arm, pieces, toPlan } from './geom.js';
 
 const M = 0.001;
 let seed = 7;
@@ -136,22 +136,23 @@ function solid(p) {
 export function build(prims, o, mats, gloss) {
   const root = new Group(), parts = new Map(), sx = o.w / 2, sz = depth(o) / 2;
   // Bản lề: cánh thường xoay quanh mép cánh; cánh gập của tủ góc xoay quanh nếp gập nằm trên cánh thứ nhất.
-  const axis = v => (v?.[0] === 1 ? [v[1], hinge(prims, v)] : v?.[0] === 4 ? [v[2], v[2]] : null);
+  // Cánh nâng xoay quanh cạnh trên.
+  const axis = v => (v?.[0] === 1 ? [v[1], hinge(prims, v)] : v?.[0] === 4 ? [v[2], v[2]] : v?.[0] === 5 ? [sx, v[2], v[1]] : null);
   for (const p of prims) {
     const key = p.v ? p.v.join() : '';
     if (!parts.has(key)) parts.set(key, { v: p.v, by: new Map() });
-    const by = parts.get(key).by, ax = axis(p.v), [cx, cz] = ax || [sx, sz];
-    const g = solid(p).translate((p.o[0] + p.d[0] / 2 - cx) * M, (p.o[1] + p.d[1] / 2) * M, (p.o[2] + p.d[2] / 2 - cz) * M);
+    const by = parts.get(key).by, ax = axis(p.v), [cx, cz, cy = 0] = ax || [sx, sz];
+    const g = solid(p).translate((p.o[0] + p.d[0] / 2 - cx) * M, (p.o[1] + p.d[1] / 2 - cy) * M, (p.o[2] + p.d[2] / 2 - cz) * M);
     if (!by.has(p.m)) by.set(p.m, []);
     by.get(p.m).push(g);
-    parts.get(key).at = ax && [(cx - sx) * M, (cz - sz) * M];
+    parts.get(key).at = ax && [(cx - sx) * M, (cz - sz) * M, cy * M];
   }
   for (const { v, by, at } of parts.values()) {
     const grp = v ? new Group() : root;
     if (v?.[0] === 4) {
       const out = new Group(), hz = hinge(prims, [1, v[1]]); out.position.set((v[1] - sx) * M, 0, (hz - sz) * M); grp.position.set((v[2] - v[1]) * M, 0, (v[2] - hz) * M);
       out.userData.v = [1, v[1], 0]; out.userData.fold = grp; out.add(grp); root.add(out);
-    } else if (v) { root.add(grp); if (at) grp.position.set(at[0], 0, at[1]); grp.userData.v = v; }
+    } else if (v) { root.add(grp); if (at) grp.position.set(at[0], at[2], at[1]); grp.userData.v = v; }
     for (const [m, list] of by) {
       const mesh = new Mesh(list.length > 1 ? mergeGeometries(list) : list[0], mats.get(m, o, gloss));
       mesh.castShadow = m !== 'kinh'; mesh.receiveShadow = m !== 'kinh';
@@ -165,7 +166,9 @@ export function swing(root, open) {
   for (const g of root.children) if (g.userData.v) {
     const [t, , left] = g.userData.v;
     if (g.userData.fold) g.userData.fold.rotation.y = open ? 1.4 : 0;
-    if (t === 1) g.rotation.y = open ? (left ? -1 : 1) * 1.75 : 0; else if (t === 3) g.position.x = open ? g.userData.v[1] * M : 0; else g.position.z = open ? g.userData.v[1] * M : 0;
+    // `left` & 1 = bản lề trái, & 2 = sát dãy tủ vuông góc nên chỉ mở tới 90°.
+    if (t === 5) g.rotation.x = open ? -1.45 : 0;
+    else if (t === 1) g.rotation.y = open ? (left & 1 ? -1 : 1) * (left & 2 ? 1.54 : 1.75) : 0; else if (t === 3) g.position.x = open ? g.userData.v[1] * M : 0; else g.position.z = open ? g.userData.v[1] * M : 0;
   }
 }
 const dispose = g => g.traverse(m => { if (m.geometry) m.geometry.dispose(); });
@@ -473,6 +476,11 @@ export class View3D {
     for (const w of this.st.badIds()) { const q = this.st.d.objects.find(x => x.id === w); if (q && q !== o) this.outline(q, '#d0402b'); }
     if (!o) return;
     this.outline(o, '#c4622d');
+    const b = this.st.bayBox?.(o);
+    if (b) {
+      const box = new BoxGeometry(b.w * M, b.h * M, 0.03), l = new LineSegments(new EdgesGeometry(box), new LineBasicMaterial({ color: '#1d6fa5', depthTest: false, transparent: true })), [x, y] = toPlan(o, b.x + b.w / 2 - o.w / 2, depth(o) / 2 + 8); box.dispose();
+      l.renderOrder = 10; l.position.set(x * M, (o.z + b.y + b.h / 2) * M, y * M); l.rotation.y = -rad(o.rot); this.marks.add(l);
+    }
     if (this.st.sizable(o)) for (const side of ['l', 'r', 'f', 't']) {
       const m = new Mesh(new SphereGeometry(1, 16, 12), new MeshBasicMaterial({ color: HANDLES[side], depthTest: false, transparent: true })); m.renderOrder = 9; m.userData.side = side;
       m.position.copy(this.handleAt(o, side)); this.marks.add(m);
@@ -537,8 +545,9 @@ export class View3D {
     });
     const end = e => {
       if (!act) return;
-      const a = act; act = null; if (!this.walk) this.ctl.enabled = true;
+      const a = act, o = this.st.picked(); act = null; if (!this.walk) this.ctl.enabled = true;
       if (a.kind && a.moved) this.st.commit();
+      else if (!a.moved && e.type === 'pointerup' && o && a.h.id === o.id && this.st.pickAt?.(o, a.h.p.x / M, a.h.p.z / M, a.h.p.y / M)) { /* chọn khoang trong tủ đang mở */ }
       else if (!a.moved && e.type === 'pointerup') this.st.pick(a.h.id ? { type: 'object', id: a.h.id } : a.h.opening ? { type: 'opening', id: a.h.opening } : a.h.free ? { type: 'free', id: a.h.free } : a.h.wall ? { type: 'wall', id: a.h.wall[0], wall: a.h.wall[1] } : a.h.room ? { type: 'room', id: a.h.room } : null);
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);

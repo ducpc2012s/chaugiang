@@ -139,6 +139,12 @@ pub struct Object {
     pub stone: bool,
     /// Khách tự lo, không đưa vào báo giá.
     pub skip: bool,
+    /// Tủ vuông góc đang ghép ở đầu trái, đầu phải; 0 = không ghép. Giao diện tự cập nhật khi dời tủ.
+    pub link: [u32; 2],
+    /// Bề rộng nẹp bù ở góc; 0 = mức chuẩn.
+    pub trim: i64,
+    /// Không tự ghép góc với tủ khác.
+    pub solo: bool,
 }
 
 pub const PRODUCT: &str = "sp";
@@ -173,6 +179,18 @@ impl Object {
             let (i, j) = (inset.min((x1 - x0) / 2.0 - 0.5), inset.min((z1 - z0) / 2.0 - 0.5));
             [(x0 + i, z0 + j), (x1 - i, z0 + j), (x1 - i, z1 - j), (x0 + i, z1 - j)].map(|(x, z)| [self.x + x * c - z * s, self.y + x * s + z * c])
         }).collect()
+    }
+    /// Dải 60 mm trước mặt cánh, nơi cánh và tay nắm bắt đầu mở; đã trừ góc khuất và nẹp bù. Chỉ xét tủ cánh mở.
+    fn doorway(&self) -> Option<[[f64; 2]; 4]> {
+        let p = self.product.as_deref().filter(|p| self.kind == PRODUCT && p.cost_mode == CostMode::Spec)?;
+        let s = self.spec.as_ref().unwrap_or(&p.spec);
+        if s.shape != Shape::Box || s.slides() || s.front.is_empty() {
+            return None;
+        }
+        let (a, b) = (self.w as f64 / 2.0, self.d as f64 / 2.0);
+        let (x0, x1) = (s.ends[0].lead() as f64 - a - 25.0, a + 25.0 - s.ends[1].lead() as f64);
+        let (sn, c) = self.rot.to_radians().sin_cos();
+        Some([(x0, b), (x1, b), (x1, b + 60.0), (x0, b + 60.0)].map(|(x, z)| [self.x + x * c - z * sn, self.y + x * sn + z * c]))
     }
     fn hits(&self, other: &Object, inset: f64) -> bool {
         let b = other.feet(inset);
@@ -936,6 +954,7 @@ fn same_materials(a: &Spec, b: &Spec) -> bool {
     (a.shape, &a.carcass, &a.front, &a.back, &a.edge, &a.front_edge) == (b.shape, &b.carcass, &b.front, &b.back, &b.edge, &b.front_edge)
         && (&a.hinge, &a.slide, &a.handle, &a.leg, &a.parts, &a.extras) == (&b.hinge, &b.slide, &b.handle, &b.leg, &b.parts, &b.extras)
         // Cánh lùa và cánh mở là hai loại tủ khác giá.
+        && a.other_fronts() == b.other_fronts() && a.has_lift() == b.has_lift()
         && a.slides() == b.slides() && (!a.slides() || (&a.slider, &a.track) == (&b.slider, &b.track))
 }
 
@@ -948,7 +967,7 @@ pub fn item_of(o: &Object, lib: &Library) -> Option<Item> {
     if p.cost_mode == CostMode::Spec {
         let other = !same_materials(&i.spec, &p.spec);
         // Bán theo cái mà đổi cỡ, hoặc đổi vật liệu: đơn giá niêm yết không còn đúng, tính từ giá vốn.
-        if other || (!p.unit.is_measured() && (o.w, o.d, o.h) != (p.w, p.d, p.h)) {
+        if other || (!p.unit.is_measured() && ((o.w, o.d, o.h) != (p.w, p.d, p.h) || i.spec.cabins != p.spec.cabins)) {
             i.price_mode = PriceMode::Cost;
         }
         if other {
@@ -1222,6 +1241,11 @@ pub fn warnings(d: &Design) -> Vec<Warning> {
                 if o.hits(&tip, 2.0) {
                     warn(&[o.id, b.id], format!("{} nằm sau {}: cần khoét hậu hoặc dời điểm chờ", b.label(), o.label()));
                 }
+            }
+            let square = ((o.rot - b.rot).rem_euclid(180.0) - 90.0).abs() < 1.0;
+            if square && b.id != o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2
+                && let Some(zone) = o.doorway() && b.feet(2.0).iter().any(|f| overlap(f, &zone)) {
+                warn(&[o.id, b.id], format!("Cánh của {} mở vướng {}: {}", o.label(), b.label(), if b.kind == PRODUCT { "chọn tủ để ghép góc, hoặc dời ra" } else { "cần dời ra để có chỗ mở" }));
             }
             let pair = solid && b.id > o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && (o.kind == PRODUCT || b.kind == PRODUCT);
             if pair && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2 && o.hits(b, 1.5) {

@@ -122,10 +122,24 @@ export class Plan {
       if (high && L.length > 4) { g.lineWidth = lw * 0.7; line([L[0], L[3]]); g.stroke(); }
       else if (high) { g.lineWidth = lw * 0.7; g.beginPath(); g.moveTo(-W / 2, -D / 2); g.lineTo(W / 2, D / 2); g.moveTo(W / 2, -D / 2); g.lineTo(-W / 2, D / 2); g.stroke(); }
       g.setLineDash([]);
+      this.bays(g, o, lw);
       // Vạch đậm = mặt trước, nơi mở cánh.
       if (o.kind === 'sp' && D > 100) { g.strokeStyle = INK; g.lineWidth = lw * 2.6; line(L.slice(2, L.length > 4 ? 5 : 4)); g.stroke(); }
     } else if (bad) { g.strokeStyle = '#c4301c'; g.lineWidth = lw * 2; g.strokeRect(-W / 2, -D / 2, W, D); }
     g.restore();
+  }
+  /** Vách chia khoang, góc khuất, nẹp bù và khoang đang chọn. */
+  bays(g, o, lw) {
+    const l = this.st.layOf?.(o); if (!l?.lay) return; const W = o.w, D = depth(o), e = l.ends, sel = this.st.bayOf?.(o);
+    if (sel && l.lay.bays[sel.i]) { const b = l.lay.bays[sel.i]; g.fillStyle = 'rgba(29,111,165,.28)'; g.fillRect(b.x - W / 2, -D / 2, b.w, D); }
+    g.strokeStyle = 'rgba(43,38,33,.5)'; g.lineWidth = lw * 0.8; g.beginPath();
+    for (const b of l.lay.bays.slice(1)) { g.moveTo(b.bx - W / 2, -D / 2); g.lineTo(b.bx - W / 2, D / 2); }
+    g.stroke();
+    e.forEach((q, k) => {
+      const at = v => (k ? W / 2 - v : v - W / 2);
+      if (q.blind) { g.beginPath(); g.moveTo(at(0), D / 2); g.lineTo(at(q.blind), -D / 2); g.moveTo(at(0), -D / 2); g.lineTo(at(q.blind), D / 2); g.stroke(); }
+      if (q.filler) { g.fillStyle = OAK; const a = at(q.blind), b = at(q.blind + q.filler); g.fillRect(Math.min(a, b), D / 2 - 22, Math.abs(b - a), 22); }
+    });
   }
   text(g, t, x, y, { size = 12, bold, bg, fg = INK, angle = 0, hit } = {}) {
     g.font = `${bold ? 600 : 400} ${size}px "Segoe UI", system-ui, "Noto Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';

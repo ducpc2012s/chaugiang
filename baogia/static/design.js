@@ -1,7 +1,8 @@
 // Trang thiết kế: thư viện, thao tác, khung thông số, tự lưu. Số liệu và tiền do lõi Rust trả về.
 import { View3D, Thumbs, Materials } from './view3d.js';
 import { Plan } from './plan.js';
-import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, roomAt, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, tray, arm, area2 } from './geom.js';
+import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, roomAt, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, tray, arm, area2, toLocal } from './geom.js';
+import { joiner, elevation, layout, tiersOf, lead, endsOf, mini, zone, cabin, PRESETS, KINDS, TRIM, MIN_CABIN, MIN_ZONE } from './cabin.js';
 
 const root = document.getElementById('tk'), id = root.dataset.id;
 const copy = v => structuredClone(v);
@@ -54,8 +55,9 @@ const S = {
   gloss: o => /acrylic|bóng/i.test(C.board.get(specOf(o)?.front) || ''),
   busy: () => !!S.placing,
   opening(oid) { for (const r of hosts(S.d)) { const o = r.openings.find(q => q.id === oid); if (o) return [r, o]; } return []; },
-  pick(sel) { S.sel = sel; panel(); paint(); },
-  live() { paint(); if (S.sel?.type === 'free' || S.sel?.type === 'wall') panel(); },
+  bay: null, // khoang đang chọn trong tủ đang chọn: { id, i, t, z }
+  pick(sel) { S.sel = sel; if (S.bay && S.bay.id !== sel?.id) S.bay = null; panel(); paint(); },
+  live() { paint(); if (S.sel?.type === 'free' || S.sel?.type === 'wall' || (S.sel?.type === 'object' && cabinet(S.picked()))) panel(); },
   move(o, x, y, e) { const own = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall; Object.assign(o, pos(snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: own }))); S.live(); },
   stretch(o, side, size, e) {
     let v = e.shiftKey ? size : Math.round(size / 10) * 10;
@@ -74,6 +76,7 @@ const S = {
   },
   /** Đã gõ chiều dài rồi bấm lên bản vẽ: điểm bấm chỉ để chọn hướng. */
   typed(t, q) { if (t.end) return q; const v = readMm(hintBar.querySelector('input')?.value || ''), l = t.pts.at(-1); if (!l || !(v >= 50 && v <= 50000)) return q; const n = Math.hypot(q[0] - l[0], q[1] - l[1]); return n < 1 ? q : [0, 1].map(i => Math.round(l[i] + (q[i] - l[i]) * v / n)); },
+  bayOf: o => (S.bay?.id === o.id && S.picked() === o ? S.bay : null), layOf, bayBox, pickAt,
   commit, addRoom, finishDraw, editDim, shape, wallPoint, arcPoint, drawn: () => hint(),
 };
 const pos = p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100, rot: p.rot });
@@ -89,7 +92,7 @@ const shapes = new Map(), asking = new Map(), last = new Map(); let askT;
 function shape(o) {
   const spec = isProduct(o) ? specOf(o) : null, by = byParts(o);
   const key = JSON.stringify([o.kind, o.w, o.d, o.h, o.stone, by, spec]);
-  if (shapes.has(key)) { const r = { prims: shapes.get(key), key, from: [o.w, o.d, o.h] }; last.set(o.id, r); return r; }
+  if (shapes.has(key)) { const r = { ...shapes.get(key), key, from: [o.w, o.d, o.h] }; last.set(o.id, r); return r; }
   asking.set(key, { key, kind: o.kind, w: o.w, d: o.d, h: o.h, stone: !!o.stone, by_spec: by, spec });
   clearTimeout(askT); askT = setTimeout(askShapes, 60);
   // Trong lúc chờ, kéo giãn tạm hình cũ.
@@ -100,19 +103,56 @@ async function askShapes() {
   try { for (let i = 0; i < list.length; i += 400) { const got = await (await api('/thiet-ke/hinh', asJson('POST', list.slice(i, i + 400)))).json(); for (const [k, v] of Object.entries(got)) shapes.set(k, v); } }
   catch (e) { toast('Không dựng được hình: ' + e.message); return; }
   if (shapes.size > 3000) for (const k of [...shapes.keys()].slice(0, 1500)) shapes.delete(k);
-  paint();
+  paint(); if (S.picked() && cabinet(S.picked()) && !grabbing && !panBox.contains(document.activeElement)) panel();
+}
+
+// ------------------------------------------------------------- Tủ chia khoang, ghép góc
+/** Tủ thùng tính theo cấu tạo, chia khoang được (tủ góc chữ L và cánh lùa có cách chia riêng). */
+const boxed = o => !!o && byParts(o) && specOf(o)?.shape === 'thung', cabinet = o => boxed(o) && !(specOf(o).sliding > 0);
+const J = joiner({ spec: specOf, can: boxed, plain: o => specOf({ ...o, spec: null }) });
+let grabbing = false;
+function layOf(o) {
+  if (!cabinet(o)) return null; const s = specOf(o);
+  // Tủ đã tự chia thì tính ngay tại chỗ; tủ chia tự động lấy kết quả của lõi Rust.
+  const lay = s.cabins?.length ? layout(s, o.w, tiersOf(s, o.h)) : shape(o).lay; return lay ? { lay, ends: endsOf(s) } : null;
+}
+function bayBox(o) {
+  const b = S.bayOf(o), l = b && layOf(o)?.lay, q = l?.bays[b.i]; if (!q) return null; const s = specOf(o), z = q.cabin.void && !b.t ? null : q.tiers[b.t]?.[b.z];
+  return z ? { x: q.x, w: q.w, y: s.plinth + z.y, h: z.h } : { x: q.x, w: q.w, y: 0, h: s.plinth + l.tiers[0] };
+}
+/** Bấm vào mặt tủ trong 3D: chọn đúng khoang và ô tại điểm đó. */
+function pickAt(o, x, y, up) {
+  const l = layOf(o)?.lay, s = specOf(o); if (!l?.bays.length) return false; const lx = clamp(toLocal(o, x, y)[0] + o.w / 2, 0, o.w), h = up - o.z - s.plinth;
+  let i = l.bays.findIndex(b => lx < b.x + b.w); if (i < 0) i = l.bays.length - 1;
+  const t = l.tiers[1] && h > l.tiers[0] ? 1 : 0, z = l.bays[i].cabin.void && !t ? 0 : Math.max(0, l.bays[i].tiers[t].findIndex(q => h >= q.y)); S.bay = { id: o.id, i, t, z }; panel(); paint(); return true;
+}
+/** Đổi tủ sang danh sách khoang riêng để sửa; giữ nguyên hình hiện tại. */
+function own(o) {
+  const s = specOf(o); if (!s.cabins?.length) { const l = shape(o).lay; if (!l?.bays.length) { toast('Đang tính khoang tủ, thử lại sau giây lát'); return null; } o.spec = o.spec || copy(s); o.spec.cabins = l.bays.map(b => copy(b.cabin)); }
+  else if (!o.spec) o.spec = copy(s);
+  return o.spec.cabins;
+}
+const geoKey = o => JSON.stringify([o.x, o.y, o.z, o.rot, o.w, o.d, o.h, o.solo, o.trim, o.product?.id, { ...specOf(o), ends: 0, cabins: 0 }]);
+function joinUp(again) {
+  const old = new Map((base ? JSON.parse(base).objects : []).map(o => [o.id, o])), ids = new Set(again), sized = new Set();
+  for (const o of S.d.objects) { const p = old.get(o.id); if (!p || geoKey(p) !== geoKey(o)) ids.add(o.id); if (p && p.w !== o.w) sized.add(o.id); old.delete(o.id); }
+  for (const k of old.keys()) ids.add(k); // tủ vừa xoá: dãy kia trở lại bình thường
+  if (!ids.size) return; const was = new Map(S.d.objects.map(o => [o.id, o.w])), fresh = J.join(S.d, ids, sized), cut = S.d.objects.filter(o => o.w !== was.get(o.id));
+  if (fresh.length) toast(`Đã ghép góc ${fresh.map(o => nameOf(o)).join(' với ')}. ${cut.length ? cut.map(o => `${nameOf(o)} cắt còn ${fmt(o.w)} mm cho vừa chỗ.`).join(' ') : 'Cánh và ngăn kéo tránh nhau, có nẹp bù.'}`, true);
 }
 
 // ------------------------------------------------------------- Lưu, hoàn tác
 let base = '', undo = [], redo = [], saveT, dirty = false, saving = null, stuck = false, rev = 0;
-function commit() {
+/** `again`: tủ cần tính lại chỗ ghép dù chưa đổi gì. */
+function commit(again) {
   for (const r of hosts(S.d)) for (const o of r.openings) { o.at = Math.round(o.at); o.w = Math.round(o.w); }
+  joinUp(Array.isArray(again) ? again : []);
   const now = JSON.stringify(S.d);
   if (now === base) { panel(); paint(); return; }
   undo.push(base); if (undo.length > 150) undo.shift(); redo = []; base = now; changed();
 }
 function changed() { dirty = true; saved('Đang lưu…'); clearTimeout(saveT); saveT = setTimeout(save, 450); panel(); paint(); toolbar(); }
-function back(from, to) { if (!from.length) return; to.push(base); base = from.pop(); S.d = JSON.parse(base); if (S.sel && !exists(S.sel)) S.sel = null; changed(); }
+function back(from, to) { if (!from.length) return; to.push(base); base = from.pop(); S.d = JSON.parse(base); if (S.sel && !exists(S.sel)) S.sel = null; S.bay = null; changed(); }
 const exists = s => (s.type === 'object' ? S.d.objects.some(o => o.id === s.id) : s.type === 'opening' ? !!S.opening(s.id)[1] : s.type === 'free' ? S.d.walls.some(w => w.id === s.id) : S.d.rooms.some(r => r.id === s.id && (s.wall === undefined || s.wall < r.pts.length)));
 async function save() {
   clearTimeout(saveT);
@@ -434,7 +474,7 @@ function survey() {
 }
 
 // ------------------------------------------------------------- Thông số (phải)
-let panT;
+let panT, wide = false;
 const openPanel = s => { side = s; };
 function panel() { clearTimeout(panT); panT = setTimeout(renderPanel); }
 function renderPanel() {
@@ -442,6 +482,7 @@ function renderPanel() {
   const s = S.sel; let body;
   const fw = s?.type === 'free' && S.d.walls.find(w => w.id === s.id);
   if (fw) body = freePanel(fw); else if (s?.type === 'object' && S.picked()) body = objectPanel(S.picked()); else if (s?.type === 'opening' && S.opening(s.id)[1]) body = openingPanel(...S.opening(s.id)); else if (s && S.d.rooms.some(r => r.id === s.id)) body = roomPanel(S.d.rooms.find(r => r.id === s.id), s.wall); else body = projectPanel();
+  root.classList.toggle('rong', wide && s?.type === 'object' && cabinet(S.picked()));
   panBox.dataset.of = of; const list = h('div.tk-list', {}, body);
   panBox.replaceChildren(list, summary());
   for (const d of panBox.querySelectorAll('details')) if (open.has(d.dataset.k)) d.open = true;
@@ -462,27 +503,135 @@ function objectPanel(o) {
     h('div.tk-row', {}, h('button', { onclick: () => rotate(o, 90) }, 'Xoay 90°'), h('button', { onclick: () => duplicate(o) }, 'Nhân bản'), p && h('button', { onclick: () => fillWall(o), title: 'Kéo dài tới tường hoặc tủ hai bên' }, 'Kéo kín tường'), v3 && h('button', { onclick: () => { if (view === '2d') setView('both'); v3.faceObject(o); } }, 'Nhìn gần'), h('button.danger', { onclick: () => remove() }, 'Xoá')),
     S.sizable(o) && h('div.tk-3', {}, mm('Dài', o.w, v => { const [l, q] = gaps(S.d, o); resize(o, l !== null && l < 5 ? 'r' : q !== null && q < 5 ? 'l' : 'r', v); }, { k: 'w' }), mm('Sâu', o.d, v => resize(o, 'f', v), { min: p ? 0 : 1 }), mm('Cao', o.h, v => { o.h = v; })),
     h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
-    p ? productPanel(o, p, row) : !POINTS.has(o.kind) && swatches('Màu', C.finishes, o.color, v => { o.color = v; }),
+    p ? [cabinet(o) && cabinPanel(o), cornerPanel(o), productPanel(o, p, row)] : !POINTS.has(o.kind) && swatches('Màu', C.finishes, o.color, v => { o.color = v; }),
     h('label.f', {}, h('span', {}, 'Tên hiển thị'), h('input', { value: o.name, placeholder: isProduct(o) ? p.name : C.decor.get(o.kind)?.item.name, 'data-f': 'name', onchange: e => { o.name = e.target.value; commit(); } }))];
 }
 function productPanel(o, p, row) {
-  const s = specOf(o), by = p.cost_mode === 'boctach', edit = f => v => { if (!o.spec) o.spec = copy(s); f(o.spec, v); }, corner = by && s.shape === 'goc', box = by && (s.shape === 'thung' || corner), lua = box && !corner && s.sliding > 0;
+  const s = specOf(o), by = p.cost_mode === 'boctach', edit = f => v => { if (!o.spec) o.spec = copy(s); f(o.spec, v); }, corner = by && s.shape === 'goc', box = by && (s.shape === 'thung' || corner), lua = box && !corner && s.sliding > 0, mine = box && !corner && !lua && s.cabins?.length > 0;
   const slide = edit((q, v) => { q.sliding = v === 1 ? (s.sliding > 1 ? 0 : 2) : v; if (q.sliding) { q.slider ||= C.sliders[0]?.[0] || ''; q.track ||= C.tracks[0]?.[0] || ''; } });
   const set = k => edit((q, v) => { q[k] = v; });
   return [
     by && s.front && swatches('Màu cánh / mặt ngoài', C.finishes, o.color, v => { o.color = v; lastColor.color = v; }), box && swatches('Màu thùng', C.finishes, o.color2, v => { o.color2 = v; lastColor.color2 = v; }),
     mismatch(o, s, by) && h('small', {}, mismatch(o, s, by)),
     h('div.tk-checks', {}, box && check('Có mặt đá phía trên', o.stone, v => { o.stone = v; }), check('Khách tự lo, không báo giá', o.skip, v => { o.skip = v; })),
-    box && h('details', { 'data-k': 'chia' }, h('summary', {}, corner ? 'Cấu tạo tủ góc' : 'Chia khoang, cánh, ngăn kéo'),
-      corner ? mm('Sâu thân tủ (cả cánh)', arm(o), set('arm'), { min: 200, max: Math.min(o.w, o.d) - 150 }) : [count('Cánh lùa', s.sliding, 8, slide, 'không, cánh mở'), count('Số khoang', s.modules, 12, set('modules'), 'tự chia'),
-        !lua && [count('Khoang ngăn kéo', s.drawer_modules, 12, set('drawer_modules')), count('Ngăn kéo mỗi khoang', s.drawers_per_module, 8, set('drawers_per_module')), count('Khoang hở', s.open_modules, 12, set('open_modules'))], count('Ngăn kéo âm', s.inner_drawers, 20, set('inner_drawers'))],
-      count('Số đợt' + (corner ? '' : ' mỗi khoang'), s.shelves, 12, set('shelves')), !corner && !lua && count('Cánh mỗi khoang', s.doors_per_module, 2, set('doors_per_module'), 'tự chọn'), count('Tấm che hồi', s.end_panels, 2, set('end_panels')),
+    box && h('details', { 'data-k': 'chia' }, h('summary', {}, corner ? 'Cấu tạo tủ góc' : mine ? 'Phào chân, tấm che, tầng kịch trần' : 'Chia nhanh theo số lượng'),
+      corner ? mm('Sâu thân tủ (cả cánh)', arm(o), set('arm'), { min: 200, max: Math.min(o.w, o.d) - 150 }) : [!mine && count('Cánh lùa', s.sliding, 8, slide, 'không, cánh mở'), !mine && count('Số khoang', s.modules, 12, set('modules'), 'tự chia'),
+        !lua && !mine && [count('Khoang ngăn kéo', s.drawer_modules, 12, set('drawer_modules')), count('Ngăn kéo mỗi khoang', s.drawers_per_module, 8, set('drawers_per_module')), count('Khoang hở', s.open_modules, 12, set('open_modules'))], !mine && count('Ngăn kéo âm', s.inner_drawers, 20, set('inner_drawers'))],
+      !mine && count('Số đợt' + (corner ? '' : ' mỗi khoang'), s.shelves, 12, set('shelves')), !corner && !lua && !mine && count('Cánh mỗi khoang', s.doors_per_module, 2, set('doors_per_module'), 'tự chọn'), count('Tấm che hồi', s.end_panels, 2, set('end_panels')),
       h('div.tk-2', {}, mm('Phào chân', s.plinth, set('plinth'), { min: 0, max: 500 }), mm('Tầng kịch trần', s.upper_h, set('upper_h'), { min: 0, max: 2400 }))),
     by && h('details', { 'data-k': 'vattu' }, h('summary', {}, 'Vật liệu, phụ kiện'),
       select('Ván thùng', C.boards, s.carcass, set('carcass')), select('Ván cánh', C.boards, s.front, set('front'), 'Không có cánh'), box && select('Ván hậu', C.boards, s.back, set('back'), 'Không có hậu'), lua && select('Bộ cánh lùa', C.sliders, s.slider, set('slider'), 'Không'), lua && select('Ray cánh lùa', C.tracks, s.track, set('track'), 'Không'), box && !lua && select(corner ? 'Bản lề góc' : 'Bản lề', C.hinges, s.hinge, set('hinge'), 'Không'), box && !corner && select('Ray ngăn kéo', C.slides, s.slide, set('slide'), 'Không'), select('Tay nắm', C.handles, s.handle, set('handle'), 'Không')),
-    o.spec && h('button.link', { onclick: () => { o.spec = null; commit(); } }, 'Trả cấu tạo về mẫu trong Bảng giá'),
+    o.spec && h('button.link', { onclick: () => { o.spec = null; S.bay = null; commit([o.id]); } }, 'Trả cấu tạo về mẫu trong Bảng giá'),
+    box && h('button', { onclick: () => keepAsProduct(o) }, 'Lưu tủ này thành mẫu'),
     row && !o.skip && h('div.tk-cost', {}, h('span', {}, `${row.qty} ${row.unit} × ${row.price} đ`), h('b', {}, row.amount + ' đ'), row.from_cost && h('small', {}, 'Khác mẫu niêm yết nên giá tính từ giá vốn + lợi nhuận'), row.margin && h('small.noibo' + (row.low ? '.lo' : ''), {}, `Lãi ${row.margin}%`)),
   ];
+}
+// ------------------------------------------------------------- Ghép góc, chia khoang
+function cornerPanel(o) {
+  const list = boxed(o) ? J.joints(S.d, o).filter((r, i, l) => l.findIndex(q => q.other === r.other) === i) : [], redo = (...q) => commit([o.id, ...q.map(x => x.id)]); if (!list.length) return null;
+  const done = (ok, r, msg) => { if (!ok) { toast(msg); return; } redo(r.other); };
+  const good = !o.solo && list.every(r => r.ok && !r.other.solo && (r.type !== 'run' || r.fits));
+  return h('details.tk-ghep', { 'data-k': 'goc' + good, open: !good }, h('summary', {}, good ? `Đã ghép góc với ${list.map(r => nameOf(r.other)).join(', ')}` : 'Góc giao với tủ khác'),
+    list.map(r => {
+      const off = o.solo || r.other.solo, name = nameOf(r.other), lack = r.type === 'run' && !r.fits;
+      return h('div.tk-goc', {}, h('p' + (r.ok && !off ? '.mute' : '.tk-warn'), {}, off ? `Đang tắt ghép góc với ${name}.` : r.type === 'tall' ? `${nameOf(r.a)} cao hơn hẳn nên cánh bị ${nameOf(r.b)} chắn phần dưới. Hãy cho dãy thấp chạy suốt vào góc.` : lack ? `${r.runs ? 'Tủ này' : name} chạy vào góc nhưng chỉ dài ${fmt(r.a.w)} mm, cần ít nhất ${fmt(r.need)} mm để có cánh lấy đồ trong góc.` : !r.ok ? `Chưa ghép góc với ${name}: cánh có thể vướng nhau.` : r.type === 'corner' ? `Chạm góc với ${name}, hai bên đã có nẹp bù.` : r.runs ? `Chạy suốt vào góc, khuất ${fmt(r.cover)} mm sau ${name}.` : `Đâm vào mặt trước ${name}, có nẹp bù.`),
+        h('div.tk-row', {}, !off && !r.ok && !lack && r.type !== 'tall' && h('button.primary', { onclick: () => redo(r.other) }, 'Ghép góc'),
+          !off && lack && h('button.primary', { onclick: () => done(J.widen(S.d, r), r, 'Không còn chỗ để nới; hãy đổi dãy chạy suốt hoặc dùng tủ góc liền khối') }, `Nới tới ${fmt(r.need)} mm`),
+          !off && r.type !== 'corner' && h('button' + (r.type === 'tall' ? '.primary' : ''), { onclick: () => done(J.swap(S.d, r), r, 'Dãy đang chạy suốt quá ngắn để đổi') }, 'Đổi dãy chạy suốt'),
+          !off && r.type === 'run' && cornerCard(r.a) && h('button', { onclick: () => useCorner(r) }, 'Dùng tủ góc chữ L')));
+    }),
+    !o.solo && h('div.tk-2', {}, mm('Nẹp bù ở góc', o.trim || TRIM, v => { o.trim = v === TRIM ? 0 : v; }, { min: 15, max: 300 })),
+    check('Tự ghép góc với tủ vuông góc', !o.solo, v => { o.solo = !v; }));
+}
+/** Mẫu tủ góc liền khối hợp với tủ `a`: cùng loại treo hoặc đặt sàn, cao gần nhất. */
+const cornerCard = a => (specOf(a).front ? C.products.filter(c => c.product.spec.shape === 'goc' && c.product.cost_mode === 'boctach' && (c.product.elev > 1000) === (a.z > 1000) && Math.abs(c.product.h - a.h) < 500).sort((p, q) => Math.abs(p.product.h - a.h) - Math.abs(q.product.h - a.h))[0] : null);
+function useCorner(r) {
+  const a = r.a, o = makeObject(cornerCard(a)), s = specOf(a); o.id = newId(); Object.assign(o, { z: a.z, h: a.h, color: a.color, color2: a.color2, stone: a.stone });
+  const q = o.spec = copy(o.product.spec); Object.assign(q, { arm: a.d, plinth: s.plinth, carcass: s.carcass, front: s.front, back: s.back, edge: s.edge, front_edge: s.front_edge, handle: s.handle });
+  if (o.w < a.d + 250) o.w = o.d = a.d + 300;
+  if (a.d !== r.b.d) { toast('Hai dãy tủ sâu khác nhau nên chưa thay được bằng tủ góc liền khối'); return; }
+  if (!J.corner(S.d, r, o)) { toast('Một trong hai dãy quá ngắn để nhường chỗ cho tủ góc'); return; }
+  S.sel = { type: 'object', id: o.id }; S.bay = null; commit([a.id, r.b.id]);
+}
+function drag(e, move) {
+  grabbing = true; const mv = q => { move(q); S.live(); }, up = () => { grabbing = false; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); commit(); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
+const step = (v, e) => (e.shiftKey ? Math.round(v) : Math.round(v / 10) * 10);
+function cabinPanel(o) {
+  const L = layOf(o), s = specOf(o); if (!L) return h('p.mute', {}, 'Đang tính khoang tủ…'); const lay = L.lay; if (!lay.bays.length) return null;
+  const n = lay.bays.length, sel = S.bayOf(o); if (sel) { sel.i = Math.min(sel.i, n - 1); sel.t = Math.min(sel.t, lay.tiers.length - 1); sel.z = Math.min(sel.z, lay.bays[sel.i].tiers[sel.t].length - 1); }
+  const act = {
+    pick: (i, t, z) => { S.bay = { id: o.id, i, t, z }; panel(); paint(); }, drag,
+    dim: i => { act.pick(i, 0, 0); setTimeout(() => { const f = panBox.querySelector('[data-f=rongkhoang]'); f?.focus(); f?.select(); }, 30); },
+    width: (i, w, sum, v, e) => { const c = own(o); if (!c) return; let x = clamp(step(w + v, e), MIN_CABIN, sum - MIN_CABIN); if (!e.shiftKey && Math.abs(x - sum / 2) < 12) x = Math.round(sum / 2); c[i].w = x; c[i + 1].w = sum - x; },
+    height: (i, t, z, q, sum, v, e) => { const c = own(o); if (!c) return; const zs = c[i][t ? 'up' : 'zones'], x = clamp(step(q + v, e), MIN_ZONE, sum - MIN_ZONE); zs[z].h = x; if (zs[z + 1].h > 0 || !zs.some((r, k) => k !== z && !r.h)) zs[z + 1].h = sum - x; },
+  };
+  const edit = f => () => { const c = own(o); if (!c) return; if (f(c) === false) return; commit(); }, W = root.classList.contains('rong') && innerWidth > 900 ? 508 : innerWidth > 1180 || innerWidth <= 900 ? 290 : 260;
+  const near = merging(o);
+  return h('div.tk-tu', {},
+    h('div.tk-head', {}, h('h4', {}, `Mặt đứng, ${n} khoang`), innerWidth > 900 && h('button', { 'aria-pressed': String(wide), onclick: () => { wide = !wide; panel(); } }, wide ? 'Thu nhỏ' : 'Phóng to')),
+    elevation(o, s, lay, sel, W, act),
+    sel ? bayTools(o, lay, sel, edit) : h('p.mute', {}, 'Bấm một khoang để chỉnh. Kéo vạch giữa hai khoang để đổi bề rộng; bấm số đo để gõ. Trong 3D cũng bấm chọn được.'),
+    h('div.tk-row', {}, h('button', { onclick: edit(c => { const i = sel ? sel.i + 1 : c.length; if (c.length >= 40 || lay.bays.reduce((a, b) => a + b.w, 0) < (c.length + 1) * 200) { toast('Tủ không còn chỗ cho khoang mới, hãy kéo dài tủ trước'); return false; } c.splice(i, 0, sel ? copy(c[sel.i]) : cabin([zone('canh', { shelves: 1 })])); c[i].w = 0; if (c.every((q, k) => k === i || q.w)) c.forEach(q => { q.w = 0; }); S.bay = { id: o.id, i, t: 0, z: 0 }; }) }, '+ Khoang'),
+      s.cabins?.some(c => c.w) && h('button', { onclick: edit(c => { c.forEach(q => { q.w = 0; }); }) }, 'Chia đều'),
+      near && h('button', { title: `Gộp với ${nameOf(near.q)} thành một dãy`, onclick: () => merge(o, near) }, 'Gộp với tủ kề'),
+      sel && n > 1 && h('button', { onclick: () => splitOff(o, lay, sel.i) }, 'Tách thành tủ rời')));
+}
+function bayTools(o, lay, sel, edit) {
+  const b = lay.bays[sel.i], c = b.cabin, n = lay.bays.length, slots = b.tiers[sel.t], q = slots[sel.z], z = q.zone, list = r => r[sel.i][sel.t ? 'up' : 'zones'], gone = c.void && !sel.t;
+  const s = specOf(o), tall = lay.tiers[sel.t] > 1500, set = (k, v) => edit(r => { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z][k] = v; })();
+  const num = (label, k, max, zero) => count(label, z[k], max, v => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z][k] = v; } }, zero), wide1 = z.n === 1 || (!z.n && b.w <= 600), rods = z.kind === 'canh' || z.kind === 'ho';
+  return h('div.tk-wall', { 'data-k': 'khoang' },
+    h('div.tk-head', {}, h('h4', {}, `Khoang ${sel.i + 1} trên ${n}`), h('div.tk-row', {},
+      h('button', { disabled: !sel.i, title: 'Đổi chỗ sang trái', 'aria-label': 'Đổi chỗ sang trái', onclick: edit(r => { r.splice(sel.i - 1, 0, ...r.splice(sel.i, 1)); S.bay.i--; }) }, '←'),
+      h('button', { disabled: sel.i === n - 1, title: 'Đổi chỗ sang phải', 'aria-label': 'Đổi chỗ sang phải', onclick: edit(r => { r.splice(sel.i + 1, 0, ...r.splice(sel.i, 1)); S.bay.i++; }) }, '→'),
+      h('button', { disabled: b.w < 2 * MIN_CABIN + 100, onclick: edit(r => { const half = Math.floor(b.w / 2), p = copy(r[sel.i]); r[sel.i].w = half; p.w = b.w - half; r.splice(sel.i + 1, 0, p); }) }, 'Chia đôi'),
+      h('button.danger', { disabled: n < 2, onclick: edit(r => { r.splice(sel.i, 1); S.bay = null; }) }, 'Xoá'))),
+    h('div.tk-2', {}, mm('Bề rộng', b.w, v => { const r = own(o); if (!r) return false; const others = lay.bays.filter((_, i) => i !== sel.i), sum = lay.bays.reduce((a, x) => a + x.w, 0); if (n > 1 && v > sum - (n - 1) * MIN_CABIN) { toast(`Rộng nhất ${fmt(sum - (n - 1) * MIN_CABIN)} mm khi các khoang khác còn ${MIN_CABIN} mm`); return false; }
+      r[sel.i].w = v; if (n === 1) { r[0].w = 0; resize(o, 'r', o.w + v - b.w); } else if (r.every(x => x.w)) { const k = others.length && r.findIndex((x, i) => i === (sel.i + 1 < n ? sel.i + 1 : sel.i - 1)); r[k].w = 0; } }, { min: MIN_CABIN, max: 12000, k: 'rongkhoang' }),
+      s.cabins?.[sel.i]?.w > 0 ? h('button', { onclick: edit(r => { r[sel.i].w = 0; }) }, 'Để tự chia') : h('p.mute', {}, 'Đang tự chia')),
+    !sel.t && check('Khoang trống, không làm thùng (máy rửa bát, máy giặt…)', c.void, v => { const r = own(o); if (r) r[sel.i].void = v; }),
+    !gone && [h('div.tk-mau', { role: 'group', 'aria-label': 'Mẫu khoang' }, PRESETS.filter(p => !p[2] || tall).filter(p => p[0] !== '3 ngăn kéo' || !tall).map(([name, f]) => h('button', { type: 'button', title: name, onclick: edit(r => { r[sel.i][sel.t ? 'up' : 'zones'] = f(); S.bay.z = 0; }) }, mini(f()), h('span', {}, name)))),
+      h('h4', {}, slots.length > 1 ? `Ô ${sel.z + 1} trên ${slots.length}, tính từ trên xuống` : 'Mặt trước của khoang'),
+      h('div.tk-kieu', { role: 'group', 'aria-label': 'Kiểu ô' }, KINDS.map(([k, name]) => h('button' + (z.kind === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(z.kind === k), onclick: () => edit(r => { const l = list(r); if (!l.length) l.push(copy(z)); Object.assign(l[sel.z], { kind: k, n: k === 'keo' ? Math.max(2, z.kind === 'keo' ? z.n : Math.round(q.h / 260)) : 0 }); })() }, name))),
+      z.kind === 'canh' && [num('Số cánh', 'n', 3, 'tự chọn'), wide1 && h('div.tk-count', {}, h('span', {}, 'Bản lề'), h('div.tk-seg', {}, [[0, 'Tự chọn'], [1, 'Trái'], [2, 'Phải']].map(([v, t]) => h('button' + (z.side === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(z.side === v), onclick: () => set('side', v) }, t))))],
+      z.kind === 'keo' && num('Số ngăn kéo', 'n', 8), (rods || z.kind === 'nang') && num('Số đợt', 'shelves', 12), rods && num('Ngăn kéo âm', 'inner', 8), rods && q.h > 900 && check('Suốt treo áo', z.rod, v => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z].rod = v; } }),
+      !['ho', 'tb'].includes(z.kind) && s.front && select('Mặt cánh của ô này', C.boards.filter(x => x[0] !== s.front), z.front === s.front ? '' : z.front, v => { const r = own(o); if (r) { const l = list(r); if (!l.length) l.push(copy(z)); l[sel.z].front = v; } }, 'Giống cả tủ'),
+      slots.length > 1 && h('div.tk-2', {}, mm('Chiều cao ô', q.h, v => { const r = own(o); if (!r) return false; const l = list(r), most = lay.tiers[sel.t] - (slots.length - 1) * MIN_ZONE; if (v > most) { toast(`Cao nhất ${fmt(most)} mm`); return false; } l[sel.z].h = v; if (l.every(x => x.h)) l[sel.z + 1 < l.length ? sel.z + 1 : sel.z - 1].h = 0; }, { min: MIN_ZONE, k: 'caoo' }), z.h > 0 ? h('button', { onclick: () => set('h', 0) }, 'Để tự chia') : h('p.mute', {}, 'Đang tự chia')),
+      h('div.tk-row', {}, [['+ Ô phía trên', 0], ['+ Ô phía dưới', 1]].map(([t, k]) => h('button', { disabled: slots.length >= 8 || q.h < 2 * MIN_ZONE, onclick: edit(r => { const l = list(r); if (!l.length) l.push(copy(z)); if (l.every(x => x.h)) l[sel.z].h = 0; l.splice(sel.z + k, 0, zone(k ? 'keo' : 'canh', k ? { n: 1 } : {})); S.bay.z += k; }) }, t)),
+        slots.length > 1 && h('button.danger', { onclick: edit(r => { const l = list(r); l.splice(sel.z, 1); if (l.every(x => x.h)) l[0].h = 0; S.bay.z = 0; }) }, 'Bỏ ô'))]);
+}
+/** Tủ nằm khít bên cạnh, cùng cỡ và vật liệu nên gộp được thành một dãy. */
+function merging(o) {
+  const s = specOf(o), same = ['carcass', 'front', 'back', 'edge', 'front_edge', 'hinge', 'slide', 'handle', 'leg', 'plinth', 'upper_h', 'top_rails'];
+  for (const q of S.d.objects) {
+    if (q === o || !cabinet(q) || q.skip !== o.skip || q.stone !== o.stone || q.d !== o.d || q.h !== o.h || q.z !== o.z || q.color !== o.color || q.color2 !== o.color2 || Math.abs(q.rot - o.rot) > 0.5) continue;
+    const [x, y] = toLocal(o, q.x, q.y), r = specOf(q); if (Math.abs(y) > 2 || Math.abs(Math.abs(x) - (o.w + q.w) / 2) > 2 || same.some(k => s[k] !== r[k])) continue; return { q, right: x > 0 };
+  }
+  return null;
+}
+function merge(o, { q, right }) {
+  const la = layOf(o)?.lay, lb = layOf(q)?.lay, a = own(o), b = own(q); if (!a || !b) return; a.forEach((c, i) => { c.w = la.bays[i].w; }); b.forEach((c, i) => { c.w = lb.bays[i].w; });
+  const w = o.w + q.w, e = endsOf(q.spec); o.spec.cabins = right ? [...a, ...b] : [...b, ...a]; o.spec.ends = right ? [endsOf(o.spec)[0], e[1]] : [e[0], endsOf(o.spec)[1]]; resize(o, right ? 'r' : 'l', w);
+  S.d.objects = S.d.objects.filter(x => x !== q); S.bay = null; commit([o.id]); toast('Đã gộp thành một dãy tủ', true);
+}
+/** Tách khoang `i` thành tủ rời; phần bên phải (nếu có) thành một tủ nữa. */
+function splitOff(o, lay, i) {
+  const c = own(o); if (!c) return; c.forEach((x, k) => { x.w = lay.bays[k].w; }); const part = (from, to) => {
+    if (from >= to) return null; const p = copy(o), l = lay.bays[from], r = lay.bays[to - 1], x0 = from ? l.bx : 0, x1 = to < c.length ? lay.bays[to].bx : o.w; p.w = x1 - x0; p.spec.cabins = copy(c.slice(from, to)); p.link = [0, 0]; p.spec.ends = [0, 1].map(k => ((k ? to === c.length : !from) ? copy(endsOf(o.spec)[k]) : { blind: 0, filler: 0, butt: false }));
+    const a = o.rot * Math.PI / 180, m = (x0 + x1 - o.w) / 2; p.x = Math.round((o.x + Math.cos(a) * m) * 100) / 100; p.y = Math.round((o.y + Math.sin(a) * m) * 100) / 100; if (r) p.spec.cabins.forEach(x => { if (to - from === 1) x.w = 0; }); return p;
+  };
+  const [L, M, R] = [part(0, i), part(i, i + 1), part(i + 1, c.length)]; M.id = L ? newId() : o.id; if (R) R.id = newId();
+  S.d.objects.splice(S.d.objects.indexOf(o), 1, ...[L, M, R].filter(Boolean)); S.sel = { type: 'object', id: M.id }; S.bay = null; commit([M.id, ...(R ? [R.id] : []), ...(L ? [L.id] : [])]);
+}
+/** Lưu tủ đã chỉnh thành mẫu trong Bảng giá. */
+async function keepAsProduct(o) {
+  const name = prompt('Tên mẫu trong thư viện:', o.name || nameOf(o) + ' (riêng)')?.trim(); if (!name) return;
+  try { const c = await (await api('/thiet-ke/mau', asJson('POST', { ...o, name }))).json(), i = C.products.findIndex(p => p.product.id === c.product.id); if (i < 0) C.products.push(c); else C.products[i] = c; C.product.set(c.product.id, c);
+    if (v3) { const t = new Thumbs(S.mats), z = c.product; try { thumbs.set(cardKey(c), t.make(c.prims, { kind: 'sp', w: z.w, d: z.d, h: z.h, color: o.color || 'soi', color2: o.color2 || 'trang', stone: o.stone })); } finally { t.free(); } }
+    library(); toast(`Đã lưu “${name}” vào thư viện, nhóm ${c.product.group}`, true);
+  } catch (e) { toast(e.message); }
 }
 function mismatch(o, s, by) {
   if (!by || !s.front || /kính/i.test(C.board.get(s.front) || '')) return '';

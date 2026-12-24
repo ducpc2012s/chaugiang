@@ -71,24 +71,48 @@ Kéo tên phòng để ghép các phòng; chúng tự khít nhau đúng một b�
 **2. Đặt đồ.** Kéo thẻ từ thư viện vào mặt bằng hoặc vào hình 3D (trên điện thoại: chạm thẻ rồi chạm chỗ đặt). Tủ tự áp lưng vào tường và khít vào nhau. Giữ `Shift` để đặt tự do. Bấm vào một món để:
 
 - kéo chấm tròn hoặc gõ số để đổi kích thước; gõ khoảng cách tới tường trái, phải; **Kéo kín tường** để lấp hết khoảng trống;
-- đổi màu, số khoang, ngăn kéo, loại ván, phụ kiện, thêm mặt đá.
+- chỉnh từng khoang trên mặt đứng, đổi màu, loại ván, phụ kiện, thêm mặt đá.
 
 Phím tắt: `R` xoay, `Ctrl+D` nhân bản, `Delete` xoá, `Ctrl+Z` hoàn tác, mũi tên dịch 10 mm.
 
-**3. Kiểm tra.** Khung bên phải nhắc các chỗ tủ chồng nhau, chắn cửa, xuyên tường, cao hơn trần, che ổ điện hoặc đầu nước, cao hơn viền trần giật cấp, hai phòng đè lên nhau. Bấm **Mở cánh**, **Đi trong phòng** để cho khách xem; lưu ảnh hoặc in bản vẽ.
+**3. Kiểm tra.** Khung bên phải nhắc các chỗ tủ chồng nhau, chắn cửa, xuyên tường, cao hơn trần, che ổ điện hoặc đầu nước, cánh mở vướng tủ hay đồ vuông góc, cao hơn viền trần giật cấp, hai phòng đè lên nhau. Bấm **Mở cánh**, **Đi trong phòng** để cho khách xem; lưu ảnh hoặc in bản vẽ.
 
 **4. Vật tư và báo giá.** **Vật tư & cắt ván** ra số tấm ván theo từng màu, nẹp, phụ kiện, bảng cắt và sơ đồ cắt. **Tạo báo giá** đưa mọi sản phẩm vào báo giá theo phòng.
 
 - Sửa bản vẽ rồi bấm **Cập nhật báo giá**: chỉ những gì bản vẽ thay đổi mới được ghi sang. Dòng tự thêm, đơn giá và câu chữ đã sửa tay trên báo giá được giữ nguyên. Báo giá đã khoá thì phần mềm lập bản điều chỉnh.
 - Đơn giá lấy từ **Bảng giá**. Sản phẩm bán theo cái mà đổi kích thước, hoặc bất kỳ sản phẩm nào đổi vật liệu, được tính lại từ giá vốn + lợi nhuận vì đơn giá niêm yết không còn đúng.
-- Mặt đá tính theo tổng chiều dài các tủ có mặt đá. Tủ góc liền khối tính hai cạnh tường trừ phần góc chung; nếu đặt hai dãy tủ thẳng thì góc giao tính theo cách bạn đặt tủ.
+- Mặt đá tính theo tổng chiều dài các tủ có mặt đá. Tủ góc liền khối tính hai cạnh tường trừ phần góc chung; hai dãy tủ thẳng đã ghép góc thì ô góc chỉ tính một lần, cho dãy chạy suốt.
 - Sàn, len chân tường, trần, sơn tính theo diện tích thật của phòng (đã trừ cửa) khi tích chọn trong phòng. Các mục này chưa có đơn giá mẫu, cần nhập ở **Bảng giá**.
 
 Hình 3D của tủ dựng từ đúng danh sách tấm ván dùng để cắt, nên nhìn thấy gì thì bảng cắt có đúng tấm đó.
 
+### Chỉnh tủ theo từng khoang (cabin)
+
+Chọn một tủ, khung bên phải hiện **mặt đứng** của nó. **Phóng to** để làm việc trên hình lớn.
+
+- Bấm một khoang trên mặt đứng, hoặc bấm thẳng vào khoang trong hình 3D (khi tủ đang được chọn), rồi chọn mẫu: một cánh, hai cánh, ngăn kéo, ngăn kéo + cánh, hở, cánh nâng, treo áo, đợt gấp đồ, lò + vi sóng.
+- Kéo vạch giữa hai khoang để đổi bề rộng, kéo vạch giữa hai ô để đổi chiều cao; hoặc bấm số đo rồi gõ. Khoang có số in đậm là đã đặt cứng, các khoang còn lại tự chia đều phần còn lại khi tủ dài ra hay ngắn lại.
+- Mỗi khoang chia được nhiều ô chồng lên nhau. Mỗi ô chọn riêng: cánh mở (số cánh, bên bản lề), ngăn kéo, hở, cánh nâng, ô thiết bị, mặt giả; số đợt, ngăn kéo âm, suốt treo, ván mặt riêng (ví dụ cánh kính).
+- **Khoang trống** chừa chỗ cho máy rửa bát, máy giặt: không có thùng, không tính ván, mặt đá vẫn chạy qua.
+- Đổi chỗ, chia đôi, thêm, xoá khoang; **Tách thành tủ rời**, **Gộp với tủ kề**; **Lưu tủ này thành mẫu** để dùng lại ở công trình khác. Thư viện có sẵn nhóm **Cabin lẻ** để ghép dãy.
+
+Tủ chưa chỉnh khoang vẫn khai nhanh theo số lượng như trước. Tủ cánh lùa và tủ góc liền khối có cách chia riêng.
+
+### Hai dãy tủ giao nhau ở góc
+
+Đặt hoặc kéo một tủ tới chạm tủ vuông góc với nó, phần mềm tự ghép góc:
+
+- **Dãy chạy suốt** đi tận vào góc. Phần nằm sau dãy kia là góc khuất: không làm cánh, có tấm bịt. Sau góc khuất là nẹp bù 50 mm rồi tới khoang góc có cánh 450 mm để lấy đồ; bản lề nằm phía xa góc.
+- **Dãy đâm vào** được dời hoặc cắt ngắn cho vừa mặt trước dãy kia, có nẹp bù để cánh và ngăn kéo mở không chạm tay nắm; len chân nối liền.
+- Mục **góc giao** trong khung thông số cho phép đổi dãy chạy suốt, đổi bề rộng nẹp, thay bằng tủ góc chữ L liền khối, hoặc tắt tự ghép. Khoang góc quá ngắn thì có nút nới đủ chỗ.
+- Tủ cao đứng cạnh dãy thấp không thể bỏ khuất cả chiều cao, nên phần mềm đề nghị cho dãy thấp chạy suốt.
+- Bản vẽ cũ không tự đổi khi mở. Chọn tủ có cảnh báo “mở vướng” rồi bấm **Ghép góc**.
+
+Chỉ ghép tự động cho góc 90°, dãy đâm vào ở đầu tủ. Đâm vào giữa thân tủ (chữ T) thì có cảnh báo, cần tự chia lại khoang.
+
 ### Tủ cánh lùa và tủ góc liền khối
 
-**Cánh lùa**: chọn tủ → **Chia khoang, cánh, ngăn kéo → Cánh lùa**, hoặc kéo mẫu “Tủ quần áo cánh lùa”.
+**Cánh lùa**: chọn tủ → **Chia nhanh theo số lượng → Cánh lùa**, hoặc kéo mẫu “Tủ quần áo cánh lùa”.
 
 - Rộng cánh = (lọt lòng + 40 × (số cánh − 1)) ÷ số cánh; cao cánh = lọt lòng − 40. Hai lớp cánh và khe ray chiếm 46 mm + 2 lần dày cánh, nên vách và đợt lùi vào chừng đó. Nên làm tủ sâu từ 600 mm.
 - Ray tính cả trên lẫn dưới, làm tròn lên mét. Ngăn kéo âm chỉ đặt ở khoang kéo ra không vướng cánh, có hai vách đệm.
@@ -120,6 +144,9 @@ Có thể đặt khối lượng tối thiểu mỗi chiếc (ví dụ tủ 0,7 
 | Đáy, nóc, đợt | (rộng khoang − 2 × dày ván) × sâu hồi; đợt lùi 20 mm |
 | Hậu | cao thùng × rộng khoang (hậu ốp) |
 | Cánh, mặt ngăn kéo | trừ khe hở 3 mm, dán cạnh 4 mặt |
+| Vách ngang giữa hai ô khác loại | như đáy tủ |
+| Góc khuất | tấm bịt bằng ván thùng: cao thùng × phần khuất |
+| Nẹp bù | ván cánh: cao thùng × bề rộng nẹp, dán cạnh 4 mặt |
 | Bản lề mỗi cánh | ≤ 900: 2 · ≤ 1600: 3 · ≤ 2000: 4 · ≤ 2400: 5 · hơn: 6 |
 
 **Giá thành** = (ván + nẹp + phụ kiện + vật tư phụ + công xưởng + công dán cạnh + công lắp) × (1 + % chi phí chung)
@@ -164,6 +191,7 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 ## Giới hạn hiện tại
 
 - Bóc tách dựng sẵn cho thùng tủ (cánh mở, cánh lùa), tủ góc chữ L vuông, tấm phẳng, giường và bàn. Tủ góc vát chéo, góc không vuông, chi tiết cong khai báo từng chi tiết trong “Chi tiết ván”. Tủ góc chưa có ngăn kéo và mâm xoay (thêm mâm xoay ở phụ kiện khác).
+- Khoang góc khuất chưa có mâm xoay hay kệ kéo góc; thêm ở phụ kiện khác. Nẹp bù ở đầu tủ sát tường không tự thêm.
 - Thiết kế 3D: trần phẳng hoặc giật cấp một bậc hạ viền quanh tường; phòng có phòng con hay vách cao tới trần thì viền chỉ tính theo tường bao ngoài. Chưa có trần nhiều bậc, mái dốc, cầu thang, nhiều tầng trong một bản vẽ. Tường cong là cung tròn, chưa đặt được cửa và tủ chưa tự áp lưng vào mặt cong. Chưa nhập được file CAD hoặc mô hình 3D bên ngoài. Hình 3D để trao đổi với khách, không thay ảnh render.
 - Hai máy cùng sửa một bản vẽ: máy lưu sau được báo để tải lại, không ghi đè lên nhau.
 - Máy không bật được WebGL vẫn dùng được mặt bằng, khối lượng và báo giá, chỉ không xem được 3D.
@@ -176,6 +204,7 @@ Giá có sẵn chỉ để chạy thử, **phải thay trước khi báo giá th
 src/
 ├── money.rs       đọc/định dạng số, đọc số tiền bằng chữ
 ├── model.rs       cấu trúc dữ liệu
+├── cabin.rs       chia khoang, ô, góc khuất và nẹp bù
 ├── calc.rs        bóc tách, giá vốn, đơn giá, tổng hợp
 ├── nesting.rs     xếp chi tiết lên tấm
 ├── production.rs  dự trù vật tư cho cả công trình

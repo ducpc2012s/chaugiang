@@ -317,7 +317,11 @@ async fn design_refuses_bad_data() {
     let (r, b) = call(&e.local, "POST", "/thiet-ke/hinh", JSON, body.to_string()).await;
     assert_eq!(r.status(), 200);
     let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
-    assert!(v["a"].as_array().unwrap().len() > 10);
+    assert!(v["a"]["prims"].as_array().unwrap().len() > 10);
+    // Kèm vị trí các khoang để vẽ mặt đứng; đồ không phải tủ hoặc cấu tạo quá cỡ thì không có.
+    let bays = v["a"]["lay"]["bays"].as_array().unwrap();
+    assert_eq!(bays.iter().map(|b| b["w"].as_i64().unwrap()).sum::<i64>(), 3000);
+    assert!(v["b"]["lay"].is_null() && v["c"]["lay"].is_null());
     // Khép số đo qua HTTP.
     let (r, b) = call(&e.local, "POST", "/thiet-ke/khep", JSON, r#"[{"len":4000,"dir":0},{"len":3000,"dir":90},{"len":3990,"dir":180},{"len":3000,"dir":270}]"#).await;
     assert!(r.status() == 200 && String::from_utf8_lossy(&b).contains("\"dx\":10"));
@@ -367,12 +371,57 @@ async fn old_databases_are_upgraded() {
 fn upgrade_keeps_deleted_products_deleted() {
     let mut l = baogia::seed::library();
     let new = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu-ao-goc", "tran-gc", "led-tran"];
-    l.products.retain(|p| p.id != "dao-bep" && p.id != "giuong" && !new.contains(&p.id.as_str()));
+    let v4 = ["cab-keo", "cab-canh", "cab-chau", "cab-bep", "cab-lo", "cab-nang", "cab-kinh", "tu-ao-khoang"];
+    l.products.retain(|p| p.id != "dao-bep" && p.id != "giuong" && !new.contains(&p.id.as_str()) && !v4.contains(&p.id.as_str()));
     l.book.hardware.retain(|h| !["bl-goc", "lua-pt", "lua-gc", "ray-lua"].contains(&h.id.as_str()));
     let (n, m) = (l.products.len(), l.book.hardware.len());
     baogia::seed::upgrade(&mut l, 2);
-    assert_eq!((l.products.len(), l.book.hardware.len()), (n + 6, m + 4));
+    assert_eq!((l.products.len(), l.book.hardware.len()), (n + 6 + 8, m + 4));
     assert!(!l.products.iter().any(|p| p.id == "giuong"));
+    // Bản 3 chỉ nhận thêm mẫu của bản 4; xoá mẫu nào thì sau đó không mọc lại.
+    l.products.retain(|p| !v4.contains(&p.id.as_str()) && p.id != "tu-ao-lua");
     baogia::seed::upgrade(&mut l, 3);
-    assert_eq!(l.products.len(), n + 6);
+    assert_eq!(l.products.len(), n + 5 + 8);
+}
+
+/// Tủ chia khoang riêng: lưu thành mẫu, đi qua báo giá và trang sản xuất, rồi bỏ chia khoang.
+#[tokio::test]
+async fn custom_cabins_reach_the_quote() {
+    let e = env("cabins");
+    let (r, _) = call(&e.local, "POST", "/thiet-ke", &[], "op=act&k=sample&v=").await;
+    let path = r.headers()["x-goto"].to_str().unwrap().to_string();
+    let v: serde_json::Value = serde_json::from_str(&get(&e.local, &format!("{path}/du-lieu")).await.1).unwrap();
+    let mut d = v["design"].clone();
+    let n = d["objects"].as_array().unwrap().iter().position(|o| o["product"]["id"] == "bep-duoi").unwrap();
+    let mut spec = d["objects"][n]["product"]["spec"].clone();
+    spec["cabins"] = serde_json::json!([{ "w": 600, "zones": [{ "kind": "keo", "n": 4 }] }, { "w": 600, "void": true }, { "zones": [{ "kind": "canh", "shelves": 1, "front": "kinh" }] }]);
+    spec["ends"] = serde_json::json!([{ "blind": 600, "filler": 50 }, {}]);
+    d["objects"][n]["spec"] = spec;
+
+    let mut o = d["objects"][n].clone();
+    o["name"] = " ".into();
+    assert_eq!(call(&e.local, "POST", "/thiet-ke/mau", JSON, o.to_string()).await.0.status(), 422);
+    o["name"] = "Bếp nhà mẫu".into();
+    let (r, b) = call(&e.local, "POST", "/thiet-ke/mau", JSON, o.to_string()).await;
+    assert_eq!(r.status(), 200, "{}", String::from_utf8_lossy(&b));
+    let c: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    // Mẫu giữ cách chia khoang nhưng không mang theo góc khuất của công trình này.
+    assert_eq!((c["product"]["spec"]["cabins"].as_array().unwrap().len(), c["product"]["spec"]["ends"][0]["blind"].as_i64()), (3, Some(0)));
+    assert!(get(&e.local, "/bang-gia").await.1.contains("Bếp nhà mẫu"));
+
+    let body = serde_json::json!({ "rev": v["rev"], "design": d }).to_string();
+    let (r, b) = call(&e.local, "PUT", &path, JSON, body).await;
+    assert_eq!(r.status(), 200, "{}", String::from_utf8_lossy(&b));
+    let (r, _) = call(&e.local, "POST", &format!("{path}/bao-gia"), &[], "").await;
+    let quote = r.headers()["x-goto"].to_str().unwrap().to_string();
+    let list = get(&e.local, &quote).await.1;
+    let id = list.split("data-act=\"template:").skip(1).map(|x| x.split('"').next().unwrap()).find(|x| list.contains(&format!("id=\"i{x}\"")) && list.split(&format!("id=\"i{x}\"")).nth(1).unwrap().split("data-act=").next().unwrap().contains("Tủ bếp dưới")).unwrap().to_string();
+    let quote_open = format!("{quote}?sel={id}");
+    let page = get(&e.local, &quote_open).await.1;
+    assert!(page.contains("khoang trống chờ thiết bị") && page.contains("4 ngăn kéo") && page.contains("góc khuất 600 mm"), "{page}");
+    let cut = get(&e.local, &format!("{quote}/san-xuat")).await.1;
+    assert!(cut.contains("Mặt góc khuất") && cut.contains("Nẹp bù"));
+    let (r, _) = call(&e.local, "POST", &quote, &[], format!("op=act&k=cabreset:{id}&v=")).await;
+    assert_eq!(r.status(), 200);
+    assert!(!get(&e.local, &quote_open).await.1.contains("khoang trống chờ thiết bị"));
 }

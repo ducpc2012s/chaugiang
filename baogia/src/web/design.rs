@@ -116,6 +116,42 @@ fn geometry(lib: &Library, r: &Shape3) -> Vec<scene::Prim> {
     }
 }
 
+/// Các khoang của tủ, để vẽ mặt đứng và chỉnh tay. Tủ góc, tủ cánh lùa và đồ khác không chia khoang được.
+fn cabins(lib: &Library, r: &Shape3) -> Option<Value> {
+    let s = r.spec.as_ref().filter(|s| r.kind == PRODUCT && r.by_spec && s.shape == Shape::Box && !s.slides() && crate::edit::check_spec(s).is_ok())?;
+    let mut v = json!(crate::cabin::layout(s, r.w.clamp(1, 30_000), r.h.clamp(1, 30_000)));
+    v["t"] = json!(lib.book.board(&s.carcass).map_or(17, |b| b.thickness));
+    Some(v)
+}
+
+/// Thẻ sản phẩm cho thư viện 3D.
+fn card(p: &Product, lib: &Library) -> Value {
+    let by_spec = p.cost_mode == CostMode::Spec;
+    let prims = scene::product(&p.spec, (p.w, p.d, p.h), p.spec.top_rails, by_spec, &lib.book);
+    json!({ "product": p, "price": if p.price > 0 && p.price_mode == PriceMode::List { format!("{} đ/{}", fmt_money(p.price), p.unit.short()) } else { "theo giá vốn".into() }, "prims": prims, "wood": lib.book.board(&p.spec.front).is_none_or(|b| b.grain) })
+}
+
+/// Lưu một tủ đã chỉnh thành mẫu trong bảng giá để dùng lại. Trùng tên thì ghi đè mẫu cũ của xưởng.
+pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> {
+    o.name = o.name.trim().chars().take(200).collect();
+    if o.name.is_empty() {
+        return Err(Err::User("Hãy đặt tên cho mẫu tủ".into()));
+    }
+    if let Some(s) = &o.spec {
+        crate::edit::check_spec(s)?;
+    }
+    if o.kind != PRODUCT || ![o.w, o.d, o.h].iter().all(|v| (1..=30_000).contains(v)) || !(0..=30_000).contains(&o.z) {
+        return Err(Err::User("Kích thước tủ chưa hợp lệ".into()));
+    }
+    let s = app.store();
+    let mut lib = s.library()?;
+    let i = item_of(&o, &lib).ok_or(Err::NotFound)?;
+    let desc = crate::edit::describe(&i.spec, &lib.book);
+    let p = crate::edit::keep_product(&mut lib, Item { desc, ..i }, "Mẫu của xưởng", o.z)?;
+    s.save_library(&lib)?;
+    Ok(Json(card(&p, &lib)))
+}
+
 /// Dữ liệu mở trang: bản vẽ, thư viện, màu sắc, vật tư chọn được.
 pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
     let s = app.store();
@@ -123,11 +159,7 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
     let (lib, set) = (s.library()?, s.settings()?);
     let products: Vec<Value> = lib.products.iter()
         .filter(|p| p.w > 0 && p.h > 0 && p.id != STONE)
-        .map(|p| {
-            let by_spec = p.cost_mode == CostMode::Spec;
-            let prims = scene::product(&p.spec, (p.w, p.d, p.h), p.spec.top_rails, by_spec, &lib.book);
-            json!({ "product": p, "price": if p.price > 0 && p.price_mode == PriceMode::List { format!("{} đ/{}", fmt_money(p.price), p.unit.short()) } else { "theo giá vốn".into() }, "prims": prims, "wood": lib.book.board(&p.spec.front).is_none_or(|b| b.grain) })
-        })
+        .map(|p| card(p, &lib))
         .collect();
     let decor: Vec<Value> = scene::DECOR.iter().map(|e| json!({ "item": e, "prims": scene::decor_prims(e.kind, (e.size[0], e.size[1], e.size[2])) })).collect();
     let named = |v: Vec<(&str, &str)>| -> Vec<Value> { v.into_iter().map(|(id, name)| json!([id, name])).collect() };
@@ -195,7 +227,7 @@ pub struct Shape3 {
 
 pub async fn shapes(State(app): S, Json(list): Json<Vec<Shape3>>) -> Res<Json<Value>> {
     let lib = app.store().library()?;
-    let out: serde_json::Map<String, Value> = list.iter().take(500).map(|r| (r.key.clone(), json!(geometry(&lib, r)))).collect();
+    let out: serde_json::Map<String, Value> = list.iter().take(500).map(|r| (r.key.clone(), json!({ "prims": geometry(&lib, r), "lay": cabins(&lib, r) }))).collect();
     Ok(Json(Value::Object(out)))
 }
 

@@ -1,0 +1,213 @@
+// Tủ chia khoang: ghép góc giữa các dãy tủ, sửa khoang và ô, vẽ mặt đứng để bấm chọn và kéo.
+// Bóc tách ván, phụ kiện và giá do lõi Rust làm (src/cabin.rs, src/calc.rs); `fitSizes`, `layout` ở đây phải khớp với bên đó.
+import { toLocal, toPlan, corners, depth, top, gaps, resize, clamp, fmt } from './geom.js';
+
+export const TRIM = 50, FACE = 450, MIN_CABIN = 100, MIN_ZONE = 80;
+export const KINDS = [['canh', 'Cánh mở'], ['keo', 'Ngăn kéo'], ['ho', 'Hở'], ['nang', 'Cánh nâng'], ['tb', 'Ô thiết bị'], ['gia', 'Mặt giả']];
+export const zone = (kind = 'canh', more = {}) => ({ kind, h: 0, n: 0, side: 0, shelves: 0, inner: 0, rod: false, front: '', ...more });
+export const cabin = (zones, more = {}) => ({ w: 0, void: false, zones, up: [], ...more });
+const END = { blind: 0, filler: 0, butt: false }, copy = v => structuredClone(v);
+export const lead = e => (e ? e.blind + e.filler : 0);
+export const endsOf = s => (s?.ends?.length === 2 ? s.ends : [END, END]);
+
+// ------------------------------------------------------------- Chia khoang
+const splitEven = (t, n) => Array.from({ length: n }, (_, i) => Math.trunc(t / n) + (i < t % n ? 1 : 0));
+export function fitSizes(total, want, min) {
+  const fixed = want.reduce((a, b) => a + b, 0), autos = want.filter(v => v <= 0).length, out = [...want];
+  if (autos && (total - fixed >= autos * min || !fixed)) { const p = splitEven(total - fixed, autos); return [out.map(v => (v <= 0 ? p.shift() : v)), false]; }
+  if (!autos) {
+    const k = want.indexOf(Math.max(...want));
+    if (!want.length || want[k] + total - fixed >= min) { if (want.length) out[k] += total - fixed; return [out, false]; }
+  }
+  const weight = want.map(v => (v > 0 ? v : min)), sum = weight.reduce((a, b) => a + b, 0); let used = 0, acc = 0;
+  return [weight.map(k => { acc += k; const edge = Math.trunc(total * acc / sum), v = edge - used; used = edge; return v; }), true];
+}
+/** Vị trí khoang và ô của tủ đã tự chia; dùng ngay trong lúc kéo, chưa cần hỏi lõi Rust. */
+export function layout(s, w, tiers) {
+  const e = endsOf(s), usable = w - lead(e[0]) - lead(e[1]); if (usable < MIN_CABIN) return { tiers, bays: [] };
+  const [ws] = fitSizes(usable, s.cabins.map(c => c.w), MIN_CABIN), last = s.cabins.length - 1; let x = lead(e[0]);
+  return { tiers, bays: s.cabins.map((c, i) => {
+    const l = i === 0 && e[0].blind ? lead(e[0]) : 0, r = i === last && e[1].blind ? lead(e[1]) : 0; let y0 = 0;
+    const slots = tiers.map((th, t) => {
+      const zs = t ? c.up : c.zones, z = zs.length ? zs : [zone(s.front ? 'canh' : 'ho')], [hs] = fitSizes(th, z.map(q => q.h), MIN_ZONE); y0 += th; let y = y0;
+      return z.map((q, k) => { y -= hs[k]; return { y, h: hs[k], zone: q }; });
+    });
+    const b = { x, w: ws[i], bx: x - l, bw: ws[i] + l + r, cabin: c, tiers: slots }; x += ws[i]; return b;
+  }) };
+}
+export function tiersOf(s, h) { const hc = h - s.plinth, up = s.upper_h > 0 && s.upper_h < hc ? s.upper_h : hc > 2400 ? Math.max(hc - 2400, 400) : 0; return up > 0 ? [hc - up, up] : [hc]; }
+
+/** Mẫu nhanh cho một khoang. `tall` = chỉ hợp tủ cao. */
+export const PRESETS = [
+  ['Một cánh', () => [zone('canh', { n: 1, shelves: 1 })]], ['Hai cánh', () => [zone('canh', { n: 2, shelves: 1 })]],
+  ['3 ngăn kéo', () => [zone('keo', { h: 160, n: 1 }), zone('keo', { n: 2 })]], ['2 ngăn kéo lớn', () => [zone('keo', { n: 2 })]],
+  ['Ngăn kéo + cánh', () => [zone('keo', { h: 160, n: 1 }), zone('canh', { shelves: 1 })]], ['Hở', () => [zone('ho', { shelves: 1 })]],
+  ['Hai cánh nâng', () => [zone('nang'), zone('nang')]],
+  ['Treo áo', () => [zone('canh', { shelves: 1, rod: true })], true], ['Treo áo + ngăn kéo', () => [zone('canh', { rod: true, shelves: 1 }), zone('keo', { h: 400, n: 2 })], true],
+  ['Đợt gấp đồ', () => [zone('canh', { shelves: 5 })], true], ['Lò + vi sóng', () => [zone('canh', { shelves: 1 }), zone('tb', { h: 400 }), zone('tb', { h: 600 }), zone('keo', { h: 500, n: 2 })], true],
+];
+
+// ------------------------------------------------------------- Ghép góc
+const facing = (a, b) => { const t = (((b.rot - a.rot) % 360) + 360) % 360; return Math.abs(t - 270) < 1 ? 0 : Math.abs(t - 90) < 1 ? 1 : null; };
+/** Tủ `b` nằm vuông góc trước mặt `a`, ở đầu nào của `a` (0 trái, 1 phải) và che bao nhiêu. */
+function meet(a, b) {
+  const k = facing(a, b); if (k === null) return null;
+  const c = corners(b).map(p => toLocal(a, ...p)), xs = c.map(p => p[0]), z0 = Math.min(...c.map(p => p[1])), x0 = Math.min(...xs), x1 = Math.max(...xs), W = a.w / 2;
+  return { k, bk: 1 - k, off: Math.round(k ? W - x1 : x0 + W), cover: Math.round(k ? W - x0 : x1 + W), gap: Math.round(z0 - depth(a) / 2) };
+}
+const shared = (a, b) => Math.min(top(a), top(b)) - Math.max(a.z, b.z);
+const CLOSE = 30;
+/** Quan hệ của cặp tủ: `run` = b đâm vào mặt trước a; `corner` = hai dãy chạm nhau ở góc, để trống ô góc;
+ *  `tall` = b thấp hơn hẳn a nên không thể bỏ khuất cả chiều cao của a, phải cho b chạy suốt. */
+function relation(a, b) {
+  if (shared(a, b) < 0.6 * Math.min(a.h, b.h)) return null;
+  const m = meet(a, b); if (!m || m.off > 250 || m.off < -depth(b)) return null;
+  if (m.cover > CLOSE && m.gap <= CLOSE && m.gap >= -depth(a) - 60) return { ...m, a, b, type: shared(a, b) < 0.6 * a.h ? 'tall' : 'run' };
+  if (Math.abs(m.cover) <= CLOSE && Math.abs(m.gap) <= CLOSE) return { ...m, a, b, type: 'corner' };
+  return null;
+}
+const trimOf = o => o.trim || TRIM;
+
+/** `spec(o)`: cấu tạo đang dùng; `can(o)`: tủ thùng bóc tách được. */
+export function joiner({ spec, can, plain }) {
+  const swings = o => !!spec(o).front && !(spec(o).sliding > 0);
+  const need = r => r.cover + trimOf(r.a) + FACE;
+  const fits = r => r.a.w - r.cover - trimOf(r.a) - lead(endsOf(spec(r.a))[1 - r.k]) >= 250;
+  const own = o => { if (!o.spec) o.spec = copy(spec(o)); if (o.spec.ends?.length !== 2) o.spec.ends = [copy(END), copy(END)]; o.link = o.link?.length === 2 ? o.link : [0, 0]; return o.spec; };
+  const put = (o, k, e, id) => { own(o).ends[k] = { ...END, ...e }; o.link[k] = id; };
+  const usable = o => can(o) && !o.solo;
+  const cut = (o, k, by) => resize(o, k ? 'r' : 'l', o.w - by);
+  const shift = (o, k, by) => { [o.x, o.y] = toPlan(o, k ? -by : by, 0).map(v => Math.round(v * 100) / 100); };
+  /** Đẩy đầu tủ b ra khỏi tủ a: dời nếu còn chỗ, không thì cắt ngắn. */
+  function yieldTo(d, r, sized) {
+    const by = -r.gap, { b, bk } = r, g = gaps(d, b)[1 - bk]; if (by <= 0) return true;
+    if (!sized.has(b.id) && (g === null || g >= by)) { shift(b, bk, by); return true; }
+    if (b.w - by >= 300) { cut(b, bk, by); return true; }
+    return false;
+  }
+  /** Dãy đâm vào góc mà dài quá chỗ trống phía xa (tường, tủ khác) thì cắt cho vừa. */
+  function trimFar(d, r) {
+    const { b, bk } = r, q = { ...b }; if (b.w <= 300) return; resize(q, bk ? 'l' : 'r', 300);
+    const g = gaps(d, q)[1 - bk]; if (g !== null && 300 + g < b.w - 1 && 300 + g >= 300) cut(b, 1 - bk, b.w - 300 - g);
+  }
+  /** Tính lại chỗ ghép của những tủ vừa đổi (`ids`); trả về các cặp mới ghép. */
+  function join(d, ids, sized = new Set()) {
+    const before = new Map(d.objects.map(o => [o.id, [...(o.link || [])]])), hot = new Set(ids), list = d.objects.filter(usable), fresh = [];
+    const pairs = f => { for (const [i, a] of list.entries()) for (const b of list.slice(i + 1)) if (hot.has(a.id) || hot.has(b.id)) f(a, b); };
+    // 1. Hai dãy cùng chui vào góc: một dãy chạy suốt, dãy kia lùi ra trước mặt nó. Dãy vừa đặt là dãy lùi.
+    pairs((p, q) => {
+      const [x, y] = hot.has(p.id) && !hot.has(q.id) ? [q, p] : [p, q], both = [relation(x, y), relation(y, x)].filter(r => r?.type === 'run' && r.gap < -2);
+      both.sort((m, n) => fits(n) - fits(m)); // sắp ổn định: cùng vừa thì giữ dãy có trước chạy suốt
+      for (const r of both) if (yieldTo(d, r, sized)) { hot.add(r.b.id); break; }
+      for (const r of [relation(p, q), relation(q, p)]) if (r?.type === 'run' && r.gap >= -2 && hot.has(r.b.id) && !sized.has(r.b.id)) trimFar(d, r);
+    });
+    // 2. Bỏ chỗ ghép cũ có dính tới tủ vừa đổi, rồi tính lại.
+    for (const o of d.objects) for (const k of [0, 1]) if (o.link?.[k] && (hot.has(o.id) || hot.has(o.link[k]) || o.solo)) put(o, k, {}, 0);
+    const near = (o, k, f) => { if (o.link?.[k] !== undefined && endsOf(spec(o))[k].butt) return; f(); };
+    pairs((p, q) => {
+      for (const [a, b] of [[p, q], [q, p]]) {
+        const r = relation(a, b); if (!r) continue; const fa = swings(a) ? trimOf(a) : 0, fb = swings(b) ? trimOf(b) : 0;
+        if (r.type === 'run' && r.gap >= -2) {
+          put(b, r.bk, { filler: fb, butt: true }, a.id);
+          if (fits(r) && !(spec(a).sliding > 0) && r.cover > endsOf(spec(a))[r.k].blind) put(a, r.k, { blind: r.cover, filler: fa }, b.id);
+        } else if (r.type === 'corner' && a === p) { near(a, r.k, () => { if (!endsOf(spec(a))[r.k].blind && fa) put(a, r.k, { filler: fa }, b.id); }); near(b, r.bk, () => { if (fb) put(b, r.bk, { filler: fb }, a.id); }); }
+      }
+    });
+    for (const o of d.objects) {
+      if (o.link?.some((v, k) => v && v !== before.get(o.id)[k])) fresh.push(o);
+      if (o.spec && can(o) && endsOf(o.spec).every(e => !lead(e) && !e.butt) && JSON.stringify({ ...o.spec, ends: 0 }) === JSON.stringify({ ...plain(o), ends: 0 })) o.spec = null;
+    }
+    return fresh;
+  }
+  /** Các chỗ giao vuông góc của một tủ, để hiện ở khung thông số. */
+  function joints(d, o) {
+    if (!can(o)) return [];
+    return d.objects.filter(q => q !== o && can(q)).flatMap(q => [relation(o, q), relation(q, o)].filter(Boolean).filter((r, i, l) => r.type !== 'corner' || !i || l.length < 2).map(r => ({ ...r, other: q, runs: r.a === o, ok: r.type === 'tall' ? false : r.type === 'corner' ? !!(o.link?.[r.a === o ? r.k : r.bk]) : endsOf(spec(r.a))[r.k].blind > 0 && endsOf(spec(r.b))[r.bk].butt, fits: r.type !== 'run' || fits(r), need: need(r) })));
+  }
+  /** Đổi dãy chạy suốt vào góc. */
+  function swap(d, r) {
+    const { a, b, k, bk } = r; if (a.w - r.cover < 300) return false;
+    cut(a, k, r.cover); resize(b, bk ? 'r' : 'l', b.w + depth(a) + r.gap); return true;
+  }
+  /** Nới tủ chạy suốt cho đủ khoang góc, lấy chỗ trống hoặc bớt của tủ kế bên. */
+  function widen(d, r) {
+    const { a, k } = r, by = r.need - a.w, far = 1 - k, g = gaps(d, a)[far]; if (by <= 0) return true;
+    if (g === null || g >= by) { cut(a, far, -by); return true; }
+    const at = toPlan(a, (far ? 1 : -1) * (a.w / 2 + g + 5), 0), n = d.objects.find(q => q !== a && can(q) && Math.abs(q.rot - a.rot) < 1 && shared(a, q) > 0 && Math.abs(toLocal(q, ...at)[0]) < q.w / 2 && Math.abs(toLocal(q, ...at)[1]) < depth(q) / 2);
+    if (!n || n.w - (by - g) < 300) return false;
+    cut(n, k, by - g); cut(a, far, -by); return true;
+  }
+  /** Thay chỗ giao bằng tủ góc chữ L liền khối; `o` là tủ góc mới chưa có vị trí. */
+  function corner(d, r, o) {
+    const { a, b, k, bk } = r, ca = o.w - r.off, cb = o.d - depth(a) - r.gap; if (a.w - ca < 300 || b.w - cb < 300) return false;
+    const P = toPlan(a, k ? a.w / 2 - r.off : r.off - a.w / 2, -depth(a) / 2); o.rot = k ? b.rot : a.rot; Object.assign(o, { x: 0, y: 0 });
+    const [dx, dy] = toPlan(o, o.w / 2, o.d / 2); o.x = Math.round((P[0] + dx) * 100) / 100; o.y = Math.round((P[1] + dy) * 100) / 100;
+    cut(a, k, ca); cut(b, bk, cb); d.objects.push(o); return true;
+  }
+  return { join, joints, swap, widen, corner };
+}
+
+// ------------------------------------------------------------- Mặt đứng
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.filter(Boolean)); return n; };
+/** Ký hiệu một ô trong khung x, y, w, h (y từ trên xuống, điểm ảnh). */
+function symbol(z, x, y, w, h, near = [false, false], mm = 1000) {
+  const out = [], line = (a, b, c, d, cls) => out.push(el('line', { x1: a, y1: b, x2: c, y2: d, class: cls })), box = (a, b, c, d, cls) => out.push(el('rect', { x: a, y: b, width: Math.max(0.5, c), height: Math.max(0.5, d), class: cls }));
+  const inside = () => { for (let i = 1; i <= z.shelves; i++) line(x + 2, y + h * i / (z.shelves + 1), x + w - 2, y + h * i / (z.shelves + 1), 'dot'); if (z.rod) line(x + 4, y + h * 0.12, x + w - 4, y + h * 0.12, 'rod'); for (let i = 1; i <= z.inner; i++) { const g = Math.min(h * 0.12, 16); box(x + 4, y + h - g * i - 1, w - 8, g - 2, 'in'); } };
+  if (z.kind === 'ho') { box(x, y, w, h, 'ho'); inside(); }
+  else if (z.kind === 'tb') { box(x, y, w, h, 'tb'); box(x + w * 0.12, y + h * 0.2, w * 0.76, h * 0.62, 'may'); }
+  else if (z.kind === 'gia') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); line(x + 2, y + h - 2, x + w - 2, y + 2, 'mo'); }
+  else if (z.kind === 'keo') { const n = Math.max(1, z.n); for (let i = 0; i < n; i++) { box(x + 1, y + h * i / n + 1, w - 2, h / n - 2, 'mat'); line(x + w * 0.35, y + h * i / n + Math.min(8, h / n / 2), x + w * 0.65, y + h * i / n + Math.min(8, h / n / 2), 'tay'); } }
+  else if (z.kind === 'nang') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); inside(); out.push(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + h - 3} ${x + w - 2},${y + 2}`, class: 'mo' })); line(x + w * 0.35, y + h - 6, x + w * 0.65, y + h - 6, 'tay'); }
+  else {
+    const n = z.n || (mm > 600 ? 2 : 1), dw = w / n;
+    for (let i = 0; i < n; i++) box(x + dw * i + 1, y + 1, dw - 2, h - 2, 'mat');
+    inside();
+    for (let i = 0; i < n; i++) { const left = n > 1 ? i % 2 === 0 : z.side ? z.side === 1 : !near[0], a = x + dw * i + 2, b = a + dw - 4, [hx, tx] = left ? [a, b] : [b, a]; out.push(el('polyline', { points: `${hx},${y + 2} ${tx},${y + h / 2} ${hx},${y + h - 2}`, class: 'mo' })); const s = left ? -4 : 4; line(tx + s, y + h / 2 - Math.min(10, h / 5), tx + s, y + h / 2 + Math.min(10, h / 5), 'tay'); }
+  }
+  return out;
+}
+/** Hình nhỏ của một mẫu khoang. */
+export const mini = zones => { const [hs] = fitSizes(700, zones.map(z => z.h * 0.75), 60); let y = 0; return el('svg', { viewBox: '0 0 34 40', class: 'tk-mini', 'aria-hidden': 'true' }, ...zones.flatMap((z, i) => { const h = hs[i] / 700 * 38, r = symbol(z, 1, 1 + y, 32, h); y += h; return r; })); };
+
+/** Vẽ mặt đứng tủ. `act.pick(i, t, z)`, `act.drag(loại, …)`, `act.dim(i)`. */
+export function elevation(o, s, lay, sel, W, act) {
+  const M = [8, 24, 48, 24], maxH = W > 400 ? 380 : 260, k = Math.min((W - M[0] - M[2]) / o.w, maxH / o.h), H = o.h * k, x0 = M[0] + (W - M[0] - M[2] - o.w * k) / 2, y0 = M[1], X = v => x0 + v * k, Y = v => y0 + (o.h - s.plinth - v) * k, e = endsOf(s);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H + M[1] + M[3]}`, width: W, height: H + M[1] + M[3], class: 'tk-front', role: 'group', 'aria-label': 'Mặt đứng tủ, bấm vào khoang để chỉnh' });
+  const text = (x, y, t, cls, more) => { const n = el('text', { x, y, class: cls, ...more }); n.textContent = t; svg.append(n); return n; };
+  if (s.plinth > 0) svg.append(el('rect', { x: X(0), y: Y(0), width: o.w * k, height: s.plinth * k, class: 'chan' }));
+  const total = lay.tiers.reduce((a, b) => a + b, 0);
+  for (const j of [0, 1]) {
+    const blind = e[j].blind * k, fil = e[j].filler * k, a = j ? X(o.w) - blind : X(0), f = j ? a - fil : a + blind;
+    if (blind) { svg.append(el('rect', { x: a, y: Y(total), width: blind, height: total * k, class: 'khuat' })); if (blind > 16 && total * k > 74) text(a + blind / 2, Y(total / 2), 'Góc khuất', 'ghi', { transform: `rotate(-90 ${a + blind / 2} ${Y(total / 2)})` }); }
+    if (fil) svg.append(el('rect', { x: f, y: Y(total), width: Math.max(2, fil), height: total * k, class: 'nep' }));
+  }
+  const last = lay.bays.length - 1;
+  lay.bays.forEach((b, i) => {
+    const mine = sel?.i === i, near = [i === 0 && lead(e[0]) > 0, i === last && lead(e[1]) > 0], g = el('g', { class: 'khoang' + (mine ? ' on' : '') });
+    if (b.cabin.void) { g.append(el('rect', { x: X(b.x), y: Y(lay.tiers[0]), width: b.w * k, height: lay.tiers[0] * k + s.plinth * k, class: 'trong' })); if (b.w * k > 40) { const t = el('text', { x: X(b.x + b.w / 2), y: Y(lay.tiers[0] / 2), class: 'ghi' }); t.textContent = 'Trống'; g.append(t); } }
+    b.tiers.forEach((slots, t) => slots.forEach((q, z) => {
+      if (b.cabin.void && !t) { if (!z) g.append(hot(X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k, i, 0, 0, `Khoang ${i + 1}, trống`)); return; }
+      const [x, y, w, h] = [X(b.x), Y(q.y + q.h), b.w * k, q.h * k];
+      g.append(...symbol(q.zone, x, y, w, h, near, b.w));
+      if (mine && sel.t === t && sel.z === z) g.append(el('rect', { x: x + 1, y: y + 1, width: w - 2, height: Math.max(1, h - 2), class: 'chon' }));
+      g.append(hot(x, y, w, h, i, t, z, `Khoang ${i + 1}, ô ${z + 1}: ${KINDS.find(n => n[0] === q.zone.kind)[1]}`));
+    }));
+    svg.append(g);
+    // Số đo bề rộng từng khoang; khoang đặt cứng in đậm.
+    const px = b.w * k; svg.append(el('path', { d: `M${X(b.x)} 13v6M${X(b.x + b.w)} 13v6M${X(b.x)} 16h${px}`, class: 'dim' }));
+    if (px > 24) { const t = text(X(b.x + b.w / 2), 9, fmt(b.w), 'so' + (b.cabin.w > 0 ? ' cung' : '') + (mine ? ' on' : ''), { 'data-w': i }); t.addEventListener('click', () => act.dim(i)); }
+  });
+  function hot(x, y, w, h, i, t, z, name) { const n = el('rect', { x, y, width: w, height: h, class: 'hot', tabindex: 0, role: 'button', 'aria-label': name, 'data-z': `${i}.${t}.${z}` }), go = () => act.pick(i, t, z); n.addEventListener('click', go); n.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } }); return n; }
+  // Vạch chia kéo được: dọc giữa hai khoang, ngang giữa hai ô của khoang đang chọn.
+  const grip = (at, dir, name, move) => { const n = el('rect', { ...at, class: 'keo ' + dir, 'data-g': name }); n.addEventListener('pointerdown', ev => { ev.preventDefault(); const from = [ev.clientX, ev.clientY], r = svg.getBoundingClientRect().width / W; act.drag(ev, q => move(dir === 'doc' ? (q.clientX - from[0]) / k / r : (from[1] - q.clientY) / k / r, q)); }); svg.append(n); };
+  for (let i = 0; i < last; i++) { const b = lay.bays[i], c = lay.bays[i + 1]; grip({ x: X(c.x) - 5, y: Y(total), width: 10, height: total * k }, 'doc', `v${i}`, (v, q) => act.width(i, b.w, b.w + c.w, v, q)); }
+  const b = lay.bays[sel?.i];
+  if (b) {
+    const slots = b.cabin.void && !sel.t ? [] : b.tiers[sel.t] || [], right = X(o.w) + 6;
+    slots.slice(0, -1).forEach((q, z) => grip({ x: X(b.x), y: Y(q.y) - 5, width: b.w * k, height: 10 }, 'ngang', `h${z}`, (v, ev) => act.height(sel.i, sel.t, z, q.h, q.h + slots[z + 1].h, -v, ev)));
+    if (slots.length > 1) for (const q of slots) { svg.append(el('path', { d: `M${right} ${Y(q.y + q.h)}h6M${right} ${Y(q.y)}h6M${right + 3} ${Y(q.y + q.h)}V${Y(q.y)}`, class: 'dim' })); if (q.h * k > 11) text(right + 8, Y(q.y + q.h / 2), fmt(q.h), 'so cao' + (q.zone.h > 0 ? ' cung' : '')); }
+  }
+  text(X(o.w / 2), H + M[1] + 15, `Tổng ${fmt(o.w)} × cao ${fmt(o.h)} mm`, 'so tong');
+  return svg;
+}

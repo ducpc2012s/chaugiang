@@ -1,7 +1,7 @@
 //! Các thao tác sửa báo giá / bảng giá. Giao diện chỉ gửi "ô nào, giá trị gì";
 //! mọi kiểm tra và tính toán đều nằm ở đây và trong `calc`.
 
-use crate::{calc, model::*, money::*};
+use crate::{cabin::{Cabin, Zone}, calc::{self, LIFT}, model::*, money::*};
 use rust_decimal::Decimal;
 
 type Res<T = ()> = Result<T, String>;
@@ -232,6 +232,11 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
 
 /// Giới hạn của cấu tạo do trang thiết kế gửi lên (giống giới hạn khi gõ từng ô).
 pub fn check_spec(s: &Spec) -> Res {
+    let zone = |z: &Zone| (0..=MAX_MM).contains(&z.h) && (0..=12).contains(&z.n) && (0..=2).contains(&z.side) && (0..=30).contains(&z.shelves) && (0..=12).contains(&z.inner);
+    let cabin = |c: &Cabin| (0..=MAX_MM).contains(&c.w) && c.zones.len() <= 12 && c.up.len() <= 12 && c.zones.iter().chain(&c.up).all(zone);
+    if s.cabins.len() > 60 || !s.cabins.iter().all(cabin) || !s.ends.iter().all(|e| (0..=5_000).contains(&e.blind) && (0..=1_000).contains(&e.filler)) {
+        return Err("Khoang tủ có con số vượt giới hạn cho phép (tối đa 60 khoang, mỗi khoang 12 ô)".into());
+    }
     let ok = [
         (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
         (s.plinth, 500), (s.upper_h, MAX_MM), (s.end_panels, 10), (s.drawers_per_module - 1, 11),
@@ -258,6 +263,7 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
         Shape::Box | Shape::Corner => {
             out.extend(b(&s.carcass).map(|n| format!("Thùng: {n}")));
             out.extend(b(&s.front).map(|n| format!("{}: {n}", if s.slides() { "Cánh lùa" } else { "Cánh" })));
+            out.extend(s.other_fronts().into_iter().filter_map(&b).map(|n| format!("Ô riêng: {n}")));
             out.extend(b(&s.back).map(|n| format!("Hậu: {n}")));
         }
         Shape::Flat | Shape::Bed | Shape::Desk => out.extend(b(&s.front)),
@@ -280,7 +286,10 @@ pub fn describe(s: &Spec, book: &PriceBook) -> String {
             }
             out.extend(h(&s.handle));
         }
-        if s.shape == Shape::Box && ((s.drawer_modules > 0 && !s.slides()) || s.inner_drawers > 0) {
+        if s.has_lift() {
+            out.extend(h(LIFT));
+        }
+        if s.shape == Shape::Box && s.has_drawers() {
             out.extend(h(&s.slide));
         }
     }
@@ -406,6 +415,10 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
             let d = describe(&find_item(q, id)?.spec.clone(), &q.book);
             find_item(q, id)?.desc = d;
         }
+        ["cabreset", id] => {
+            let s = &mut find_item(q, id)?.spec;
+            (s.cabins, s.ends) = (vec![], Default::default());
+        }
         ["refresh"] => q.book.refresh(&lib.book),
         ["template", id] => {
             let i = find_item(q, id)?.clone();
@@ -413,18 +426,7 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
                 return Err("Hãy đặt tên hạng mục trước khi lưu mẫu".into());
             }
             let price = calc::calc_item(&i, &q.book).unit_price;
-            let old = lib.products.iter().position(|p| p.name == i.name);
-            let p = Product {
-                id: old.map_or_else(|| fresh_id("sp", |id| lib.products.iter().any(|p| p.id == id)), |n| lib.products[n].id.clone()),
-                group: old.map_or("Mẫu của xưởng".into(), |n| lib.products[n].group.clone()),
-                name: i.name, desc: i.desc, unit: i.unit, price, min_qty: i.min_qty, w: i.w, d: i.d, h: i.h,
-                price_mode: i.price_mode, cost_mode: i.cost_mode, manual_cost: i.manual_cost, spec: i.spec,
-                elev: old.map_or(0, |n| lib.products[n].elev),
-            };
-            match old {
-                Some(n) => lib.products[n] = p,
-                None => lib.products.push(p),
-            }
+            keep_product(lib, Item { unit_price: price, ..i }, "Mẫu của xưởng", 0)?;
         }
         _ => return Err(format!("Lệnh không xác định: {a}")),
     }
@@ -432,6 +434,25 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
         "add" | "dup" => Some(q.next_id),
         _ => None,
     })
+}
+
+/// Lưu một hạng mục thành sản phẩm mẫu; trùng tên thì ghi đè, giữ mã, nhóm và cao độ treo cũ.
+pub fn keep_product(lib: &mut Library, i: Item, group: &str, elev: i64) -> Res<Product> {
+    let old = lib.products.iter().position(|p| p.name == i.name);
+    let p = Product {
+        id: old.map_or_else(|| fresh_id("sp", |id| lib.products.iter().any(|p| p.id == id)), |n| lib.products[n].id.clone()),
+        group: old.map_or(group.into(), |n| lib.products[n].group.clone()),
+        name: i.name, desc: i.desc, unit: i.unit, price: i.unit_price, min_qty: i.min_qty, w: i.w, d: i.d, h: i.h,
+        price_mode: i.price_mode, cost_mode: i.cost_mode, manual_cost: i.manual_cost,
+        // Góc khuất, nẹp bù là của công trình này, không thuộc về mẫu.
+        spec: Spec { ends: Default::default(), ..i.spec },
+        elev: old.map_or(elev, |n| lib.products[n].elev),
+    };
+    match old {
+        Some(n) => lib.products[n] = p.clone(),
+        None => lib.products.push(p.clone()),
+    }
+    Ok(p)
 }
 
 /// Mã không bao giờ dùng lại (kể cả sau khi xoá), vì các báo giá cũ vẫn giữ mã
@@ -559,9 +580,11 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
 impl Spec {
     /// Cấu tạo này có dùng vật tư `id` không.
     pub fn uses(&self, id: &str) -> bool {
-        [&self.carcass, &self.front, &self.back, &self.edge, &self.front_edge, &self.hinge, &self.slide, &self.handle, &self.leg].iter().any(|x| *x == id)
+        [&self.carcass, &self.front, &self.back, &self.edge, &self.front_edge, &self.hinge, &self.slide, &self.handle, &self.leg, &self.slider, &self.track].iter().any(|x| *x == id)
             || self.parts.iter().any(|p| p.board == id)
             || self.extras.iter().any(|e| e.hw == id)
+            || self.zones().any(|z| z.front == id)
+            || (id == LIFT && self.has_lift())
     }
 }
 

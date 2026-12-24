@@ -319,14 +319,25 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                                 (select(&sk("track"), &s.track, "Ray cánh lùa", "", hws(HwKind::Track)))
                             }
                         }
+                        @let custom = !s.cabins.is_empty() && !s.slides();
+                        @if custom {
+                            p.mute { "Tủ chia khoang riêng, sửa ở mặt đứng trong Thiết kế 3D. Khoang không ghi số thì chia đều phần còn lại." }
+                            ol.cabins { @for c in &s.cabins { li { (cabin_text(c)) } } }
+                            button data-act={ "cabreset:" (id) } data-confirm="Bỏ cách chia khoang riêng, quay về khai theo số khoang?" { "Bỏ chia khoang riêng" }
+                        }
+                        @for (e, side) in s.ends.iter().zip(["trái", "phải"]) { @if e.lead() > 0 {
+                            p.mute { "Đầu " (side) ": " @if e.blind > 0 { "góc khuất " (mm(e.blind)) " mm, " } "nẹp bù " (mm(e.filler)) " mm" }
+                        } }
                         div.grid4 {
-                            (auto("modules", s.modules, "Số khoang"))
-                            (int("drawer_modules", s.drawer_modules, "Khoang ngăn kéo"))
-                            (int("drawers_per_module", s.drawers_per_module, "Ngăn kéo / khoang"))
-                            (int("open_modules", s.open_modules, "Khoang hở"))
-                            (auto("doors_per_module", s.doors_per_module, "Cánh / khoang"))
-                            (int("shelves", s.shelves, "Đợt / khoang"))
-                            (int("inner_drawers", s.inner_drawers, "Ngăn kéo âm"))
+                            @if custom {} @else {
+                                (auto("modules", s.modules, "Số khoang"))
+                                (int("drawer_modules", s.drawer_modules, "Khoang ngăn kéo"))
+                                (int("drawers_per_module", s.drawers_per_module, "Ngăn kéo / khoang"))
+                                (int("open_modules", s.open_modules, "Khoang hở"))
+                                (auto("doors_per_module", s.doors_per_module, "Cánh / khoang"))
+                                (int("shelves", s.shelves, "Đợt / khoang"))
+                                (int("inner_drawers", s.inner_drawers, "Ngăn kéo âm"))
+                            }
                             (int("end_panels", s.end_panels, "Tấm che hồi"))
                             (int("plinth", s.plinth, "Chân cao (mm)"))
                             (auto("upper_h", s.upper_h, "Thùng kịch trần (mm)"))
@@ -382,6 +393,17 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
             @if let Some(cost) = &c.cost { div.col.noibo { (cost_table(cost, c)) } }
         }
     }
+}
+
+/// Tóm tắt một khoang cho trang báo giá.
+fn cabin_text(c: &crate::cabin::Cabin) -> String {
+    let zones = |z: &[crate::cabin::Zone]| z.iter().map(|z| {
+        let size = if z.h > 0 { format!(" cao {}", mm(z.h)) } else { String::new() };
+        format!("{}{}{size}", if z.n > 1 { format!("{} ", z.n) } else { String::new() }, z.kind.label())
+    }).collect::<Vec<_>>().join(", ");
+    let body = if c.void { "khoang trống chờ thiết bị".into() } else { zones(&c.zones) };
+    let up = if c.up.is_empty() { String::new() } else { format!("; tầng kịch trần: {}", zones(&c.up)) };
+    format!("{}{body}{up}", if c.w > 0 { format!("{} mm: ", mm(c.w)) } else { String::new() })
 }
 
 fn cost_table(cost: &Cost, c: &ItemCalc) -> Html {

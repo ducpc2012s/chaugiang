@@ -1,5 +1,6 @@
 //! Cấu trúc dữ liệu: bảng giá, báo giá, cấu tạo sản phẩm.
 
+use crate::cabin::{Cabin, End};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
@@ -290,6 +291,10 @@ pub struct Spec {
     pub track: String,
     /// Tủ góc: sâu của hai nhánh, tính cả cánh; 0 = hai phần ba cạnh ngắn.
     pub arm: i64,
+    /// Các khoang tự chia, từ trái sang phải; rỗng = chia theo các số đếm ở trên.
+    pub cabins: Vec<Cabin>,
+    /// Đầu trái, đầu phải: góc khuất và nẹp bù khi giáp dãy tủ vuông góc.
+    pub ends: [End; 2],
     pub parts: Vec<CustomPart>,
     pub extras: Vec<ExtraHw>,
 }
@@ -303,7 +308,7 @@ impl Default for Spec {
             modules: 0, drawer_modules: 0, drawers_per_module: 3, open_modules: 0, inner_drawers: 0,
             shelves: 1, doors_per_module: 0, top_rails: false, band_all: false, plinth: 0, upper_h: 0,
             end_panels: 0, hinge: s(), slide: s(), handle: s(), leg: s(),
-            sliding: 0, slider: s(), track: s(), arm: 0,
+            sliding: 0, slider: s(), track: s(), arm: 0, cabins: vec![], ends: [End::default(); 2],
             parts: vec![], extras: vec![],
         }
     }
