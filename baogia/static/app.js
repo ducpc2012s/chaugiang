@@ -132,6 +132,19 @@ document.addEventListener('click', e => {
   }
 });
 
+// Chuột phải vào hạng mục hoặc khu vực: mở menu thao tác ngay tại con trỏ. Ô đang gõ vẫn dùng menu của trình duyệt (dán, chép).
+const rowMenu = e => (e.target.closest?.('.item:not(.head), .sechead') || null)?.querySelector('details.menu');
+let editing = null;
+document.addEventListener('mousedown', e => { if (e.button !== 2) return; editing = document.activeElement === e.target && e.target.matches('input, textarea, select') ? e.target : null; if (!editing && rowMenu(e)) e.preventDefault(); });
+document.addEventListener('contextmenu', e => {
+  const m = rowMenu(e); if (!m || editing === e.target || e.target.closest('.detail, details.menu') || m.closest('fieldset:disabled')) return;
+  e.preventDefault(); document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
+  m.classList.add('tai-cho'); m.open = true; const b = m.querySelector('div');
+  b.style.left = Math.max(8, Math.min(e.clientX, innerWidth - b.offsetWidth - 8)) + 'px'; b.style.top = Math.max(8, Math.min(e.clientY, innerHeight - b.offsetHeight - 8)) + 'px';
+  m.addEventListener('toggle', function done() { if (m.open) return; m.classList.remove('tai-cho'); b.removeAttribute('style'); m.removeEventListener('toggle', done); });
+});
+for (const t of ['scroll', 'resize']) addEventListener(t, () => document.querySelectorAll('details.tai-cho[open]').forEach(d => { d.open = false; }), { passive: true });
+
 document.addEventListener('submit', e => {
   if (e.target.dataset.lan) {
     e.preventDefault();

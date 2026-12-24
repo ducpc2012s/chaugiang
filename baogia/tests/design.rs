@@ -38,8 +38,8 @@ fn survey_error_is_spread_and_reported() {
 fn room_quantities() {
     let mut a = room(1, "A", 0, 0, 4000, 3000);
     a.openings = vec![
-        Opening { id: 2, kind: OpeningKind::Door, wall: 1, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false },
-        Opening { id: 3, kind: OpeningKind::Window, wall: 0, at: 1000, w: 1500, h: 1400, sill: 900, flip: false, out: false },
+        Opening { id: 2, kind: OpeningKind::Door, wall: 1, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false, leaves: 0, color: String::new() },
+        Opening { id: 3, kind: OpeningKind::Window, wall: 0, at: 1000, w: 1500, h: 1400, sill: 900, flip: false, out: false, leaves: 0, color: String::new() },
     ];
     let b = room(4, "B", 4100, 0, 3000, 3000);
     let s = room_size(&[a.clone(), b.clone()], &[], 0);
@@ -139,7 +139,7 @@ fn updating_keeps_manual_edits() {
 fn collisions_are_found() {
     let lib = seed::library();
     let mut r = room(1, "P", 0, 0, 4000, 3000);
-    r.openings = vec![Opening { id: 2, kind: OpeningKind::Door, wall: 3, at: 300, w: 900, h: 2100, sill: 0, flip: false, out: false }];
+    r.openings = vec![Opening { id: 2, kind: OpeningKind::Door, wall: 3, at: 300, w: 900, h: 2100, sill: 0, flip: false, out: false, leaves: 0, color: String::new() }];
     let mut d = Design { rooms: vec![r], ..Design::default() };
     let text = |d: &Design| warnings(d).into_iter().map(|w| w.text).collect::<Vec<_>>().join(" | ");
     d.objects = vec![object(10, &lib, "tu-ao", 1000.0, 300.0, 0.0)]; // 2000×600 sát tường trên
@@ -219,7 +219,7 @@ fn different_colours_are_cut_from_different_sheets() {
 fn nested_room_is_taken_out() {
     let outer = room(1, "Phòng khách", 0, 0, 6000, 5000);
     let mut wc = room(2, "WC", 2000, 1500, 1500, 1000);
-    wc.openings = vec![Opening { id: 3, kind: OpeningKind::Door, wall: 0, at: 300, w: 800, h: 2100, sill: 0, flip: false, out: false }];
+    wc.openings = vec![Opening { id: 3, kind: OpeningKind::Door, wall: 0, at: 300, w: 800, h: 2100, sill: 0, flip: false, out: false, leaves: 0, color: String::new() }];
     let rooms = [outer.clone(), wc];
     let s = room_size(&rooms, &[], 0);
     // 30 − 1,7 × 1,2 = 27,96. Tường: 22 × 2,7 + 5,8 × 2,7 − 0,8 × 2,1.
@@ -252,7 +252,7 @@ fn free_walls_are_measured() {
     let s = room_size(&r, &w, 0);
     assert_eq!((s.area, s.skirt, s.wall), (dec!(29.80), dec!(26.20), dec!(70.74))); // 22 + 2×2 + 2×0,1 = 26,2 m
     // Cửa trên vách trừ ở cả hai mặt.
-    w[0].openings = vec![Opening { id: 6, kind: OpeningKind::Door, wall: 0, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false }];
+    w[0].openings = vec![Opening { id: 6, kind: OpeningKind::Door, wall: 0, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false, leaves: 0, color: String::new() }];
     let s = room_size(&r, &w, 0);
     assert_eq!((s.skirt, s.wall), (dec!(24.40), dec!(66.96))); // −1,8 m; −2 × 1,89 m²
     // Góc chữ L: tim tường 2 m + 1 m, dày 100 → chân tường 2,05×0,1 + 1,05×0,1 − 0,01 = 0,30.
@@ -303,7 +303,7 @@ fn curved_walls_are_measured() {
     let d = Design { rooms: vec![t], ..Design::default() };
     assert_eq!(warnings(&d), []);
     // Không nhận độ vồng quá mức, không nhận cửa trên tường cong.
-    let door = Opening { id: 6, kind: OpeningKind::Door, wall: 1, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false };
+    let door = Opening { id: 6, kind: OpeningKind::Door, wall: 1, at: 500, w: 900, h: 2100, sill: 0, flip: false, out: false, leaves: 0, color: String::new() };
     let ok = |r: Room| check(&mut Design { rooms: vec![r], ..Design::default() });
     assert!(ok(r.clone()).is_ok());
     assert!(ok(Room { arc: vec![0, 3100], ..r.clone() }).is_err());
@@ -372,4 +372,20 @@ fn corner_cabinet_in_a_room() {
 
 fn text(d: &Design) -> String {
     warnings(d).into_iter().map(|w| w.text + "\n").collect()
+}
+
+#[test]
+fn door_leaves_and_color() {
+    // Bản vẽ cũ chưa có số cánh và màu vẫn đọc được.
+    let old: Opening = serde_json::from_str(r#"{"id":2,"kind":"di","wall":0,"at":500,"w":900,"h":2100,"sill":0}"#).unwrap();
+    assert_eq!((old.leaves, old.color.as_str()), (0, ""));
+    let with = |leaves, color: &str| {
+        let mut r = room(1, "P", 0, 0, 4000, 3000);
+        r.openings = vec![Opening { leaves, color: color.into(), ..old.clone() }];
+        let mut d = Design { rooms: vec![r], next_id: 9, ..Design::default() };
+        check(&mut d).map(|_| d.rooms[0].openings[0].clone())
+    };
+    assert_eq!(with(2, "trang").map(|o| (o.leaves, o.color)), Ok((2, "trang".into())));
+    assert_eq!(with(0, "mau-la").unwrap().color, "", "màu không có trong bảng thì về mặc định");
+    assert!(with(9, "").is_err());
 }

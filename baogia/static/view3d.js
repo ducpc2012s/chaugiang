@@ -317,28 +317,30 @@ function buildRoom(d, r, mats) {
 }
 /** Cánh cửa và khung: x dọc tường, z hướng vào phòng. */
 function buildOpening(o, mats) {
-  const g = new Group(), w = o.w * M, h = o.h * M, f = 0.045;
-  const wood = memo('khuon', () => new MeshStandardMaterial({ color: '#f1ede5', roughness: 0.5 })), dark = memo('nhom', () => new MeshStandardMaterial({ color: '#3a3a3c', roughness: 0.4, metalness: 0.5 }));
+  const g = new Group(), w = o.w * M, h = o.h * M, f = 0.045, own = o.color ? mats.finish(o.color, 'matte') : null;
+  const wood = memo('khuon', () => new MeshStandardMaterial({ color: '#f1ede5', roughness: 0.5 })), dark = memo('nhom', () => new MeshStandardMaterial({ color: '#3a3a3c', roughness: 0.4, metalness: 0.5 })), rail = own || dark;
   const bar = (G, x, y, z, a, b, c, m) => { const q = new Mesh(new BoxGeometry(a, b, c), m); q.position.set(x + a / 2, y + b / 2, z); q.castShadow = true; G.add(q); return q; };
   const frame = (G, x, y, a, b, t, z, m) => { bar(G, x, y, z, t, b, t, m); bar(G, x + a - t, y, z, t, b, t, m); bar(G, x, y + b - t, z, a, t, t, m); bar(G, x, y, z, a, t, t, m); };
   if (o.kind === 'trong') return g;
   if (o.kind === 'di') {
     bar(g, 0, 0, 0, f, h, 0.12, wood); bar(g, w - f, 0, 0, f, h, 0.12, wood); bar(g, 0, h - f, 0, w, f, 0.12, wood);
-    const leaf = new Group(), lw = w - 2 * f;
-    const left = !o.flip; leaf.position.set(left ? f : w - f, 0, o.out ? -0.03 : 0.03);
-    bar(leaf, left ? 0 : -lw, 0.006, 0, lw, h - f - 0.008, 0.04, mats.finish('soi', 'matte'));
-    const hx = left ? lw - 0.09 : -lw + 0.04;
-    for (const z of [0.045, -0.045]) bar(leaf, hx, 1, z, 0.05, 0.16, 0.03, dark);
-    leaf.userData.leaf = (left ? -1 : 1) * (o.out ? -1 : 1);
-    g.add(leaf);
+    const two = o.leaves > 1, lw = (w - 2 * f) / (two ? 2 : 1);
+    for (const left of two ? [true, false] : [!o.flip]) {
+      const leaf = new Group(); leaf.position.set(left ? f : w - f, 0, o.out ? -0.03 : 0.03);
+      bar(leaf, left ? 0.001 : -lw + 0.001, 0.006, 0, lw - 0.002, h - f - 0.008, 0.04, own || mats.finish('soi', 'matte'));
+      const hx = left ? lw - 0.09 : -lw + 0.04;
+      for (const z of [0.045, -0.045]) bar(leaf, hx, 1, z, 0.05, 0.16, 0.03, dark);
+      leaf.userData.leaf = (left ? -1 : 1) * (o.out ? -1 : 1);
+      g.add(leaf);
+    }
     return g;
   }
-  const n = o.kind === 'lua' ? Math.max(2, Math.round(o.w / 1100)) : Math.max(1, Math.round(o.w / 750)), t = o.kind === 'lua' ? 0.05 : 0.04;
-  frame(g, 0, 0, w, h, t, 0, dark);
+  const n = o.leaves || (o.kind === 'lua' ? Math.max(2, Math.round(o.w / 1100)) : Math.max(1, Math.round(o.w / 750))), t = o.kind === 'lua' ? 0.05 : 0.04;
+  frame(g, 0, 0, w, h, t, 0, rail);
   const p = w / n;
   for (let i = 0; i < n; i++) {
     const z = o.kind === 'lua' && i % 2 ? 0.025 : -0.012;
-    frame(g, i * p, 0, p, h, t, z, dark);
+    frame(g, i * p, 0, p, h, t, z, rail);
     const q = new Mesh(new BoxGeometry(p - t, h - t, 0.008), memo('kinhcua', () => new MeshPhysicalMaterial({ color: '#d5e9f2', emissive: '#bcdcee', emissiveIntensity: 0.35, transparent: true, opacity: 0.42, roughness: 0.04, depthWrite: false })));
     q.position.set(i * p + p / 2, h / 2, z); g.add(q);
   }
@@ -361,14 +363,14 @@ export class View3D {
     this.el = el; this.st = st; this.items = new Map(); this.rooms = new Map(); this.open = false; this.walk = null;
     const r = this.r = new WebGLRenderer({ canvas: el, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     r.toneMapping = NeutralToneMapping; r.toneMappingExposure = 0.9; r.shadowMap.enabled = true; r.shadowMap.type = PCFShadowMap;
-    this.scene = new Scene(); this.scene.background = new Color('#dcd7ce');
+    this.scene = new Scene(); this.scene.background = new Color('#e9e6e0');
     const pm = new PMREMGenerator(r); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.5;
     this.sky = new HemisphereLight('#ffffff', '#cfc8bd', 0.9); this.scene.add(this.sky);
     const s = this.sun = new DirectionalLight('#fff9f0', 1.55); s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.03; s.shadow.radius = 5;
     this.scene.add(s, s.target);
     this.cam = new PerspectiveCamera(42, 1, 0.05, 200); this.cam.position.set(6, 9, 10);
     this.ctl = new OrbitControls(this.cam, el); this.ctl.maxPolarAngle = Math.PI / 2 - 0.02; this.ctl.minDistance = 0.6; this.ctl.maxDistance = 60; this.ctl.zoomToCursor = true;
-    this.ctl.addEventListener('change', () => this.draw());
+    this.ctl.addEventListener('change', () => this.draw()); this.ctl.addEventListener('start', () => { this.auto = null; });
     this.marks = new Group(); this.scene.add(this.marks);
     this.ray = new Raycaster(); this.ptr();
     new ResizeObserver(() => this.size()).observe(el.parentElement);
@@ -377,7 +379,7 @@ export class View3D {
     const b = this.el.parentElement.getBoundingClientRect();
     if (b.width < 2 || b.height < 2) return;
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2)); this.r.setSize(b.width, b.height, false);
-    this.cam.aspect = b.width / b.height; this.cam.updateProjectionMatrix(); this.draw();
+    this.cam.aspect = b.width / b.height; this.cam.updateProjectionMatrix(); if (this.auto && !this.walk) this.fit(...this.auto); else this.draw();
   }
   draw() { if (!this.wait) { this.wait = true; requestAnimationFrame(() => { this.wait = false; this.paint(); }); } }
   paint() {
@@ -451,12 +453,15 @@ export class View3D {
     this.stopWalk();
     const c = new Vector3((b[0] + b[2]) / 2 * M, 0.9, (b[1] + b[3]) / 2 * M), n = new Vector3(...dir).normalize(), ends = [];
     for (const x of [b[0], b[2]]) for (const z of [b[1], b[3]]) for (const y of [0, 2.7]) ends.push(new Vector3(x * M, y, z * M));
-    frame(this.cam, c, n, ends, 0.93); this.ctl.target.copy(c); this.ctl.update(); this.draw();
+    frame(this.cam, c, n, ends, 0.93); this.ctl.target.copy(c); this.ctl.update(); this.auto = [b, dir]; this.draw();
   }
   faceObject(o) {
-    this.stopWalk();
+    this.stopWalk(); this.auto = null;
     const f = [-Math.sin(rad(o.rot)), Math.cos(rad(o.rot))], c = new Vector3(o.x * M, (o.z + o.h / 2) * M, o.y * M), k = Math.max(o.w, o.h, 900) * M * (arm(o) ? 1.25 : 1.75), q = arm(o) ? -1.05 : 0.35; // tủ góc nhìn chéo vào góc mở cánh
-    this.ctl.target.copy(c); this.cam.position.set(c.x + f[0] * k - f[1] * k * q, Math.max(c.y + 0.35, 1.5), c.z + f[1] * k + f[0] * k * q); this.ctl.update(); this.draw();
+    const px = c.x + f[0] * k - f[1] * k * q, pz = c.z + f[1] * k + f[0] * k * q, r = roomAt(this.st.d, o.x, o.y); let y = Math.max(c.y + 0.35, 1.5);
+    // Phòng không đủ chỗ lùi: nâng mắt nhìn lên để thấy qua đầu bức tường chắn.
+    if (r) for (let t = 0.1; t <= 1; t += 0.02) if (roomAt(this.st.d, (c.x + (px - c.x) * t) / M, (c.z + (pz - c.z) * t) / M) !== r) { y = Math.max(y, Math.min((r.h * M + 0.1) / t, r.h * M + 4)); break; }
+    this.ctl.target.copy(c); this.cam.position.set(px, y, pz); this.ctl.update(); this.draw();
   }
   // Đi trong phòng: kéo để nhìn quanh, lăn chuột hoặc phím mũi tên để bước.
   startWalk(room) {
@@ -518,11 +523,18 @@ export class View3D {
     return {};
   }
   ptr() {
-    const el = this.el; let act = null;
+    const el = this.el; let act = null, held = 0, right = null;
+    const menu = e => { const h = this.hit(e), o = this.st.picked(), sel = h.side && o ? { type: 'object', id: o.id } : target(h); this.st.menu(e, sel, h.p ? [h.p.x / M, h.p.z / M] : this.floor(e)?.slice(0, 2), h.p ? h.p.y / M : undefined); };
+    const target = h => (h.id ? { type: 'object', id: h.id } : h.opening ? { type: 'opening', id: h.opening } : h.free ? { type: 'free', id: h.free } : h.wall ? { type: 'wall', id: h.wall[0], wall: h.wall[1] } : h.room ? { type: 'room', id: h.room } : null);
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    // Chuột phải: bấm mở menu, kéo thì dời khung nhìn.
+    el.addEventListener('pointerdown', e => { right = e.button === 2 ? [e.clientX, e.clientY] : null; }, true);
+    el.addEventListener('pointerup', e => { if (e.button === 2 && right && Math.hypot(e.clientX - right[0], e.clientY - right[1]) < 5) menu(e); right = null; });
     el.addEventListener('pointerdown', e => {
       if (e.button || this.st.busy?.()) return;
       const h = this.hit(e), o = this.st.picked();
       act = { x: e.clientX, y: e.clientY, h, moved: false };
+      clearTimeout(held); if (e.pointerType === 'touch') held = e.isPrimary ? setTimeout(() => { if (act && !act.moved) { act = null; if (!this.walk) this.ctl.enabled = true; menu(e); } }, 520) : 0;
       if (this.walk) { act.look = { ...this.walk }; }
       else if (h.side && o) { act.kind = 'size'; act.side = h.side; act.o = o; }
       else if (o && h.id === o.id) { act.kind = 'move'; act.o = o; const q = this.floor(e, h.p.y); act.y = h.p.y; act.off = q ? [o.x - q[0], o.y - q[1]] : [0, 0]; }
@@ -532,7 +544,7 @@ export class View3D {
     el.addEventListener('pointermove', e => {
       if (!act) { if (e.pointerType === 'mouse' && !this.walk) { const h = this.hit(e), o = this.st.picked(); el.style.cursor = h.side ? 'grab' : o && h.id === o.id ? 'move' : h.id || h.opening || h.free ? 'pointer' : ''; } return; }
       if (!act.moved && Math.hypot(e.clientX - act.x, e.clientY - act.y) < 5) return;
-      act.moved = true;
+      act.moved = true; clearTimeout(held);
       if (act.look) { this.walk.yaw = act.look.yaw + (e.clientX - act.x) * 0.0042; this.walk.pitch = Math.max(-1.2, Math.min(1.2, act.look.pitch + (e.clientY - act.y) * 0.0036)); this.look(); }
       else if (act.kind === 'move') { const q = this.floor(e, act.y); if (q) this.st.move(act.o, q[0] + act.off[0], q[1] + act.off[1], e); }
       else if (act.kind === 'size') {
@@ -544,11 +556,11 @@ export class View3D {
       }
     });
     const end = e => {
-      if (!act) return;
+      clearTimeout(held); if (!act) return;
       const a = act, o = this.st.picked(); act = null; if (!this.walk) this.ctl.enabled = true;
       if (a.kind && a.moved) this.st.commit();
       else if (!a.moved && e.type === 'pointerup' && o && a.h.id === o.id && this.st.pickAt?.(o, a.h.p.x / M, a.h.p.z / M, a.h.p.y / M)) { /* chọn khoang trong tủ đang mở */ }
-      else if (!a.moved && e.type === 'pointerup') this.st.pick(a.h.id ? { type: 'object', id: a.h.id } : a.h.opening ? { type: 'opening', id: a.h.opening } : a.h.free ? { type: 'free', id: a.h.free } : a.h.wall ? { type: 'wall', id: a.h.wall[0], wall: a.h.wall[1] } : a.h.room ? { type: 'room', id: a.h.room } : null);
+      else if (!a.moved && e.type === 'pointerup') this.st.pick(target(a.h));
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     el.addEventListener('wheel', e => { if (this.walk) { e.preventDefault(); this.step(-Math.sign(e.deltaY) * 0.25, 0); } }, { passive: false });

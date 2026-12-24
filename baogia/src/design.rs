@@ -112,6 +112,30 @@ pub struct Opening {
     pub flip: bool,
     #[serde(default)]
     pub out: bool,
+    /// Số cánh; 0 = tự chọn theo bề rộng.
+    #[serde(default)]
+    pub leaves: u8,
+    /// Màu cánh, khung; rỗng = màu mặc định của loại cửa.
+    #[serde(default)]
+    pub color: String,
+}
+
+fn size(v: i64, what: &str) -> Result<(), String> {
+    if (1..=MAX_MM).contains(&v) { Ok(()) } else { Err(format!("{what} phải từ 1 đến {MAX_MM} mm")) }
+}
+
+impl Opening {
+    fn check(&mut self) -> Result<(), String> {
+        size(self.w, "Bề rộng cửa")?;
+        size(self.h, "Chiều cao cửa")?;
+        if self.leaves > 8 {
+            return Err("Cửa có tối đa 8 cánh".into());
+        }
+        if scene::finish_name(&self.color).is_none() {
+            self.color.clear();
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -755,7 +779,6 @@ pub fn check(d: &mut Design) -> Res {
             *c = "#f2efe9".into();
         }
     };
-    let size = |v: i64, what: &str| if (1..=MAX_MM).contains(&v) { Ok(()) } else { Err(format!("{what} phải từ 1 đến {MAX_MM} mm")) };
     for r in &mut d.rooms {
         clean(&mut r.name, 100);
         if r.pts.len() < 3 || r.pts.len() > 80 {
@@ -776,15 +799,15 @@ pub fn check(d: &mut Design) -> Res {
             return Err(format!("Phòng “{}”: tường {} cong quá mức, độ vồng tối đa bằng dây cung", r.name, w.i + 1));
         }
         paint(&mut r.wall);
-        for o in &r.openings {
+        for i in 0..r.openings.len() {
+            r.openings[i].check()?;
+            let o = &r.openings[i];
             if r.arc_of(o.wall) != 0 {
                 return Err(format!("Phòng “{}”: chưa đặt được cửa trên tường cong", r.name));
             }
             if o.wall >= r.pts.len() || o.at < -MAX_MM || o.at > MAX_MM * 2 || !(0..=MAX_MM).contains(&o.sill) {
                 return Err(format!("Cửa trong “{}” đặt sai vị trí", r.name));
             }
-            size(o.w, "Bề rộng cửa")?;
-            size(o.h, "Chiều cao cửa")?;
         }
     }
     for w in &mut d.walls {
@@ -802,12 +825,11 @@ pub fn check(d: &mut Design) -> Res {
             return Err("Chưa đặt được cửa trên tường cong".into());
         }
         paint(&mut w.wall);
-        for o in &w.openings {
+        for o in &mut w.openings {
+            o.check()?;
             if o.wall != 0 || o.at < -MAX_MM || o.at > MAX_MM * 2 || !(0..=MAX_MM).contains(&o.sill) {
                 return Err("Cửa trên tường tự do đặt sai vị trí".into());
             }
-            size(o.w, "Bề rộng cửa")?;
-            size(o.h, "Chiều cao cửa")?;
         }
     }
     for o in &mut d.objects {
@@ -1347,7 +1369,7 @@ pub fn sample(lib: &Library) -> Design {
         let rid = next();
         d.rooms.push(Room {
             id: rid, name: name.into(), pts: vec![[x, y], [x + w, y], [x + w, y + l], [x, y + l]], h: 2700, wt: vec![], arc: vec![], thick: 100, floor: floor.into(), wall: wall.into(),
-            openings: doors.iter().map(|&(kind, wall, at, w, h, sill)| Opening { id: next(), kind, wall, at, w, h, sill, flip: false, out: false }).collect(),
+            openings: doors.iter().map(|&(kind, wall, at, w, h, sill)| Opening { id: next(), kind, wall, at, w, h, sill, flip: false, out: false, leaves: 0, color: String::new() }).collect(),
             finish: Finish::default(), ceil: Ceil::default(),
         });
     };

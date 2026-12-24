@@ -21,7 +21,7 @@ export class Plan {
     if (b.width < 2 || b.height < 2) return;
     const first = !this.w; if (!first) { this.ox += (b.width - this.w) / 2; this.oy += (b.height - this.h) / 2; } this.w = b.width; this.h = b.height; this.r = Math.min(devicePixelRatio || 1, 2);
     this.el.width = Math.round(b.width * this.r); this.el.height = Math.round(b.height * this.r);
-    if (first) this.fit(); else this.draw();
+    if (first) this.fit(); else if (this.auto) this.fit(this.auto); else this.draw(); // chưa ai thu phóng thì giữ vừa khung
   }
   X(x) { return x * this.s + this.ox; } Y(y) { return y * this.s + this.oy; }
   at(e) { const b = this.el.getBoundingClientRect(); return [(e.clientX - b.left - this.ox) / this.s, (e.clientY - b.top - this.oy) / this.s]; }
@@ -29,17 +29,17 @@ export class Plan {
   extent() { const d = this.st.d, p = d.rooms.flatMap(r => outer(r)).concat(d.walls.flatMap(w => freePoly(d, w)), d.objects.flatMap(corners)); return p.length ? bounds(p) : [-300, -300, 6000, 4500]; }
   fit(b = this.extent()) {
     if (!this.w) return;
-    const m = Math.min(46, this.w * 0.08);
+    const m = Math.min(46, this.w * 0.08); this.auto = b;
     this.s = clamp(Math.min((this.w - 2 * m) / Math.max(500, b[2] - b[0]), (this.h - 2 * m) / Math.max(500, b[3] - b[1])), 0.004, 0.6);
     this.ox = this.w / 2 - (b[0] + b[2]) / 2 * this.s; this.oy = this.h / 2 - (b[1] + b[3]) / 2 * this.s; this.draw();
   }
-  zoom(k, cx = this.w / 2, cy = this.h / 2) { const n = clamp(this.s * k, 0.004, 1.2), q = n / this.s; this.ox = cx - (cx - this.ox) * q; this.oy = cy - (cy - this.oy) * q; this.s = n; this.draw(); }
+  zoom(k, cx = this.w / 2, cy = this.h / 2) { this.auto = null; const n = clamp(this.s * k, 0.004, 1.2), q = n / this.s; this.ox = cx - (cx - this.ox) * q; this.oy = cy - (cy - this.oy) * q; this.s = n; this.draw(); }
   draw() { if (!this.wait) { this.wait = true; requestAnimationFrame(() => { this.wait = false; if (this.w && this.el.offsetParent) this.paint(this.el.getContext('2d'), this.r); }); } }
 
   path(g, pts, close = true) { g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.X(p[0]), this.Y(p[1]))); if (close) g.closePath(); }
   paint(g, ratio, clean = false) {
     const { d, mats } = this.st, sel = clean ? null : this.st.sel, w = this.w, h = this.h;
-    g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = clean ? '#fff' : '#efe9df'; g.fillRect(0, 0, w, h);
+    g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = clean ? '#fff' : '#f6f5f2'; g.fillRect(0, 0, w, h);
     this.boxes = []; g.lineJoin = 'round';
     if (!clean) this.grid(g);
     // Phòng con vẽ sau phòng bao ngoài; cùng lớp thì vẽ hết tường rồi mới tới sàn.
@@ -70,7 +70,7 @@ export class Plan {
   }
   grid(g) {
     const step = this.s * 1000 < 26 ? 5000 : 1000, x0 = Math.floor(-this.ox / this.s / step) * step, y0 = Math.floor(-this.oy / this.s / step) * step;
-    g.strokeStyle = 'rgba(120,105,85,.13)'; g.lineWidth = 1; g.beginPath();
+    g.strokeStyle = 'rgba(120,105,85,.09)'; g.lineWidth = 1; g.beginPath();
     for (let x = x0; this.X(x) < this.w; x += step) { g.moveTo(this.X(x), 0); g.lineTo(this.X(x), this.h); }
     for (let y = y0; this.Y(y) < this.h; y += step) { g.moveTo(0, this.Y(y)); g.lineTo(this.w, this.Y(y)); }
     g.stroke();
@@ -81,11 +81,13 @@ export class Plan {
       this.path(g, [P(a, -2), P(b, -2), P(b, t + 2), P(a, t + 2)]); g.fillStyle = on ? '#f3d9c6' : PAPER; g.fill(); g.strokeStyle = on ? OAK : WALL; g.lineWidth = on ? 2 : 1; g.stroke();
       const line = (p, q, lw = 1) => { this.path(g, [p, q], false); g.lineWidth = lw; g.stroke(); };
       if (o.kind === 'di') {
-        const hinge = o.flip ? b : a, tip = o.flip ? a : b, k = o.out ? t : 0, dir = o.out ? 1 : -1, H = P(hinge, k), T = P(hinge, k + dir * o.w), E = P(tip, k);
+        const two = o.leaves > 1, k = o.out ? t : 0, dir = o.out ? 1 : -1, L = two ? o.w / 2 : o.w;
+        for (const right of two ? [false, true] : [o.flip]) {
+        const hinge = right ? b : a, H = P(hinge, k), T = P(hinge, k + dir * L), E = P(right ? b - L : a + L, k);
         line(H, T, 2.2);
         const a0 = Math.atan2(T[1] - H[1], T[0] - H[0]), a1 = Math.atan2(E[1] - H[1], E[0] - H[0]); let df = a1 - a0; while (df > Math.PI) df -= 2 * Math.PI; while (df < -Math.PI) df += 2 * Math.PI;
-        g.beginPath(); g.arc(this.X(H[0]), this.Y(H[1]), o.w * this.s, a0, a1, df < 0); g.lineWidth = 0.8; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
-      } else if (o.kind === 'lua') { const m = (a + b) / 2, e = o.w * 0.04; line(P(a, t * 0.38), P(m + e, t * 0.38), 2.2); line(P(m - e, t * 0.62), P(b, t * 0.62), 2.2); }
+        g.beginPath(); g.arc(this.X(H[0]), this.Y(H[1]), L * this.s, a0, a1, df < 0); g.lineWidth = 0.8; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); }
+      } else if (o.kind === 'lua') { const n = Math.max(2, o.leaves || 2), p = o.w / n, e = o.w * 0.02; for (let i = 0; i < n; i++) line(P(a + p * i - (i ? e : 0), t * (i % 2 ? 0.62 : 0.38)), P(a + p * (i + 1) + (i < n - 1 ? e : 0), t * (i % 2 ? 0.62 : 0.38)), 2.2); }
       else if (o.kind === 'so') { line(P(a, t * 0.35), P(b, t * 0.35)); line(P(a, t * 0.65), P(b, t * 0.65)); }
     }));
   }
@@ -301,15 +303,17 @@ export class Plan {
   }
   ortho(p, q, e) { const s = v => Math.round(v / 10) * 10; if (e.shiftKey || !p) return q.map(s); const dx = Math.abs(q[0] - p[0]), dy = Math.abs(q[1] - p[1]); return dx > dy ? [s(q[0]), dy < dx * 0.3 ? p[1] : s(q[1])] : [dx < dy * 0.3 ? p[0] : s(q[0]), s(q[1])]; }
   ptr() {
-    const el = this.el, st = this.st, fingers = new Map(); let act = null, pinch = null;
+    const el = this.el, st = this.st, fingers = new Map(); let act = null, pinch = null, held = 0;
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = this.px(e); this.zoom(Math.exp(-clamp(e.deltaY, -90, 90) * 0.0022), x, y); }, { passive: false });
     el.addEventListener('pointerdown', e => {
       fingers.set(e.pointerId, this.px(e)); el.setPointerCapture(e.pointerId);
       if (fingers.size === 2) { if (act?.moved && act.kind !== 'pan') st.commit(); act = null; const [a, b] = [...fingers.values()]; pinch = { r: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return; }
       const [x, y] = this.px(e), p = this.at(e), t = this.tool;
-      act = { x, y, p, kind: 'pan', ox: this.ox, oy: this.oy };
-      if (e.button) return;
+      act = { x, y, p, kind: 'pan', ox: this.ox, oy: this.oy, button: e.button };
+      clearTimeout(held); if (e.button) return;
+      // Giữ ngón tay trên màn cảm ứng thay cho chuột phải.
+      if (e.pointerType === 'touch') held = setTimeout(() => { if (act && !act.moved && fingers.size === 1) { act = null; this.menu(e); } }, 520);
       if (t?.kind === 'rect') { act.kind = 'rect'; t.a = this.snapTo(p, e).p; return; }
       if (t?.kind === 'draw' || t?.kind === 'wall') { act.kind = 'draw'; return; }
       const h = act.h = this.hit(e);
@@ -334,9 +338,9 @@ export class Plan {
       else if (t?.kind === 'rect' && !act) { this.mark = this.snapTo(p, e); this.draw(); }
       if (!act) { if (e.pointerType === 'mouse') this.cursor(e); return; }
       if (!act.moved && Math.hypot(x - act.x, y - act.y) < (e.pointerType === 'touch' ? 10 : act.kind === 'wall' ? 6 : 4)) return;
-      act.moved = true;
+      act.moved = true; clearTimeout(held);
       switch (act.kind) {
-        case 'pan': case 'draw': this.ox = act.ox + x - act.x; this.oy = act.oy + y - act.y; break;
+        case 'pan': case 'draw': this.auto = null; this.ox = act.ox + x - act.x; this.oy = act.oy + y - act.y; break;
         case 'rect': this.mark = this.snapTo(p, e); t.b = this.mark.p; break;
         case 'end': { const w = act.w, k = act.h.spot.end, o = k === 'a' ? 'b' : 'a', keep = this.keep !== e.altKey && !act.joined.some(([q]) => q.arc) && !w.arc; act.undo(); let at = p; if (keep && !act.joined.length) at = onLine(p, w[o], [w[o][0] + (w[k][0] - w[o][0]) * 1000, w[o][1] + (w[k][1] - w[o][1]) * 1000]); this.mark = this.snapTo(at, e, { from: keep && act.joined.length ? null : w[o], skip: [w, ...act.joined.map(j => j[0])] }); if (moveEnd(st.d, w, k, this.mark.p, keep)) act.last = this.mark.p; else if (act.last) moveEnd(st.d, w, k, act.last, keep); st.live(); break; }
         case 'bend': { const { r, bend: i } = act.h.spot, w = r.a ? r : { a: r.pts[i], b: r.pts[(i + 1) % r.pts.length] }; setArc(r, i, this.bend(w.a, w.b, p, e)); st.live(); break; }
@@ -352,10 +356,11 @@ export class Plan {
       this.draw();
     });
     const end = e => {
-      fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) pinch = null; act = null; return; }
+      clearTimeout(held); fingers.delete(e.pointerId); if (pinch) { if (fingers.size < 2) pinch = null; act = null; return; }
       if (!act) return;
       const a = act, t = this.tool; act = null; if (a.kind !== 'draw') this.mark = null;
       if (e.type === 'pointercancel') { if (a.moved && a.kind !== 'pan') st.commit(); return; }
+      if (a.button) { if (a.button === 2 && !a.moved) this.menu(e); return; }
       if (a.kind === 'rect') { const [x0, y0, x1, y1] = t.b ? bounds([t.a, t.b]) : [0, 0, 0, 0]; t.a = t.b = null; if (x1 - x0 >= 300 && y1 - y0 >= 300) st.addRoom([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true); this.draw(); return; }
       if (a.moved) { if (!['pan', 'draw'].includes(a.kind)) st.commit(); return; }
       if (a.kind === 'draw' && t.end) { st.arcPoint(this.bend(t.pts.at(-1), t.end, a.p, e)); return; }
@@ -367,6 +372,12 @@ export class Plan {
       else if (h.wall !== undefined) st.pick({ type: 'wall', id: h.r.id, wall: h.wall }); else if (h.room) st.pick({ type: 'room', id: h.room.id }); else if (!h.spot) st.pick(null);
     };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  }
+  /** Chuột phải: báo vật nằm dưới con trỏ để mở menu của nó. */
+  menu(e) {
+    const st = this.st, at = this.at(e); if (this.tool && this.tool.kind !== 'survey') { st.menu(e, null, at); return; }
+    const h = this.hit(e), b = h.box, r = b?.r, wall = r && b.i !== null && b.i !== undefined;
+    st.menu(e, h.spot || (b && !r) ? st.sel : wall ? (r.a ? { type: 'free', id: r.id } : { type: 'wall', id: r.id, wall: b.i }) : h.o ? { type: 'object', id: h.o.id } : h.op ? { type: 'opening', id: h.op.id } : h.free ? { type: 'free', id: h.free.id } : h.wall !== undefined ? { type: 'wall', id: h.r.id, wall: h.wall } : h.room ? { type: 'room', id: h.room.id } : null, at);
   }
   /** Kéo thân tường: luôn tính lại từ hình lúc bắt đầu kéo, tường chỉ tịnh tiến nên hình không méo dù tay rung. */
   slide(act, p, e) {

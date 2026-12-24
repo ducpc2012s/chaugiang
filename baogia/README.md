@@ -42,6 +42,28 @@ Mẹo:
 
 Vào tab **Thiết kế 3D → Mở căn hộ mẫu** để xem thử, hoặc **+ Thiết kế mới** để làm công trình thật.
 
+**Bố cục.** Màn hình để trống tối đa cho bản vẽ. Dải bên trái mở thư viện (Phòng & cửa, Tủ, đồ gỗ, Đồ trang trí); bấm lại lần nữa thì đóng. Bấm vào **số tiền** ở thanh trên để mở **bảng thông số**: chưa chọn gì thì là khối lượng và giá từng phòng, đang chọn món nào thì là thông số món đó. Bấm đúp vào một món cũng mở bảng này. Nút ⋯ có Vật tư & cắt ván, In bản vẽ và các việc khác.
+
+### Chuột phải vào thứ cần chỉnh
+
+Bấm chuột phải lên mặt bằng hoặc hình 3D, menu hiện đúng cấu hình của thứ nằm dưới con trỏ. Chọn trong menu là bản vẽ đổi ngay, menu vẫn mở để chỉnh tiếp; bấm ra ngoài hoặc `Esc` để đóng.
+
+| Chuột phải vào | Chỉnh được |
+|---|---|
+| Cửa | Loại cửa, hướng mở, số cánh, rộng × cao × cách sàn, cỡ hay dùng, màu cánh, vị trí trên tường, nhân bản, đưa ra giữa tường |
+| Tủ, đồ gỗ | Mẫu của đúng khoang vừa bấm, kích thước, màu, đổi sang mẫu khác cùng loại, góc giao, kéo kín tường, xoay, nhân bản, nhìn gần |
+| Đồ trang trí | Kích thước, màu, xoay, đổi mẫu |
+| Tường | Thêm cửa ngay chỗ bấm, dài, dày, cao, khoảng thông thủy, uốn cong, thêm góc, màu tường |
+| Sàn phòng | Tên, cao trần, trần giật cấp, sàn, màu tường, thêm đồ vào chỗ vừa bấm |
+| Chỗ trống | Vẽ tường, vẽ phòng, bật tắt số đo, bắt điểm, giữ góc, mở cánh, vừa màn hình, khối lượng và giá |
+| Khi đang vẽ tường, đặt đồ | Lùi một điểm, đổi thẳng / cong, kết thúc; huỷ món đang đặt |
+
+Trên máy tính bảng, điện thoại: **giữ ngón tay** nửa giây. Bằng bàn phím: chọn món rồi `Shift+F10`. Ở trang soạn báo giá, chuột phải vào một hạng mục hoặc tên phòng cũng mở menu của dòng đó. Xoay và dời khung nhìn 3D bằng cách giữ rồi kéo chuột như trước.
+
+Số cánh và màu cánh cửa chỉ để vẽ và xem 3D, không tính vào báo giá.
+
+### Các bước
+
 **1. Dựng phòng.** Mọi số đo là kích thước **lọt lòng**, đúng như kéo thước tại hiện trường. Gõ `3650`, `3.650`, `3,65m` hay `365cm` đều được.
 
 | Cách | Dùng khi |
@@ -54,11 +76,11 @@ Vào tab **Thiết kế 3D → Mở căn hộ mẫu** để xem thử, hoặc **
 
 Khi vẽ, điểm **tự bắt** vào góc (ô vuông), trung điểm (tam giác), giao điểm hoặc chỗ chạm tường (dấu chéo), cạnh tường (vòng tròn), và canh thẳng hàng với các góc khác. Tắt, bật bằng nút nam châm hoặc `F3`; giữ `Shift` để đi tự do. Muốn đúng số đo thì gõ chiều dài ngay khi đang vẽ, rồi `Enter` hoặc bấm về hướng muốn đi.
 
-**Dời tường mà hình không méo.** Bấm chọn bức tường rồi kéo thân tường: tường chỉ tịnh tiến song song, các tường nối vào tự dài ra hoặc ngắn lại và giữ nguyên hướng, dù tay rung. Tường ngăn hai phòng đi cùng cả hai phòng; tủ áp lưng vào tường đi theo tường. Phím mũi tên nhích 10 mm, `Shift` 100 mm, `Alt` 1 mm. Kéo chấm tròn ở góc cũng giữ nguyên các góc; muốn tường xiên thì tắt nút **Giữ góc** trên thanh công cụ hoặc giữ `Alt` khi kéo.
+**Dời tường mà hình không méo.** Bấm chọn bức tường rồi kéo thân tường: tường chỉ tịnh tiến song song, các tường nối vào tự dài ra hoặc ngắn lại và giữ nguyên hướng, dù tay rung. Tường ngăn hai phòng đi cùng cả hai phòng; tủ áp lưng vào tường đi theo tường. Phím mũi tên nhích 10 mm, `Shift` 100 mm, `Alt` 1 mm. Kéo chấm tròn ở góc cũng giữ nguyên các góc; muốn tường xiên thì tắt nút **Giữ góc** ở góc trên mặt bằng hoặc giữ `Alt` khi kéo.
 
 **Số đo thông thủy (DIM).** Mỗi vách tự do và bức tường đang chọn luôn có số đo màu xanh từ mặt tường tới mặt tường đối diện ở cả hai phía, kể cả khi đang kéo. Bấm vào số, gõ kích thước cần có: bức tường tô cam tự dời tới đúng vị trí. Số màu nâu là chiều dài tường, cũng bấm để sửa được.
 
-**Bề dày tường.** Bấm chọn tường rồi bấm nhãn cam **Dày …** trên bản vẽ, hoặc chọn 70, 100, 110, 150, 200, 220 ở khung bên phải. Mỗi tường của phòng có thể dày khác nhau. Với tường phòng, mặt trong của phòng đang chọn đứng yên, bề dày nở về phía bên kia; với vách tự do, bề dày nở đều hai bên.
+**Bề dày tường.** Bấm chọn tường rồi bấm nhãn cam **Dày …** trên bản vẽ, hoặc chọn 70, 100, 110, 150, 200, 220 trong menu chuột phải. Mỗi tường của phòng có thể dày khác nhau. Với tường phòng, mặt trong của phòng đang chọn đứng yên, bề dày nở về phía bên kia; với vách tự do, bề dày nở đều hai bên.
 
 **Uốn cong tường có sẵn**: chọn tường → **Uốn cong tường này**, rồi kéo chấm giữa cung hoặc gõ bán kính, độ vồng. Diện tích sàn, trần, sơn, len chân tường tính theo cung thật. Tường đang có cửa thì phải bỏ cửa trước khi uốn.
 
@@ -75,7 +97,7 @@ Kéo tên phòng để ghép các phòng; chúng tự khít nhau đúng một b�
 
 Phím tắt: `R` xoay, `Ctrl+D` nhân bản, `Delete` xoá, `Ctrl+Z` hoàn tác, mũi tên dịch 10 mm.
 
-**3. Kiểm tra.** Khung bên phải nhắc các chỗ tủ chồng nhau, chắn cửa, xuyên tường, cao hơn trần, che ổ điện hoặc đầu nước, cánh mở vướng tủ hay đồ vuông góc, cao hơn viền trần giật cấp, hai phòng đè lên nhau. Bấm **Mở cánh**, **Đi trong phòng** để cho khách xem; lưu ảnh hoặc in bản vẽ.
+**3. Kiểm tra.** Bảng thông số nhắc các chỗ tủ chồng nhau, chắn cửa, xuyên tường, cao hơn trần, che ổ điện hoặc đầu nước, cánh mở vướng tủ hay đồ vuông góc, cao hơn viền trần giật cấp, hai phòng đè lên nhau. Bấm **Mở cánh**, **Đi trong phòng** để cho khách xem; lưu ảnh hoặc in bản vẽ.
 
 **4. Vật tư và báo giá.** **Vật tư & cắt ván** ra số tấm ván theo từng màu, nẹp, phụ kiện, bảng cắt và sơ đồ cắt. **Tạo báo giá** đưa mọi sản phẩm vào báo giá theo phòng.
 
@@ -88,7 +110,7 @@ Hình 3D của tủ dựng từ đúng danh sách tấm ván dùng để cắt, 
 
 ### Chỉnh tủ theo từng khoang (cabin)
 
-Chọn một tủ, khung bên phải hiện **mặt đứng** của nó. **Phóng to** để làm việc trên hình lớn.
+Bấm đúp một tủ, bảng thông số hiện **mặt đứng** của nó. Muốn nhanh thì chuột phải thẳng vào khoang rồi chọn **Khoang**. **Phóng to** để làm việc trên hình lớn.
 
 - Bấm một khoang trên mặt đứng, hoặc bấm thẳng vào khoang trong hình 3D (khi tủ đang được chọn), rồi chọn mẫu: một cánh, hai cánh, ngăn kéo, ngăn kéo + cánh, hở, cánh nâng, treo áo, đợt gấp đồ, lò + vi sóng.
 - Kéo vạch giữa hai khoang để đổi bề rộng, kéo vạch giữa hai ô để đổi chiều cao; hoặc bấm số đo rồi gõ. Khoang có số in đậm là đã đặt cứng, các khoang còn lại tự chia đều phần còn lại khi tủ dài ra hay ngắn lại.
@@ -104,7 +126,7 @@ Tủ chưa chỉnh khoang vẫn khai nhanh theo số lượng như trước. T�
 
 - **Dãy chạy suốt** đi tận vào góc. Phần nằm sau dãy kia là góc khuất: không làm cánh, có tấm bịt. Sau góc khuất là nẹp bù 50 mm rồi tới khoang góc có cánh 450 mm để lấy đồ; bản lề nằm phía xa góc.
 - **Dãy đâm vào** được dời hoặc cắt ngắn cho vừa mặt trước dãy kia, có nẹp bù để cánh và ngăn kéo mở không chạm tay nắm; len chân nối liền.
-- Mục **góc giao** trong khung thông số cho phép đổi dãy chạy suốt, đổi bề rộng nẹp, thay bằng tủ góc chữ L liền khối, hoặc tắt tự ghép. Khoang góc quá ngắn thì có nút nới đủ chỗ.
+- Mục **góc giao** trong bảng thông số hoặc menu chuột phải cho phép đổi dãy chạy suốt, đổi bề rộng nẹp, thay bằng tủ góc chữ L liền khối, hoặc tắt tự ghép. Khoang góc quá ngắn thì có nút nới đủ chỗ.
 - Tủ cao đứng cạnh dãy thấp không thể bỏ khuất cả chiều cao, nên phần mềm đề nghị cho dãy thấp chạy suốt.
 - Bản vẽ cũ không tự đổi khi mở. Chọn tủ có cảnh báo “mở vướng” rồi bấm **Ghép góc**.
 
