@@ -1,0 +1,441 @@
+//! Cấu trúc dữ liệu: bảng giá, báo giá, cấu tạo sản phẩm.
+
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+use serde::{Deserialize, Serialize};
+
+/// Khai báo enum kèm mã lưu trữ và nhãn tiếng Việt, dùng chung cho ô chọn.
+macro_rules! choices {
+    ($(#[$m:meta])* $name:ident { $($var:ident = $code:literal, $label:literal;)+ }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum $name { $(#[serde(rename = $code)] $var),+ }
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$var),+];
+            pub fn code(self) -> &'static str { match self { $($name::$var => $code),+ } }
+            pub fn label(self) -> &'static str { match self { $($name::$var => $label),+ } }
+            pub fn from_code(s: &str) -> Result<Self, String> {
+                match s { $($code => Ok($name::$var),)+ _ => Err(format!("Lựa chọn không hợp lệ: {s}")) }
+            }
+        }
+    };
+}
+
+choices!(/// Đơn vị tính, quyết định cách tính khối lượng từ kích thước.
+Unit {
+    Md = "md", "md (dài)";
+    M2 = "m2", "m² (dài × cao)";
+    M2Plan = "m2mb", "m² (dài × sâu)";
+    Cai = "cai", "cái";
+    Bo = "bo", "bộ";
+    Goi = "goi", "gói";
+});
+
+impl Unit {
+    /// Tên ngắn in trên báo giá.
+    pub fn short(self) -> &'static str {
+        match self {
+            Unit::Md => "md",
+            Unit::M2 | Unit::M2Plan => "m²",
+            u => u.label(),
+        }
+    }
+    pub fn is_measured(self) -> bool {
+        matches!(self, Unit::Md | Unit::M2 | Unit::M2Plan)
+    }
+}
+
+choices!(/// Đơn giá bán lấy từ đâu.
+PriceMode {
+    List = "dongia", "Theo đơn giá";
+    Cost = "giavon", "Giá vốn + lợi nhuận";
+});
+
+choices!(/// Giá vốn của hạng mục lấy từ đâu.
+CostMode {
+    None = "khong", "Chưa tính";
+    Manual = "nhap", "Nhập tay / thuê ngoài";
+    Spec = "boctach", "Bóc tách cấu tạo";
+});
+
+choices!(/// Cách hiểu "% lợi nhuận".
+ProfitMode {
+    Margin = "giaban", "% trên giá bán — giá bán = giá thành ÷ (1 − %)";
+    Markup = "giathanh", "% trên giá thành — giá bán = giá thành × (1 + %)";
+});
+
+choices!(Status {
+    Draft = "nhap", "Đang soạn";
+    Sent = "gui", "Đã gửi khách";
+    Won = "chot", "Đã chốt";
+    Lost = "khong", "Không chốt";
+});
+
+choices!(HwKind {
+    Hinge = "banle", "Bản lề";
+    Slide = "ray", "Ray ngăn kéo";
+    Handle = "taynam", "Tay nắm";
+    Leg = "chan", "Chân tủ";
+    Other = "khac", "Khác";
+});
+
+choices!(/// Kiểu cấu tạo dùng để bóc tách chi tiết.
+Shape {
+    Box = "thung", "Thùng tủ";
+    Flat = "tamphang", "Tấm phẳng (vách ốp, mặt)";
+    Free = "tudo", "Tự khai báo chi tiết";
+});
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub id: String,
+    pub name: String,
+    pub thickness: i64,
+    pub sheet_l: i64,
+    pub sheet_w: i64,
+    /// Giá một tấm, hoặc giá 1 m² nếu `by_area`.
+    pub price: i64,
+    /// Có vân: chiều dài chi tiết phải theo chiều dài tấm, không được xoay.
+    pub grain: bool,
+    /// Đặt gia công theo m² (kính khung nhôm…): không hao hụt, không dán cạnh, không cắt tấm.
+    pub by_area: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Edge {
+    pub id: String,
+    pub name: String,
+    pub price: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hardware {
+    pub id: String,
+    pub name: String,
+    pub kind: HwKind,
+    pub unit: String,
+    pub price: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rates {
+    /// Hao hụt ván, % cộng thêm trên diện tích tinh.
+    pub waste_pct: Decimal,
+    pub edge_waste_pct: Decimal,
+    /// Vật tư phụ (ốc cam, vít, keo, silicon) trên 1 m² ván.
+    pub aux_per_m2: i64,
+    pub labor_per_m2: i64,
+    pub edging_per_m: i64,
+    pub install_per_m2: i64,
+    pub overhead_pct: Decimal,
+    pub profit_pct: Decimal,
+    pub profit_mode: ProfitMode,
+    /// Tỷ suất lãi trên giá bán thấp hơn mức này thì cảnh báo.
+    pub min_margin_pct: Decimal,
+    pub kerf: i64,
+    pub trim: i64,
+    pub price_round: i64,
+    pub qty_dp: u32,
+}
+
+impl Default for Rates {
+    fn default() -> Self {
+        Rates {
+            waste_pct: dec!(15),
+            edge_waste_pct: dec!(8),
+            aux_per_m2: 12_000,
+            labor_per_m2: 60_000,
+            edging_per_m: 3_000,
+            install_per_m2: 30_000,
+            overhead_pct: dec!(10),
+            profit_pct: dec!(25),
+            profit_mode: ProfitMode::Margin,
+            min_margin_pct: dec!(15),
+            kerf: 4,
+            trim: 10,
+            price_round: 1_000,
+            qty_dp: 2,
+        }
+    }
+}
+
+/// Giá vật tư và định mức. Mỗi báo giá giữ một bản chụp riêng để giá thị
+/// trường thay đổi không làm sai lệch báo giá đã lập.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PriceBook {
+    pub boards: Vec<Board>,
+    pub edges: Vec<Edge>,
+    pub hardware: Vec<Hardware>,
+    pub rates: Rates,
+}
+
+impl PriceBook {
+    pub fn board(&self, id: &str) -> Option<&Board> {
+        self.boards.iter().find(|b| b.id == id)
+    }
+    pub fn edge(&self, id: &str) -> Option<&Edge> {
+        self.edges.iter().find(|b| b.id == id)
+    }
+    pub fn hw(&self, id: &str) -> Option<&Hardware> {
+        self.hardware.iter().find(|b| b.id == id)
+    }
+
+    /// Thêm vật tư mới có trong `lib`; giá của vật tư đã có được giữ nguyên.
+    pub fn merge_missing(&mut self, lib: &PriceBook) {
+        for b in &lib.boards {
+            if self.board(&b.id).is_none() {
+                self.boards.push(b.clone());
+            }
+        }
+        for e in &lib.edges {
+            if self.edge(&e.id).is_none() {
+                self.edges.push(e.clone());
+            }
+        }
+        for h in &lib.hardware {
+            if self.hw(&h.id).is_none() {
+                self.hardware.push(h.clone());
+            }
+        }
+    }
+
+    /// Tên các vật tư có trong cả hai bảng nhưng khác giá/quy cách.
+    pub fn changed_against(&self, lib: &PriceBook) -> Vec<String> {
+        let b = self.boards.iter().filter(|b| lib.board(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
+        let e = self.edges.iter().filter(|b| lib.edge(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
+        let h = self.hardware.iter().filter(|b| lib.hw(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
+        b.chain(e).chain(h).collect()
+    }
+
+    /// Lấy giá mới từ `lib` cho mọi vật tư; định mức riêng của báo giá giữ nguyên.
+    pub fn refresh(&mut self, lib: &PriceBook) {
+        for b in &mut self.boards {
+            if let Some(n) = lib.board(&b.id) {
+                *b = n.clone();
+            }
+        }
+        for e in &mut self.edges {
+            if let Some(n) = lib.edge(&e.id) {
+                *e = n.clone();
+            }
+        }
+        for h in &mut self.hardware {
+            if let Some(n) = lib.hw(&h.id) {
+                *h = n.clone();
+            }
+        }
+        self.merge_missing(lib);
+    }
+}
+
+/// Chi tiết tự khai báo (mm). Dài là chiều theo vân.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CustomPart {
+    pub name: String,
+    pub board: String,
+    pub l: i64,
+    pub w: i64,
+    pub qty: i64,
+    /// Số cạnh dài / cạnh ngắn được dán nẹp (0–2).
+    pub edge_l: i64,
+    pub edge_w: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExtraHw {
+    pub hw: String,
+    pub qty: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spec {
+    pub shape: Shape,
+    pub carcass: String,
+    pub front: String,
+    /// Rỗng = không có hậu; `front` rỗng = không có cánh (kệ hở).
+    pub back: String,
+    pub edge: String,
+    pub front_edge: String,
+    /// 0 = tự chia theo chiều dài.
+    pub modules: i64,
+    pub drawer_modules: i64,
+    pub drawers_per_module: i64,
+    pub open_modules: i64,
+    pub inner_drawers: i64,
+    pub shelves: i64,
+    /// 0 = tự chọn 1 hoặc 2 cánh theo bề rộng khoang.
+    pub doors_per_module: i64,
+    /// Nóc là hai thanh giằng thay cho tấm kín (tủ bếp dưới có mặt đá).
+    pub top_rails: bool,
+    pub band_all: bool,
+    pub plinth: i64,
+    /// Chiều cao thùng kịch trần; 0 = tự tách khi tủ cao quá 2400.
+    pub upper_h: i64,
+    pub end_panels: i64,
+    pub hinge: String,
+    pub slide: String,
+    pub handle: String,
+    pub leg: String,
+    pub parts: Vec<CustomPart>,
+    pub extras: Vec<ExtraHw>,
+}
+
+impl Default for Spec {
+    fn default() -> Self {
+        let s = String::new;
+        Spec {
+            shape: Shape::Box,
+            carcass: s(), front: s(), back: s(), edge: s(), front_edge: s(),
+            modules: 0, drawer_modules: 0, drawers_per_module: 3, open_modules: 0, inner_drawers: 0,
+            shelves: 1, doors_per_module: 0, top_rails: false, band_all: false, plinth: 0, upper_h: 0,
+            end_panels: 0, hinge: s(), slide: s(), handle: s(), leg: s(),
+            parts: vec![], extras: vec![],
+        }
+    }
+}
+
+/// Sản phẩm mẫu trong bảng đơn giá bán.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Product {
+    pub id: String,
+    pub group: String,
+    pub name: String,
+    pub desc: String,
+    pub unit: Unit,
+    pub price: i64,
+    /// Khối lượng tính tiền tối thiểu cho một chiếc.
+    pub min_qty: Decimal,
+    pub w: i64,
+    pub d: i64,
+    pub h: i64,
+    pub price_mode: PriceMode,
+    pub cost_mode: CostMode,
+    pub manual_cost: i64,
+    pub spec: Spec,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Library {
+    pub book: PriceBook,
+    pub products: Vec<Product>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: u32,
+    pub name: String,
+    pub desc: String,
+    pub w: i64,
+    pub d: i64,
+    pub h: i64,
+    pub count: i64,
+    pub unit: Unit,
+    pub min_qty: Decimal,
+    pub price_mode: PriceMode,
+    pub unit_price: i64,
+    pub cost_mode: CostMode,
+    /// Giá vốn nhập tay cho một đơn vị tính (1 md, 1 m², 1 cái…).
+    pub manual_cost: i64,
+    /// % lợi nhuận riêng; `None` = theo báo giá.
+    pub profit_pct: Option<Decimal>,
+    pub spec: Spec,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Section {
+    pub id: u32,
+    pub name: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Customer {
+    pub name: String,
+    pub phone: String,
+    pub email: String,
+    pub address: String,
+    pub tax_code: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Discount {
+    Percent(Decimal),
+    Amount(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Payment {
+    pub label: String,
+    pub pct: Decimal,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Quote {
+    #[serde(default)]
+    pub id: i64,
+    pub number: String,
+    pub revision: i64,
+    pub status: Status,
+    pub date: NaiveDate,
+    pub valid_days: i64,
+    pub customer: Customer,
+    pub project: String,
+    pub sales: String,
+    pub sections: Vec<Section>,
+    pub discount: Discount,
+    /// `None` = báo giá chưa gồm VAT.
+    pub vat: Option<Decimal>,
+    pub payments: Vec<Payment>,
+    pub terms: String,
+    pub book: PriceBook,
+    pub next_id: u32,
+}
+
+impl Quote {
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.sections.iter().flat_map(|s| &s.items)
+    }
+    pub fn new_id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+    pub fn valid_until(&self) -> NaiveDate {
+        self.date + chrono::Days::new(self.valid_days.max(0) as u64)
+    }
+    pub fn code(&self) -> String {
+        if self.revision > 1 { format!("{}-R{}", self.number, self.revision) } else { self.number.clone() }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Company {
+    pub name: String,
+    pub address: String,
+    pub phone: String,
+    pub email: String,
+    pub tax_code: String,
+    pub bank: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub company: Company,
+    pub prefix: String,
+    pub valid_days: i64,
+    pub vat_standard: Decimal,
+    /// Thuế suất giảm tạm thời và ngày cuối cùng được áp dụng.
+    pub vat_reduced: Decimal,
+    pub vat_reduced_until: NaiveDate,
+    pub payments: Vec<Payment>,
+    pub terms: String,
+    pub lan: bool,
+    pub password_hash: String,
+}
+
+impl Settings {
+    pub fn vat_on(&self, date: NaiveDate) -> Decimal {
+        if date <= self.vat_reduced_until { self.vat_reduced } else { self.vat_standard }
+    }
+}

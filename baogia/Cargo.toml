@@ -1,0 +1,32 @@
+[package]
+name = "baogia"
+version = "0.1.0"
+edition = "2024"
+description = "Phần mềm báo giá đồ gỗ nội thất công nghiệp — Nội Thất Châu Giang"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = "0.8.9"
+chrono = { version = "0.4.46", features = ["serde"] }
+getrandom = "0.4.4"
+maud = { version = "0.28.0", features = ["axum"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+rust_decimal = "1.43.0"
+rust_decimal_macros = "1.40.0"
+rust_xlsxwriter = "0.107.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "net", "macros", "signal", "time"] }
+webbrowser = "1.2.8"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[dev-dependencies]
+calamine = "0.40.0"
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }
