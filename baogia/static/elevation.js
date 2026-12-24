@@ -118,14 +118,16 @@ export function elevations(x) {
 
   // ---- In
   const PAGE = [1040, 712]; // A4 ngang trừ lề, điểm ảnh
+  /** Chiều cao phần chữ ba cột dưới hình, `n` là số ký tự một dòng trong ô: ước lượng dư để không tràn sang tờ sau. */
+  const textRoom = (cells, n) => { let t = 0; for (let i = 0; i < cells.length; i += 3) t += 4 + 15 * Math.max(...cells.slice(i, i + 3).map(v => Math.ceil(v.length / n))); return t ? t + 14 : 0; };
   const page = (title, scale, ...kids) => h('section.bv-to', {}, h('header', {}, h('div', {}, h('h2', {}, title), h('small', {}, [S.d.name, S.d.customer?.name, S.d.customer?.address].filter(Boolean).join(' · '))), h('div', {}, h('b', {}, x.company()), h('small', {}, `Tỉ lệ 1:${scale} · số đo mm · ${new Date().toLocaleDateString('vi-VN')}`))), ...kids);
   function wallPage(q, f) {
-    const s = scene(f), p = wallPad(wallMarks(s)), n = s.items.filter(i => !i.point).length, H = PAGE[1] - 62 - (n ? 12 + Math.ceil(n / 3) * 20 : 0), scale = paperScale(k => (s.len + 120) * k + p[0] + p[2] <= PAGE[0] && (s.h + 120) * k + p[1] + p[3] <= H);
+    const s = scene(f), p = wallPad(wallMarks(s)), H = PAGE[1] - 62 - textRoom(s.items.filter(i => !i.point).map(i => `${x.name(i.o)} 0.000 × 0.000 × 0.000 00.`), 50), scale = paperScale(k => (s.len + 120) * k + p[0] + p[2] <= PAGE[0] && (s.h + 120) * k + p[1] + p[3] <= H);
     const g = drawWall(s, ctx, PX / scale, ink(), { fs: 9.5 }); g.svg.querySelectorAll('.cham').forEach(e => e.remove()); return page(`${q.name}: ${f.name}`, scale, h('div.md-hinh', {}, g.svg), h('ol.bv-ds', {}, g.legend.map(l => h('li', {}, h('b', {}, `${l.n}. `), x.name(l.o), ` ${[l.o.w, depth(l.o), l.o.h].map(fmt).join(' × ')}`))));
   }
   function itemPage(o, count, where) {
-    const q = { ...detail(o), bay: S.bay?.id === o.id ? S.bay.i : 0 }, scale = paperScale(k => stack(q, k, PAGE[0], 9.5, 12) <= PAGE[1] - 62 - 74), f = figures(q, PX / scale, 9.5, false); for (const n of f) n.querySelectorAll('.cham').forEach(e => e.remove());
-    return page(x.name(o) + (count > 1 ? `, ${count} cái giống nhau` : '') + (where ? ` · ${where}` : ''), scale, h('div.md-bo', {}, f), facts(o));
+    const q = { ...detail(o), bay: S.bay?.id === o.id ? S.bay.i : 0 }, info = facts(o), room = textRoom([...info.querySelectorAll('dd')].map(v => v.textContent), 34), scale = paperScale(k => stack(q, k, PAGE[0], 9.5, 12) <= PAGE[1] - 62 - room), f = figures(q, PX / scale, 9.5, false); for (const n of f) n.querySelectorAll('.cham').forEach(e => e.remove());
+    return page(x.name(o) + (count > 1 ? `, ${count} cái giống nhau` : '') + (where ? ` · ${where}` : ''), scale, h('div.md-bo', {}, f), info);
   }
   const wallPages = q => faces(q).filter(f => { const s = scene(f); return s.items.length || s.open.length; }).map(f => wallPage(q, f));
   function itemPages(list) {
