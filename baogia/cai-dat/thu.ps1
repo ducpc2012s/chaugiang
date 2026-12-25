@@ -84,7 +84,9 @@ try {
   Need (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Báo giá Châu Giang.lnk'))) 'gỡ sạch lối tắt'
   Need (Test-Path "$data\du-lieu\baogia.db") 'gỡ xong vẫn giữ dữ liệu'
 
-  # Tài khoản thường, không có quyền quản trị, tự cài được.
+  # Tài khoản thường, không có quyền quản trị, tự cài được. Máy dựng là Windows Server, mặc định cấm
+  # tài khoản thường cài MSI (lỗi 1625); đặt về mặc định của Windows 10/11 là cho phép.
+  $k = 'HKLM:\Software\Policies\Microsoft\Windows\Installer'; New-Item $k -Force | Out-Null; Set-ItemProperty $k DisableMSI 0 -Type DWord
   $mk = 'Thu-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'; $sec = ConvertTo-SecureString $mk -AsPlainText -Force
   New-LocalUser khachthu -Password $sec | Out-Null; Add-LocalGroupMember Users khachthu -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force C:\thu-msi | Out-Null; Copy-Item "$New\BaoGiaChauGiang.msi" C:\thu-msi\; icacls C:\thu-msi /grant 'Users:(OI)(CI)M' | Out-Null
