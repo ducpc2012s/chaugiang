@@ -2,6 +2,7 @@
 import { chromium } from 'playwright-core';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 const [, , step, out, version] = process.argv, url = 'http://127.0.0.1:8686';
 const need = (ok, what) => { if (!ok) throw new Error('HỎNG ' + what); console.log('ĐẠT ', what); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -23,7 +24,11 @@ if (step === 'lam-viec') {
   await p.click('text=Xem & in PDF');
   const q = await until('cửa sổ in', () => pages().find(x => x.url().endsWith('/in')));
   await q.waitForLoadState(); need(pages().length === 2, 'trang in mở ở cửa sổ thứ hai của phần mềm');
-  await shot('trang-in', q); await q.close();
+  await shot('trang-in', q);
+  // Đóng cửa sổ trên cùng như bấm nút X.
+  execFileSync('powershell', ['-NoProfile', '-Command', '(Get-Process baogia).CloseMainWindow()']);
+  await until('đóng cửa sổ in', () => pages().length === 1);
+  need(!p.isClosed(), 'đóng cửa sổ in, cửa sổ chính vẫn còn');
   // Playwright tự chuyển hướng tệp tải về; trả lại cách mặc định của ứng dụng.
   await (await b.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' });
   await p.click('text=Tải Excel');
