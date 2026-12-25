@@ -39,7 +39,8 @@ function flat(p, map0, k, cut) {
     const [l, w] = p.s?.[1] || [0, 1, 2].filter(i => i !== [0, 1, 2].reduce((m, i) => (p.d[i] < p.d[m] ? i : m), 0)), n = 3 - l - w, thin = p.t && Math.abs(dir(n)[2]) <= 0.3 ? p.t[0] : null;
     const spot = (u, v) => { const q = [0, 0, 0]; q[l] = (p.o[l] + u) * k[l]; q[w] = (p.o[w] + v) * k[w]; q[n] = (p.o[n] + p.d[n]) * k[n]; return map(...q).slice(0, 2); }, box = q => [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]].map(c => spot(c[0] / 10, c[1] / 10));
     if (thin !== null && Math.abs(dir(thin)[2]) > 0.99) { const [i, j] = [0, 1, 2].filter(q => q !== thin), z = (a[thin] + b[thin]) / 2; f.path = [[[a[i], a[j]], [b[i], a[j]], [b[i], b[j]], [a[i], b[j]]].map(([x, y]) => { const q = [0, 0, 0]; q[i] = x; q[j] = y; q[thin] = z; return map(...q).slice(0, 2); })]; }
-    else if (p.s && Math.abs(dir(n)[2]) > 0.3) { const g = p.s[0]; f.path = [g.o?.length ? g.o : rectPath([p.d[l] * 10, p.d[w] * 10]), ...(g.h || [])].map(q => flatten(q).map(c => spot(c[0] / 10, c[1] / 10))); f.mills = dir(n)[2] > 0 ? (g.c || []).flatMap(m => (m[3] === 1 ? [box(m[0])] : [box(m[0]), m[1] && box(m[1])])).filter(Boolean) : []; }
+    else if (p.s && Math.abs(dir(n)[2]) > 0.3) { const g = p.s[0]; f.path = [g.o?.length ? g.o : rectPath([p.d[l] * 10, p.d[w] * 10]), ...(g.h || [])].map(q => flatten(q).map(c => spot(c[0] / 10, c[1] / 10))); const front = dir(n)[2] > 0, bevel = m => m[3] >= 3 && m[2] >= 120; f.bevel = front ? (g.c || []).filter(bevel).map(m => { const q = box(m[0]); return { lo: [0, 1].map(i => Math.min(...q.map(c => c[i]))), hi: [0, 1].map(i => Math.max(...q.map(c => c[i]))) }; }) : [];
+      f.mills = front ? (g.c || []).filter(m => !bevel(m)).flatMap(m => (m[3] === 1 ? [box(m[0])] : [box(m[0]), m[1] && box(m[1])])).filter(Boolean) : []; }
   }
   return f;
 }
@@ -93,7 +94,9 @@ function draw(S, list, o, ink, { cut = false } = {}) {
     const { p } = f, glass = p.m === 'kinh', base = ink.of(p.m, o), fill = f.cut ? (ink.color ? mix(base, '#3a2a1c', 0.5) : '#6d665e') : ink.color ? (p.m === 'hau' ? mix(base, '#6b5a48', 0.14) : cut && !glass ? mix(base, '#ffffff', 0.35) : base) : p.m === 'taynam' ? '#4a443d' : ['den', 'man', 'kinhden', 'vachbep'].includes(p.m) ? '#dcd9d4' : '#ffffff';
     const at = { fill, class: 'khoi' + (f.cut ? ' cat' : ''), 'fill-opacity': glass && !f.cut ? 0.45 : undefined }, W = (f.s1 - f.s0) * S.k, H = (f.v1 - f.v0) * S.k;
     const go = l => 'M' + l.map(q => S.X(q[0]).toFixed(1) + ' ' + S.Y(q[1]).toFixed(1)).join('L') + 'Z';
-    if (f.path) { S.add('path', { d: f.path.map(go).join(''), 'fill-rule': 'evenodd', ...at }); if (f.mills?.length && W > 14) S.add('path', { d: f.mills.map(go).join(''), class: 'phay' }); }
+    if (f.path) { S.add('path', { d: f.path.map(go).join(''), 'fill-rule': 'evenodd', ...at }); if (f.mills?.length && W > 14) S.add('path', { d: f.mills.map(go).join(''), class: 'phay' });
+      // Vát mép: dải sẫm chạy sát cạnh nắm; tỉ lệ nhỏ vẫn phải nhìn ra nên có bề rộng tối thiểu.
+      for (const { lo, hi } of f.bevel || []) { const thin = hi[0] - lo[0] < hi[1] - lo[1] ? 0 : 1, wide = Math.max(hi[thin] - lo[thin], 3 / S.k), end = lo[thin] - [f.s0, f.v0][thin] > [f.s1, f.v1][thin] - hi[thin]; if (end) lo[thin] = hi[thin] - wide; else hi[thin] = lo[thin] + wide; S.rect(lo[0], lo[1], hi[0], hi[1], { class: 'vat' }); } }
     else if (f.round && !f.cut) S.add('ellipse', { cx: S.X((f.s0 + f.s1) / 2), cy: S.Y((f.v0 + f.v1) / 2), rx: W / 2, ry: H / 2, ...at });
     else if (p.k === 'c' && !f.cut) { const t = p.r / 100, m = Math.max(1, t), c = S.X((f.s0 + f.s1) / 2), a = W / 2 * t / m, b = W / 2 / m; S.add('polygon', { points: `${c - a},${S.Y(f.v1)} ${c + a},${S.Y(f.v1)} ${c + b},${S.Y(f.v0)} ${c - b},${S.Y(f.v0)}`, ...at }); }
     else S.rect(f.s0, f.v0, f.s1, f.v1, { ...at, rx: p.k === 'r' && !f.cut ? Math.min(p.r * S.k, W / 2, H / 2) : undefined });

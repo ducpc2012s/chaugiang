@@ -22,7 +22,7 @@ function Shot($name) {
 }
 function Procs { @(Get-Process baogia -ErrorAction SilentlyContinue) }
 function Ver { (Invoke-WebRequest "$at/phien-ban" -TimeoutSec 2).Content }
-function Uninst { @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -like '*Châu Giang*' }) }
+function Uninst { @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node' | ForEach-Object { Get-ItemProperty "$_\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -like '*Châu Giang*' -or $_.URLInfoAbout -like '*chaugiang*' }) }
 function Close-App { (Procs) | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Until 'phần mềm đóng' { (Procs).Count -eq 0 } 20 }
 function Drive($step) { node "$env:RUNNER_TEMP\thu\thu.mjs" $step $anh $Version; if ($LASTEXITCODE) { throw "HỎNG bước $step" } }
 function Msi($msiArgs, $log) { $p = Start-Process msiexec -ArgumentList ($msiArgs + " /l*v `"$anh\$log.log`"") -Wait -PassThru; $p.ExitCode }
@@ -36,7 +36,7 @@ try {
   Need ((Msi "/i `"$((Resolve-Path "$Old\BaoGiaChauGiang.msi").Path)`" /qn" 'cai') -eq 0) 'cài bộ cài im lặng'
   Need (Test-Path $exe) 'phần mềm nằm trong hồ sơ người dùng'
   Need ((Procs).Count -eq 0) 'cài im lặng không tự mở'
-  $u = Uninst; Need ($u.Count -eq 1 -and $u[0].DisplayName -ceq 'Báo giá Châu Giang' -and $u[0].DisplayVersion -eq '0.0.1') "có trong danh sách ứng dụng: $($u.DisplayName) $($u.DisplayVersion)"
+  $u = Uninst; Need ($u.Count -eq 1 -and $u[0].DisplayName -ceq 'Báo giá Châu Giang' -and $u[0].DisplayVersion -eq '0.0.1') "có trong danh sách ứng dụng: $($u.DisplayName) $($u.DisplayVersion), $($u.PSPath -replace '.*::')"
   foreach ($d in 'Desktop', 'Programs') { Need (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'Báo giá Châu Giang.lnk')) "lối tắt ở $d" }
   Need ((Get-Item $exe).VersionInfo.ProductName -ceq 'Báo giá Châu Giang') 'thông tin tệp chạy tiếng Việt'
 

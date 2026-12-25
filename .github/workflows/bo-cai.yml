@@ -80,6 +80,15 @@ jobs:
           name: anh-thu
           path: baogia/anh-thu/
 
+      - name: TẠM in ảnh
+        if: always() && github.ref_type != 'tag'
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem anh-thu/*.png | ForEach-Object {
+            $a = [System.Drawing.Image]::FromFile($_.FullName); $w = [Math]::Min(1000, $a.Width); $b = New-Object System.Drawing.Bitmap $a, $w, ([int]($a.Height * $w / $a.Width)); $f = "$env:RUNNER_TEMP\x.jpg"; $b.Save($f, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Output "ANH $($_.BaseName)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f), 'InsertLineBreaks'); Write-Output 'HETANH'
+          }
+
   phat-hanh:
     name: Phát hành
     if: github.ref_type == 'tag'

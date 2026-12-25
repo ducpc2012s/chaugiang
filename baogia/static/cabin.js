@@ -151,7 +151,7 @@ export function joiner({ spec, can, plain }) {
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.filter(Boolean)); return n; };
 /** Ký hiệu một ô trong khung x, y, w, h (y từ trên xuống, điểm ảnh). */
-function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0) {
+function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0, s = {}, up = true) {
   const out = [], line = (a, b, c, d, cls) => out.push(el('line', { x1: a, y1: b, x2: c, y2: d, class: cls })), box = (a, b, c, d, cls) => out.push(el('rect', { x: a, y: b, width: Math.max(0.5, c), height: Math.max(0.5, d), class: cls }));
   const inside = () => { for (let i = 1; i <= z.shelves; i++) line(x + 2, y + h * i / (z.shelves + 1), x + w - 2, y + h * i / (z.shelves + 1), 'dot'); if (z.rod) line(x + 4, y + h * 0.12, x + w - 4, y + h * 0.12, 'rod'); for (let i = 1; i <= z.inner; i++) { const g = Math.min(h * 0.12, 16); box(x + 4, y + h - g * i - 1, w - 8, g - 2, 'in'); } };
   // Ô chai: lưới ô vuông hoặc chữ X ở phần đáy; giá ly: hàng ly treo ngược dưới nóc.
@@ -160,16 +160,37 @@ function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0) {
     const g = z.rack_h ? Math.min(h, h * z.rack_h / Math.max(1, tall)) : h, t = y + h - g; if (z.rack === 'cheo') { const n = Math.max(1, Math.round(g / w)); for (let i = 0; i < n; i++) { const a = t + g * i / n, b = t + g * (i + 1) / n; line(x, a, x + w, b, 'ly'); line(x + w, a, x, b, 'ly'); if (i) line(x, a, x + w, a, 'ly'); } }
     else { const c = Math.max(2, Math.round(mm / 105)), k = Math.max(1, Math.round(g / (w / c))); for (let i = 1; i < c; i++) line(x + w * i / c, t, x + w * i / c, y + h, 'ly'); for (let i = 0; i < k; i++) line(x, t + g * i / k, x + w, t + g * i / k, 'ly'); }
   };
+  const k = w / mm, look = (j, f) => z.leaves?.[j]?.[f] || z[f] || s[f];
+  /** Kiểu cánh `j` vẽ trong khung a, b, c × d. */
+  const face = (j, a, b, c, d) => {
+    const st = look(j, 'style'), g = Math.min(70 * k, c / 4, d / 4), [l, t, iw, ih] = [a + g, b + g, c - 2 * g, d - 2 * g]; if (g < 1.5) return;
+    if (['khung', 'phao', 'may', 'kinh', 'lasach'].includes(st)) box(l, t, iw, ih, st === 'kinh' ? 'kieu kinh' : st === 'may' ? 'kieu dan' : 'kieu'); if (st === 'phao' && iw > 12) box(l + 2.5, t + 2.5, iw - 5, ih - 5, 'kieu');
+    if (st === 'vom') { const r = Math.min(iw / 2, ih); out.push(el('path', { d: `M${l} ${t + ih}V${t + r}A${iw / 2} ${r} 0 0 1 ${l + iw} ${t + r}V${t + ih}Z`, class: 'kieu kinh' })); }
+    if (st === 'soi' || st === 'lam') { const [p, q, n] = st === 'soi' ? [a, c, Math.max(2, Math.round(c / k / 100))] : [l, iw, Math.max(2, Math.min(14, Math.round(iw / 4)))]; for (let i = st === 'soi' ? 1 : 0; i < n + (st === 'lam'); i++) line(p + q * i / n, st === 'soi' ? b : t, p + q * i / n, st === 'soi' ? b + d : t + ih, 'kieu'); }
+    if (st === 'lasach') { const n = Math.max(2, Math.min(40, Math.round(ih / 5))); for (let i = 1; i < n; i++) line(l, t + ih * i / n, l + iw, t + ih * i / n, 'kieu'); }
+    if (st === 'guong') { line(a + c * 0.2, b + d * 0.55, a + c * 0.7, b + d * 0.2, 'kieu'); line(a + c * 0.35, b + d * 0.62, a + c * 0.8, b + d * 0.32, 'kieu'); }
+  };
+  /** Tay nắm cánh `j`. `side`: cạnh nắm (0 trái, 1 phải, 2 trên, 3 dưới); `edge`: cạnh của kiểu nắm chạy suốt; `at`: vị trí dọc cạnh. */
+  const pull = (j, a, b, c, d, side, edge, at) => {
+    const v = look(j, 'pull') || 'thanh', all = ['mep', 'gola', 'mang', 'vat'].includes(v), e = all ? edge : side, ver = e < 2, m = all ? (ver ? b + d / 2 : a + c / 2) : at, far = e % 2, in1 = q => (ver ? (far ? a + c - q : a + q) : far ? b + d - q : b + q);
+    const bar = (len, dist, cls) => (ver ? line(in1(dist), m - len / 2, in1(dist), m + len / 2, cls) : line(m - len / 2, in1(dist), m + len / 2, in1(dist), cls)), run = ver ? d : c, dot = (r, dist, cls) => out.push(el('circle', { cx: ver ? in1(dist) : m, cy: ver ? m : in1(dist), r, class: cls })), strip = (len, wide, cls) => (ver ? box(far ? a + c - wide : a, m - len / 2, wide, len, cls) : box(m - len / 2, far ? b + d - wide : b, len, wide, cls));
+    if (v === 'khong' || v === 'nhan') { if (v === 'nhan') dot(1.8, 5, 'nut'); return; }
+    if (v === 'num') dot(2.2, 5, 'nut-day'); else if (v === 'lo') dot(2.6, 5, 'khoet'); else if (v === 'khe') bar(Math.min(12, run * 0.4), 5, 'khe'); else if (v === 'am') { const q = Math.min(12, run * 0.4); ver ? box(in1(5) - 2, m - q / 2, 4, q, 'khoet') : box(m - q / 2, in1(5) - 2, q, 4, 'khoet'); }
+    else if (v === 'dai') bar(run * 0.7, 4, 'tay'); else if (v === 'mep' || v === 'gola') strip(run, 2.5, 'nam'); else if (v === 'vat') strip(run, 4, 'vat'); else if (v === 'mang') strip(Math.min(run * 0.5, Math.max(12, 160 * k)), 4, 'khoet');
+    else if (v === 'khoet') { const r = Math.min(6, run / 4), p = in1(0), q = far ? -r : r; out.push(el('path', { d: ver ? `M${p} ${m - r}Q${p + q * 2} ${m} ${p} ${m + r}Z` : `M${m - r} ${p}Q${m} ${p + q * 2} ${m + r} ${p}Z`, class: 'khoet' })); }
+    else bar(Math.min(ver ? 20 : c * 0.3, run * 0.4), 4, 'tay');
+  };
   if (z.kind === 'ho') { box(x, y, w, h, 'ho'); inside(); rack(); }
   else if (z.kind === 'tb') { box(x, y, w, h, 'tb'); box(x + w * 0.12, y + h * 0.2, w * 0.76, h * 0.62, 'may'); }
-  else if (z.kind === 'gia') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); line(x + 2, y + h - 2, x + w - 2, y + 2, 'mo'); }
-  else if (z.kind === 'keo') { const n = Math.max(1, z.n); for (let i = 0; i < n; i++) { box(x + 1, y + h * i / n + 1, w - 2, h / n - 2, 'mat'); line(x + w * 0.35, y + h * i / n + Math.min(8, h / n / 2), x + w * 0.65, y + h * i / n + Math.min(8, h / n / 2), 'tay'); } }
-  else if (z.kind === 'nang') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); inside(); out.push(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + h - 3} ${x + w - 2},${y + 2}`, class: 'mo' })); line(x + w * 0.35, y + h - 6, x + w * 0.65, y + h - 6, 'tay'); }
+  else if (z.kind === 'gia') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); face(0, x + 1, y + 1, w - 2, h - 2); line(x + 2, y + h - 2, x + w - 2, y + 2, 'mo'); }
+  else if (z.kind === 'keo') { const n = Math.max(1, z.n); for (let i = 0; i < n; i++) { const j = n - 1 - i, q = [x + 1, y + h * i / n + 1, w - 2, h / n - 2]; box(...q, 'mat'); face(j, ...q); pull(j, ...q, 2, 2, x + w / 2); } }
+  else if (z.kind === 'nang') { const q = [x + 1, y + 1, w - 2, h - 2]; box(...q, 'mat'); face(0, ...q); inside(); out.push(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + h - 3} ${x + w - 2},${y + 2}`, class: 'mo' })); pull(0, ...q, 3, 3, x + w / 2); }
   else {
-    const n = z.n || (mm > 600 ? 2 : 1), dw = w / n;
-    for (let i = 0; i < n; i++) box(x + dw * i + 1, y + 1, dw - 2, h - 2, 'mat');
+    const n = z.n || (mm > 600 ? 2 : 1), dw = w / n, high = tall > 1300, len = Math.min(10, h / 5);
+    for (let i = 0; i < n; i++) { const q = [x + dw * i + 1, y + 1, dw - 2, h - 2]; box(...q, 'mat'); face(i, ...q); }
     inside();
-    for (let i = 0; i < n; i++) { const left = n > 1 ? i % 2 === 0 : z.side ? z.side === 1 : !near[0], a = x + dw * i + 2, b = a + dw - 4, [hx, tx] = left ? [a, b] : [b, a]; out.push(el('polyline', { points: `${hx},${y + 2} ${tx},${y + h / 2} ${hx},${y + h - 2}`, class: 'mo' })); const s = left ? -4 : 4; line(tx + s, y + h / 2 - Math.min(10, h / 5), tx + s, y + h / 2 + Math.min(10, h / 5), 'tay'); }
+    for (let i = 0; i < n; i++) { const left = n > 1 ? i % 2 === 0 : z.side ? z.side === 1 : !near[0], a = x + dw * i + 2, b = a + dw - 4, [hx, tx] = left ? [a, b] : [b, a], side = left ? 1 : 0; out.push(el('polyline', { points: `${hx},${y + 2} ${tx},${y + h / 2} ${hx},${y + h - 2}`, class: 'mo' }));
+      pull(i, x + dw * i + 1, y + 1, dw - 2, h - 2, side, high ? side : up ? 2 : 3, !tall || high ? y + h / 2 : up ? y + 5 + len : y + h - 5 - len); }
   }
   return out;
 }
@@ -195,7 +216,7 @@ export function elevation(o, s, lay, sel, W, act) {
     b.tiers.forEach((slots, t) => slots.forEach((q, z) => {
       if (b.cabin.void && !t) { if (!z) g.append(hot(X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k, i, 0, 0, `Khoang ${i + 1}, trống`)); return; }
       const [x, y, w, h] = [X(b.x), Y(q.y + q.h), b.w * k, q.h * k];
-      g.append(...symbol(q.zone, x, y, w, h, near, b.w, q.h));
+      g.append(...symbol(q.zone, x, y, w, h, near, b.w, q.h, s, !t && s.plinth > 0 && !(z + 1 < slots.length && q.y + s.plinth > 1100)));
       if (mine && sel.t === t && sel.z === z) g.append(el('rect', { x: x + 1, y: y + 1, width: w - 2, height: Math.max(1, h - 2), class: 'chon' }));
       g.append(hot(x, y, w, h, i, t, z, `Khoang ${i + 1}, ô ${z + 1}: ${KINDS.find(n => n[0] === q.zone.kind)[1]}`));
     }));
