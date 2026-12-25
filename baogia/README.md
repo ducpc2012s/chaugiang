@@ -1,27 +1,53 @@
 # Báo giá Châu Giang
 
-Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ công nghiệp. Viết bằng Rust, đóng gói thành **một file chạy duy nhất**, không cần cài thêm gì, không cần Internet.
+Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ công nghiệp. Viết bằng Rust, là **ứng dụng Windows có cửa sổ riêng**, cài bằng một file MSI, làm việc không cần Internet và tự cập nhật khi có bản mới.
 
 - **Thiết kế 3D**: dựng lại căn nhà từ số đo khảo sát, kéo thả nội thất, ra khối lượng vật tư và báo giá từ chính bản vẽ.
 - Báo giá cho khách theo **md / m² / cái**, in A4 hoặc lưu PDF, xuất Excel có công thức.
 - Đồng thời **bóc tách giá vốn** từ cấu tạo tủ (ván, nẹp, phụ kiện, nhân công, chi phí chung) để biết từng hạng mục lãi bao nhiêu. Bản gửi khách không bao giờ chứa giá vốn.
 - Từ chính báo giá đó ra luôn **danh sách vật tư, bảng cắt, sơ đồ cắt ván** và **bản vẽ sản xuất** có lỗ khoan từng tấm, hình lắp ráp, tem QR.
 
-## Chạy phần mềm
+## Cài đặt
 
-**Windows:** chép `baogia.exe` vào một thư mục riêng (ví dụ `D:\BaoGia`), bấm đúp. Trình duyệt tự mở. Giữ cửa sổ đen mở trong lúc làm việc. Dữ liệu nằm trong thư mục `du-lieu` ngay cạnh file chạy.
+1. Tải **[BaoGiaChauGiang.msi](https://github.com/ducpc2012s/chaugiang/releases/latest/download/BaoGiaChauGiang.msi)** (Windows 10 hoặc 11, 64-bit). Đường dẫn này luôn trỏ tới bản mới nhất, gửi cho máy khác dùng được ngay.
+2. Bấm đúp. Không cần quyền quản trị. Cài xong phần mềm tự mở, có lối tắt ở màn hình chính và menu Start.
 
-**Nâng cấp từ bản cũ:** tắt phần mềm, chép đè `baogia.exe` mới, giữ nguyên thư mục `du-lieu`. Báo giá và giá đã nhập không đổi; các sản phẩm mẫu mới được thêm vào Bảng giá.
+Bộ cài chưa có chữ ký số nên Windows có thể hiện “Windows protected your PC”: bấm **More info → Run anyway**. Phần mềm dùng Microsoft Edge WebView2 để hiển thị; Windows 11 và phần lớn Windows 10 đã có sẵn, máy thiếu thì phần mềm hỏi rồi tự tải từ Microsoft.
 
-**Tự biên dịch** (cần [Rust](https://rustup.rs) và một trình biên dịch C):
+**Cập nhật:** phần mềm tự hỏi GitHub khi mở và mỗi 6 giờ. Có bản mới thì góc trên hiện “Có bản mới…”; vào **Cài đặt → Phiên bản & cập nhật → Cập nhật ngay**. Phần mềm tải bộ cài, đối chiếu mã SHA-256, sao lưu dữ liệu, đóng, cài rồi tự mở lại. Có thể tắt tự kiểm tra ở cùng chỗ đó.
+
+**Dữ liệu** nằm ở `%LOCALAPPDATA%\BaoGiaChauGiang\du-lieu`, tách khỏi nơi cài; cập nhật hay gỡ phần mềm đều không đụng tới. Lỗi được ghi ở `nhat-ky.txt` trong thư mục đó.
+
+**Chuyển từ bản chép tay** (`baogia.exe` cạnh thư mục `du-lieu`): mở bản cũ, **Cài đặt → Tải bản sao lưu**; cài bản MSI rồi **Cài đặt → Phục hồi từ tệp…**. Bản chép tay vẫn chạy được, dùng tiếp thư mục `du-lieu` cạnh nó, nhưng không tự cài bản mới.
+
+## Phát hành bản mới (cho người giữ mã nguồn)
+
+Đẩy một tag dạng `v1.2.3`, hoặc trên GitHub vào **Releases → Draft a new release → Choose a tag**, gõ tag mới rồi **Publish release**:
 
 ```bash
-cd baogia
-cargo run --release                                   # chạy ngay
-cargo build --release --target x86_64-pc-windows-gnu  # tạo .exe từ Linux (cần mingw-w64)
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
-Tuỳ chọn: `--du-lieu <thư mục>`, `--cong <số>`, `--khong-mo`.
+GitHub Actions ([bo-cai.yml](../.github/workflows/bo-cai.yml)) chạy các phép thử, dựng MSI, cài thử trên Windows thật, thử tự cập nhật từ bản cũ lên bản này rồi mới đính bộ cài vào bản phát hành. Một bước hỏng thì không phát hành. Mất khoảng 10 phút.
+
+- Số phiên bản lấy từ tag, không phải sửa trong mã. Tag sau phải lớn hơn tag trước thì các máy mới thấy.
+- Ghi chú tự viết trong bản phát hành sẽ hiện trong phần mềm; để trống thì lấy tên các thay đổi từ lần phát hành trước.
+- Kho mã phải để công khai: chuyển sang riêng tư thì máy khách không tải được bản mới.
+- Đẩy mã thường cũng dựng và thử như trên, bộ cài nằm ở mục Artifacts của lần chạy, không phát hành.
+
+## Tự biên dịch
+
+Trên Windows cần [Rust](https://rustup.rs), Visual Studio Build Tools (C++) và WiX 5:
+
+```powershell
+cd baogia
+cargo run --release                       # chạy ngay trong cửa sổ
+dotnet tool install --global wix --version 5.0.2
+cai-dat/dung.ps1 -Version 1.0.1           # ra phat-hanh/BaoGiaChauGiang.msi
+```
+
+Trên Linux, macOS phần mềm chạy phần máy chủ và mở bằng trình duyệt, chỉ để phát triển. Tuỳ chọn: `--du-lieu <thư mục>`, `--cong <số>`, `--khong-mo` (chỉ chạy máy chủ, không mở cửa sổ).
 
 ## Làm quen trong 10 phút
 
@@ -326,6 +352,8 @@ src/
 ├── seed.rs        dữ liệu mẫu
 ├── store.rs       SQLite, sao lưu, phục hồi
 ├── xlsx.rs        xuất Excel
+├── desktop.rs     cửa sổ ứng dụng Windows (WebView2)
+├── update.rs      hỏi, tải và kiểm tra bản mới từ GitHub
 └── web/           các trang giao diện (HTML dựng bằng Rust)
 static/            CSS và JavaScript hiển thị, thao tác chuột; khối lượng và tiền đều tính trong Rust
 tests/             kiểm thử số học và kiểm thử qua HTTP

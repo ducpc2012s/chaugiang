@@ -17,7 +17,7 @@ Landing website song ngữ **Việt / Anh** cho thương hiệu thiết kế & t
 
 ## Phần mềm báo giá nội bộ
 
-Thư mục [`baogia/`](baogia/) là phần mềm báo giá đồ gỗ công nghiệp viết bằng Rust (bóc tách giá vốn, in báo giá, sơ đồ cắt ván). Xem [hướng dẫn](baogia/README.md). Phần này độc lập với website.
+Thư mục [`baogia/`](baogia/) là phần mềm báo giá đồ gỗ công nghiệp viết bằng Rust (ứng dụng Windows: thiết kế 3D, bóc tách giá vốn, in báo giá, sơ đồ cắt ván). Xem [hướng dẫn và nơi tải](baogia/README.md). Phần này độc lập với website.
 
 ## Cấu trúc thư mục
 

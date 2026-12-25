@@ -55,7 +55,8 @@ jobs:
           } else { $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value }
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Output "Phiên bản $v"
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: kho
         with:
           path: |
             ~/.cargo/registry
@@ -67,6 +68,14 @@ jobs:
         run: cai-dat/dung.ps1 -Version 0.0.1 -Out thu-cu
       - name: Dựng bản phát hành
         run: cai-dat/dung.ps1 -Version ${{ steps.so.outputs.version }} -Out phat-hanh
+      # Lưu trước khi thử để lần sau dựng nhanh dù phép thử hỏng.
+      - uses: actions/cache/save@v6
+        if: steps.kho.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            baogia/target
+          key: ${{ steps.kho.outputs.cache-primary-key }}
       - name: Cài, dùng, cập nhật, gỡ
         run: cai-dat/thu.ps1 -Old thu-cu -New phat-hanh -Version ${{ steps.so.outputs.version }}
       - uses: actions/upload-artifact@v7

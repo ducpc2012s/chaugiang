@@ -37,12 +37,17 @@ try {
   Need (Test-Path $exe) 'phần mềm nằm trong hồ sơ người dùng'
   Need ((Procs).Count -eq 0) 'cài im lặng không tự mở'
   $u = Uninst; Need ($u.Count -eq 1 -and $u[0].DisplayName -ceq 'Báo giá Châu Giang' -and $u[0].DisplayVersion -eq '0.0.1') "có trong danh sách ứng dụng: $($u.DisplayName) $($u.DisplayVersion), $($u.PSPath -replace '.*::')"
+  $kieu = (New-Object -ComObject WindowsInstaller.Installer).ProductInfo($u[0].PSChildName, 'AssignmentType')
+  Need ("$kieu" -eq '0') 'cài cho riêng người dùng, không phải cho cả máy'
   foreach ($d in 'Desktop', 'Programs') { Need (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'Báo giá Châu Giang.lnk')) "lối tắt ở $d" }
   Need ((Get-Item $exe).VersionInfo.ProductName -ceq 'Báo giá Châu Giang') 'thông tin tệp chạy tiếng Việt'
 
   $web = Start-Process python -ArgumentList "-m http.server 8799 --bind 127.0.0.1 --directory `"$((Resolve-Path $New).Path)`"" -PassThru -WindowStyle Hidden
+  Until 'nguồn cập nhật thử' { (Invoke-WebRequest 'http://127.0.0.1:8799/cap-nhat.json' -TimeoutSec 2).StatusCode -eq 200 }
   $env:BAOGIA_NGUON_CAP_NHAT = 'http://127.0.0.1:8799'
+  # Mở cổng gỡ lỗi của WebView2 cho riêng phép thử. Máy dựng chạy quyền quản trị nên phải đặt qua chính sách.
   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+  foreach ($r in 'HKLM:', 'HKCU:') { $k = "$r\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"; New-Item $k -Force | Out-Null; Set-ItemProperty $k 'baogia.exe' '--remote-debugging-port=9222' }
   $t = Get-Date; Start-Process $exe
   Until 'máy chủ trả lời' { (Ver) -eq 'baogia 0.0.1' }
   Until 'có cửa sổ' { (Procs).MainWindowHandle -ne 0 }
@@ -78,7 +83,16 @@ try {
   Need (-not (Test-Path $exe) -and (Uninst).Count -eq 0) 'gỡ sạch phần mềm'
   Need (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Báo giá Châu Giang.lnk'))) 'gỡ sạch lối tắt'
   Need (Test-Path "$data\du-lieu\baogia.db") 'gỡ xong vẫn giữ dữ liệu'
+
+  # Tài khoản thường, không có quyền quản trị, tự cài được.
+  $mk = 'Thu-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'; $sec = ConvertTo-SecureString $mk -AsPlainText -Force
+  New-LocalUser khachthu -Password $sec | Out-Null; Add-LocalGroupMember Users khachthu -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force C:\thu-msi | Out-Null; Copy-Item "$New\BaoGiaChauGiang.msi" C:\thu-msi\; icacls C:\thu-msi /grant 'Users:(OI)(CI)M' | Out-Null
+  $p = Start-Process msiexec -ArgumentList '/i C:\thu-msi\BaoGiaChauGiang.msi /qn /l*v C:\thu-msi\cai.log' -Credential (New-Object pscredential 'khachthu', $sec) -LoadUserProfile -WorkingDirectory C:\thu-msi -Wait -PassThru
+  if ($p.ExitCode) { Get-Content C:\thu-msi\cai.log -Tail 40 -ErrorAction SilentlyContinue }
+  Need ($p.ExitCode -eq 0 -and (Test-Path 'C:\Users\khachthu\AppData\Local\Programs\BaoGiaChauGiang\baogia.exe')) 'tài khoản không có quyền quản trị cài được'
 } catch {
+  Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine
   Shot 'loi'; Get-Content "$data\du-lieu\nhat-ky.txt" -ErrorAction SilentlyContinue
   Get-ChildItem "$data\du-lieu\cap-nhat\*.log" -ErrorAction SilentlyContinue | Copy-Item -Destination $anh
   throw
