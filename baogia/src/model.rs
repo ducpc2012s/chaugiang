@@ -609,6 +609,12 @@ pub struct Settings {
     pub terms: String,
     pub lan: bool,
     pub password_hash: String,
+    /// Tự hỏi GitHub xem có bản phát hành mới không.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
+}
+fn yes() -> bool {
+    true
 }
 
 impl Settings {

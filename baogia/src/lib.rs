@@ -1,9 +1,12 @@
 pub mod cabin;
 pub mod calc;
+#[cfg(windows)]
+pub mod desktop;
 pub mod design;
 pub mod edit;
 pub mod form;
 pub mod joinery;
+pub mod log;
 pub mod model;
 pub mod money;
 pub mod nesting;
@@ -12,5 +15,6 @@ pub mod scene;
 pub mod seed;
 pub mod store;
 pub mod style;
+pub mod update;
 pub mod web;
 pub mod xlsx;

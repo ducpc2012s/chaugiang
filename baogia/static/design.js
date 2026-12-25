@@ -192,6 +192,7 @@ async function save() {
 }
 /** Chờ lưu xong rồi mới rời trang. */
 async function flush() { for (let i = 0; i < 6 && (dirty || saving); i++) { await save(); } if (dirty) throw new Error('Bản vẽ chưa lưu được nên chưa chuyển trang.'); }
+window.xongViec = async () => { document.activeElement?.blur?.(); await flush(); };
 function banner(msg) { root.prepend(h('div.tk-banner', {}, msg, h('button', { onclick: () => { dirty = false; location.reload(); } }, 'Tải lại trang'))); }
 addEventListener('beforeunload', e => { if (dirty || saving) e.preventDefault(); });
 document.addEventListener('click', e => { const a = e.target.closest('a[href]'); if (!a || a.target || a.download || !(dirty || saving)) return; e.preventDefault(); e.stopPropagation(); flush().then(() => { location = a.href; }).catch(x => toast(x.message)); }, true);
@@ -319,12 +320,12 @@ function duplicateRoom(r) {
   for (const w of g.walls) S.d.walls.push(doors({ ...copy(w), id: newId(), a: [w.a[0] + dx, w.a[1]], b: [w.b[0] + dx, w.b[1]] }));
   S.d.rooms.push(c); S.sel = { type: 'room', id: c.id }; commit(); fit();
 }
-function remove(s = S.sel) {
+async function remove(s = S.sel) {
   if (!s) return;
   if (s.type === 'object') S.d.objects = S.d.objects.filter(o => o.id !== s.id);
   else if (s.type === 'opening') { const [r, o] = S.opening(s.id); r.openings = r.openings.filter(q => q !== o); }
   else if (s.type === 'free') S.d.walls = S.d.walls.filter(w => w.id !== s.id);
-  else if (s.type === 'room') { const r = S.d.rooms.find(q => q.id === s.id), inside = S.d.objects.filter(o => roomFor(S.d, o) === r); if (inside.length && !confirm(`Xoá “${r.name}” cùng ${inside.length} đồ vật bên trong?`)) return; S.d.objects = S.d.objects.filter(o => !inside.includes(o)); S.d.rooms = S.d.rooms.filter(q => q !== r); }
+  else if (s.type === 'room') { const r = S.d.rooms.find(q => q.id === s.id), inside = S.d.objects.filter(o => roomFor(S.d, o) === r); if (inside.length && !await hoi(`Xoá “${r.name}” cùng ${inside.length} đồ vật bên trong?`, { ok: 'Xoá' })) return; S.d.objects = S.d.objects.filter(o => !inside.includes(o)); S.d.rooms = S.d.rooms.filter(q => q !== r); }
   else return;
   S.sel = null; commit(); toast('Đã xoá. Bấm Hoàn tác nếu xoá nhầm.', true);
 }
@@ -703,7 +704,7 @@ function splitOff(o, lay, i) {
 }
 /** Lưu tủ đã chỉnh thành mẫu trong Bảng giá. */
 async function keepAsProduct(o) {
-  const name = prompt('Tên mẫu trong thư viện:', o.name || nameOf(o) + ' (riêng)')?.trim(); if (!name) return;
+  const name = (await hoi('Tên mẫu trong thư viện:', { ok: 'Lưu mẫu', value: o.name || nameOf(o) + ' (riêng)' }))?.trim(); if (!name) return;
   try { const c = await (await api('/thiet-ke/mau', asJson('POST', { ...o, name }))).json(), i = C.products.findIndex(p => p.product.id === c.product.id); if (i < 0) C.products.push(c); else C.products[i] = c; C.product.set(c.product.id, c);
     if (v3) { const t = new Thumbs(S.mats), z = c.product; try { thumbs.set(cardKey(c), t.make(c.prims, { kind: 'sp', w: z.w, d: z.d, h: z.h, color: o.color || 'soi', color2: o.color2 || 'trang', stone: o.stone })); } finally { t.free(); } }
     library(); toast(`Đã lưu “${name}” vào thư viện, nhóm ${c.product.group}`, true);
@@ -804,7 +805,7 @@ async function toQuote() {
   try {
     await flush(); const q = S.info.quote;
     if (q && !q.stale) { location = `/bao-gia/${q.id}`; return; }
-    if (q?.locked && !confirm(`Báo giá ${q.code} đã khoá (${q.status}). Lập bản điều chỉnh mới theo bản vẽ hiện tại?`)) return;
+    if (q?.locked && !await hoi(`Báo giá ${q.code} đã khoá (${q.status}). Lập bản điều chỉnh mới theo bản vẽ hiện tại?`, { ok: 'Lập bản điều chỉnh' })) return;
     const r = await api(`/thiet-ke/${id}/bao-gia`, { method: 'POST' }); location = r.headers.get('x-goto');
   } catch (e) { toast(e.message); }
 }

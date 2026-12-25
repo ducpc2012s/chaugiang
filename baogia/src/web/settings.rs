@@ -36,6 +36,13 @@ pub fn settings(s: &Settings, dir: &str, local: bool, lan_urls: &[String]) -> Ht
                 @if local { label.btn { "Phục hồi từ tệp…" input type="file" accept=".db" data-restore="1" hidden; } }
             }
         }
+        section.card { h2 { "Phiên bản & cập nhật" }
+            p { "Đang dùng bản " b { (crate::update::VERSION) } "." }
+            @if local {
+                div #cap-nhat role="status" {}
+                (check("auto_update", s.auto_update, "Tự kiểm tra bản mới khi mở phần mềm (cần Internet)"))
+            }
+        }
         section.card { h2 { "Dùng chung trong mạng nội bộ" }
             @if local {
                 p { "Bật để điện thoại, máy tính khác cùng Wi-Fi mở được báo giá trên máy này. Máy khác phải nhập mật khẩu; máy này thì không." }

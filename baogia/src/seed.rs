@@ -382,5 +382,6 @@ pub fn settings() -> Settings {
             .into(),
         lan: false,
         password_hash: String::new(),
+        auto_update: true,
     }
 }

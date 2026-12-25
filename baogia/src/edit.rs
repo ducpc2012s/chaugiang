@@ -698,6 +698,7 @@ pub fn set_settings(s: &mut Settings, k: &str, v: &str) -> Res {
         ["vat_reduced"] => s.vat_reduced = parse_dec(v, 100)?,
         ["vat_reduced_until"] => s.vat_reduced_until = v.parse().map_err(|_| "Ngày không hợp lệ")?,
         ["terms"] => s.terms = text(v, 5_000),
+        ["auto_update"] => s.auto_update = v == "1",
         ["pay", i, f] => set_payment(&mut s.payments, i, f, v)?,
         _ => return Err(unknown(k)),
     }

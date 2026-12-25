@@ -2,7 +2,7 @@
 // lại và vá phần thay đổi. Không có phép tính nghiệp vụ nào ở đây.
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
-let queue = Promise.resolve(), pending = 0, toastTimer;
+let queue = Promise.resolve(), pending = 0, toastTimer, matKetNoi = false;
 // Ô đang gõ dở và ô đã sửa nhưng chưa lưu xong: không để kết quả cũ ghi đè.
 const typing = new WeakSet(), waiting = new Map();
 const keep = el => (el === document.activeElement && typing.has(el)) || waiting.has(el.dataset.k);
@@ -12,6 +12,22 @@ function toast(msg, good) {
   t.textContent = msg; t.className = good ? 'good' : ''; t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, good ? 2500 : 7000);
+}
+
+// Hộp hỏi của chính phần mềm. Có `value`: hỏi một dòng chữ, trả về chữ hoặc null; không có: trả về true/false.
+function hoi(msg, { ok = 'Đồng ý', value } = {}) {
+  return new Promise(done => {
+    const make = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+    const text = value !== undefined, field = text && make('input', { value, autocomplete: 'off' }), no = make('button', { type: 'button', textContent: 'Thôi' }), yes = make('button', { className: 'primary', textContent: ok });
+    const d = make('dialog', { className: 'hoi' }, make('form', { method: 'dialog' }, make('p', { textContent: msg }), ...(text ? [field] : []), make('div', { className: 'actions' }, no, yes)));
+    let agreed = false;
+    no.onclick = () => d.close();
+    d.firstChild.onsubmit = () => { agreed = true; };
+    d.onclose = () => { d.remove(); done(text ? (agreed ? field.value : null) : agreed); };
+    // Phím Delete, Esc… trong hộp không được chạm tới bản vẽ bên dưới.
+    d.addEventListener('keydown', e => e.stopPropagation());
+    document.body.append(d); d.showModal(); if (text) field.select(); else yes.focus();
+  });
 }
 
 // Vá cây DOM tại chỗ để không mất con trỏ và nội dung đang gõ.
@@ -46,7 +62,7 @@ function morph(a, b) {
 function show(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const next = $('#app', doc);
-  if (next) { morph($('#app'), next); grow(); } else location.reload();
+  if (next) { morph($('#app'), next); grow(); veCapNhat(); } else location.reload();
 }
 
 function selUrl(id) {
@@ -58,7 +74,7 @@ function selUrl(id) {
 async function call(url, opt, el, done) {
   let r;
   const settled = () => { const k = el?.dataset.k, n = waiting.get(k); if (n > 1) waiting.set(k, n - 1); else waiting.delete(k); };
-  try { r = await fetch(url, opt); } catch { toast('Mất kết nối với phần mềm. Kiểm tra cửa sổ Báo giá còn mở không; thay đổi vừa rồi chưa được lưu.'); settled(); return; }
+  try { r = await fetch(url, opt); matKetNoi = false; } catch { matKetNoi = true; toast('Mất kết nối với phần mềm. Kiểm tra cửa sổ Báo giá còn mở không; thay đổi vừa rồi chưa được lưu.'); settled(); return; }
   const text = await r.text();
   settled();
   if (r.redirected && r.url.endsWith('/dang-nhap')) { location = '/dang-nhap'; return; }
@@ -104,8 +120,8 @@ document.addEventListener('change', e => {
     send('act', t.dataset.actSelect + v);
   } else if (t.dataset.restore && t.files[0]) {
     const f = t.files[0]; t.value = '';
-    if (confirm('Thay toàn bộ dữ liệu hiện tại bằng tệp “' + f.name + '”? Dữ liệu hiện tại sẽ được cất vào thư mục sao-luu trước.'))
-      run(() => call('/phuc-hoi', { method: 'POST', body: f }));
+    hoi('Thay toàn bộ dữ liệu hiện tại bằng tệp “' + f.name + '”? Dữ liệu hiện tại sẽ được cất vào thư mục sao-luu trước.', { ok: 'Thay dữ liệu' })
+      .then(ok => { if (ok) run(() => call('/phuc-hoi', { method: 'POST', body: f })); });
   }
 });
 
@@ -114,10 +130,12 @@ document.addEventListener('click', e => {
   document.querySelectorAll('details.menu[open]').forEach(d => { if (!d.contains(e.target) || (b && b.dataset.act)) d.open = false; });
   if (!b) return;
   if (b.dataset.act) {
-    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-    const from = b.dataset.from ? document.getElementById(b.dataset.from) : null;
-    send('act', b.dataset.act + (from ? from.value : ''), '', null, b.dataset.done);
-    if (from) from.value = '';
+    const act = () => {
+      const from = b.dataset.from ? document.getElementById(b.dataset.from) : null;
+      send('act', b.dataset.act + (from ? from.value : ''), '', null, b.dataset.done);
+      if (from) from.value = '';
+    };
+    if (b.dataset.confirm) hoi(b.dataset.confirm).then(ok => { if (ok) act(); }); else act();
   } else if (b.dataset.sel !== undefined) {
     selUrl(b.dataset.sel); run(() => call(location.href));
   } else if (b.dataset.toggle) {
@@ -169,3 +187,49 @@ document.addEventListener('focusin', e => { if (e.target.matches('input.num')) e
 function fit(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
 function grow() { document.querySelectorAll('textarea').forEach(fit); }
 grow();
+
+// ------------------------------------------------------------- Đóng cửa sổ và cập nhật
+// Cửa sổ ứng dụng gọi trước khi đóng: ghi nốt ô đang gõ. Ném lỗi nếu chưa lưu được.
+window.xongViec = async () => {
+  document.activeElement?.blur?.();
+  while (pending) await queue;
+  if (matKetNoi) throw new Error('chưa lưu được');
+};
+
+let banMoi = null, hoiLaiT;
+async function capNhat(viec) {
+  clearTimeout(hoiLaiT);
+  try {
+    const r = await fetch('/cap-nhat', viec ? { method: 'POST', body: new URLSearchParams({ viec }) } : undefined);
+    if (r.ok) banMoi = await r.json();
+    else if (viec) toast(await r.text());
+    else return; // máy khác trong mạng không cập nhật hộ được
+  } catch { return; }
+  veCapNhat();
+  const dang = ['checking', 'downloading', 'installing'].includes(banMoi?.phase);
+  hoiLaiT = setTimeout(capNhat, dang ? 500 : banMoi?.phase === 'idle' ? 4000 : 30 * 60000);
+}
+function veCapNhat() {
+  if (!banMoi) return;
+  const { phase, release: m, percent, error, installable, page } = banMoi, top = $('.top nav'), box = $('#cap-nhat');
+  if (m && top && !$('#ban-moi')) { const a = document.createElement('a'); a.id = 'ban-moi'; a.href = '/cai-dat#cap-nhat'; a.textContent = 'Có bản mới ' + m.version; top.after(a); }
+  if (!box) return;
+  const line = (t, c) => { const p = document.createElement('p'); p.textContent = t; if (c) p.className = c; return p; };
+  const button = (t, f, c) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (c) b.className = c; b.onclick = f; return b; };
+  const row = document.createElement('div'), out = []; row.className = 'actions';
+  const say = { checking: 'Đang hỏi bản mới…', latest: 'Đây là bản mới nhất.', downloading: `Đang tải bộ cài: ${percent}%`, installing: 'Đã tải xong. Phần mềm sẽ đóng, cài bản mới rồi tự mở lại.', failed: 'Chưa xong: ' + error }[phase];
+  if (m && !['downloading', 'installing'].includes(phase)) {
+    out.push(line(`Có bản mới ${m.version} (${(m.size / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB).`, 'co-ban-moi'));
+    if (m.notes) out.push(line(m.notes, 'ghi-chu'));
+  }
+  if (say) out.push(line(say, phase === 'failed' ? 'lo' : ''));
+  if (['downloading', 'installing'].includes(phase)) { const g = document.createElement('progress'); g.max = 100; g.value = phase === 'installing' ? 100 : percent; out.push(g); }
+  else if (phase !== 'checking') {
+    if (m && installable) row.append(button('Cập nhật ngay', async () => { if (await hoi(`Cài bản ${m.version}? Phần mềm sẽ đóng rồi tự mở lại. Dữ liệu được sao lưu trước và giữ nguyên.`, { ok: 'Cập nhật' })) capNhat('cai'); }, 'primary'));
+    else if (m) { const a = document.createElement('a'); a.className = 'btn primary'; a.href = page; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Tải bộ cài mới'; row.append(a); }
+    row.append(button('Kiểm tra bản mới', () => capNhat('kiem-tra')));
+    out.push(row);
+  }
+  box.replaceChildren(...out);
+}
+if ($('.top')) capNhat();

@@ -1,0 +1,3 @@
+# Ghép thư viện C vào tệp chạy: máy khách không phải cài Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -8,9 +8,11 @@ mod drawings;
 mod production;
 mod settings;
 mod ui;
+mod updates;
 pub use editor::roman;
+pub use updates::watch;
 
-use crate::{calc::calc_quote, edit, joinery::{CAM, DOWEL, PIN, SCREW}, model::*, store::Store, xlsx};
+use crate::{calc::calc_quote, edit, joinery::{CAM, DOWEL, PIN, SCREW}, model::*, store::Store, update::Updater, xlsx};
 use axum::{
     Form, Router,
     body::Bytes,
@@ -26,7 +28,7 @@ use std::{
     collections::HashSet,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
 pub struct App {
@@ -34,11 +36,23 @@ pub struct App {
     sessions: Mutex<HashSet<String>>,
     dir: PathBuf,
     lan_urls: Vec<String>,
+    pub updater: Updater,
+    /// Cửa sổ ứng dụng; trống khi chỉ chạy máy chủ.
+    pub shell: OnceLock<Shell>,
+}
+
+/// Những việc máy chủ nhờ cửa sổ ứng dụng làm.
+pub struct Shell {
+    /// Đưa cửa sổ đang mở ra trước mặt.
+    pub show: Box<dyn Fn() + Send + Sync>,
+    /// Đóng phần mềm rồi chạy tệp cài. Trống khi bản đang chạy không phải bản cài bằng MSI.
+    pub install: Option<Box<dyn Fn(PathBuf) + Send + Sync>>,
 }
 
 impl App {
     pub fn new(store: Store, dir: PathBuf, lan_urls: Vec<String>) -> Arc<Self> {
-        Arc::new(App { store: Mutex::new(store), sessions: Mutex::default(), dir, lan_urls })
+        let updater = Updater::new(dir.join("cap-nhat"));
+        Arc::new(App { store: Mutex::new(store), sessions: Mutex::default(), dir, lan_urls, updater, shell: OnceLock::new() })
     }
     fn store(&self) -> MutexGuard<'_, Store> {
         // Một yêu cầu lỗi không được làm chết cả phần mềm; SQLite tự bảo toàn dữ liệu.
@@ -76,7 +90,7 @@ impl IntoResponse for Err {
             Err::User(s) => (StatusCode::UNPROCESSABLE_ENTITY, s).into_response(),
             Err::NotFound => (StatusCode::NOT_FOUND, "Không tìm thấy trang này.").into_response(),
             Err::Internal(e) => {
-                eprintln!("Lỗi: {e:#}");
+                crate::log::write(&format!("Lỗi: {e:#}"));
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("Phần mềm gặp lỗi, thay đổi vừa rồi chưa được lưu: {e:#}")).into_response()
             }
         }
@@ -111,6 +125,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sao-luu", get(backup))
         .route("/phuc-hoi", post(restore).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
         .route("/dang-nhap", get(|| async { settings::login(false) }).post(login))
+        .route("/phien-ban", get(updates::version))
+        .route("/cua-so", post(updates::window))
+        .route("/cap-nhat", get(updates::status).post(updates::act))
         .route("/static/{file}", get(asset))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)

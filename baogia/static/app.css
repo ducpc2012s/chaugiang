@@ -242,3 +242,13 @@ svg text { text-anchor: middle; dominant-baseline: central; fill: #221e1a; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 .cabins { margin: 0; padding-left: 1.4rem; font-size: .9rem; }
+
+/* Hộp hỏi và cập nhật */
+dialog.hoi { border: 0; border-radius: 12px; padding: 1.25rem; width: min(26rem, calc(100vw - 2rem)); color: var(--ink); background: var(--paper); box-shadow: var(--shadow); }
+dialog.hoi::backdrop { background: #1e1b1859; }
+dialog.hoi p { margin-bottom: 1rem; } dialog.hoi input { width: 100%; margin-bottom: 1rem; }
+dialog.hoi .actions { justify-content: flex-end; margin: 0; }
+#ban-moi { padding: .3rem .7rem; border-radius: var(--r); background: var(--oak); color: #fff; font-size: .85rem; font-weight: 600; white-space: nowrap; }
+#ban-moi:hover { background: var(--oak-deep); }
+#cap-nhat { display: grid; gap: .5rem; margin: .5rem 0 .75rem; } #cap-nhat .ghi-chu { white-space: pre-line; color: var(--ink2); max-height: 14rem; overflow: auto; } #cap-nhat .co-ban-moi { font-weight: 600; }
+#cap-nhat progress { width: min(24rem, 100%); accent-color: var(--oak); }

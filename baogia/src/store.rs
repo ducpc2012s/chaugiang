@@ -321,6 +321,13 @@ impl Store {
         Ok(())
     }
 
+    /// Bản sao riêng trước khi cài bản mới, để quay lại được nếu cần.
+    pub fn backup_before_update(&self, version: &str) -> Result<()> {
+        let dir = self.dir.join("sao-luu");
+        std::fs::create_dir_all(&dir)?;
+        self.backup_to(&dir.join(format!("truoc-cap-nhat-tu-{version}.db")))
+    }
+
     /// Thay toàn bộ dữ liệu bằng tệp sao lưu; dữ liệu hiện tại được cất lại trước.
     pub fn restore(&mut self, bytes: &[u8]) -> Result<PathBuf> {
         let tmp = self.dir.join("phuc-hoi.tmp");
