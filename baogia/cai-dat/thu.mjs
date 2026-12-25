@@ -24,10 +24,12 @@ if (step === 'lam-viec') {
   const q = await until('cửa sổ in', () => pages().find(x => x.url().endsWith('/in')));
   await q.waitForLoadState(); need(pages().length === 2, 'trang in mở ở cửa sổ thứ hai của phần mềm');
   await shot('trang-in', q); await q.close();
+  // Playwright tự chuyển hướng tệp tải về; trả lại cách mặc định của ứng dụng.
+  await (await b.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' });
   await p.click('text=Tải Excel');
   const dl = homedir() + '\\Downloads';
   await until('tải Excel', () => existsSync(dl) && readdirSync(dl).some(f => /^Bao-gia-.*\.xlsx$/.test(f)));
-  need(true, 'tải được Excel vào thư mục Tải xuống'); await wait(500);
+  need(true, 'tải được Excel vào thư mục Tải xuống: ' + readdirSync(dl).join(', ')); await wait(500);
   await p.goto(url + '/'); await p.click('[data-act^="trash:"]');
   await p.waitForSelector('dialog.hoi[open]'); await shot('hop-hoi'); await p.click('dialog.hoi button:text-is("Thôi")');
   need(await p.locator('text=Khách Thử Cửa Sổ').count() > 0, 'hộp hỏi của phần mềm, bấm Thôi thì không xoá');
