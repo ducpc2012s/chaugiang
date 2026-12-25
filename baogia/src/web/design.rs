@@ -132,7 +132,7 @@ fn cabins(lib: &Library, r: &Shape3) -> Option<Value> {
 fn card(p: &Product, lib: &Library) -> Value {
     let by_spec = p.cost_mode == CostMode::Spec;
     let prims = scene::product(&p.spec, (p.w, p.d, p.h), p.spec.top_rails, by_spec, &lib.book);
-    json!({ "product": p, "price": if p.price > 0 && p.price_mode == PriceMode::List { format!("{} đ/{}", fmt_money(p.price), p.unit.short()) } else { "theo giá vốn".into() }, "prims": prims, "wood": lib.book.board(&p.spec.front).is_none_or(|b| b.grain) })
+    json!({ "product": p, "price": match crate::calc::unit_prices(&crate::edit::item_from(p, 0), &lib.book).price { 0 => "chưa có giá".into(), v => format!("{} đ/{}", fmt_money(v), p.unit.short()) }, "prims": prims, "wood": lib.book.board(&p.spec.front).is_none_or(|b| b.grain) })
 }
 
 /// Lưu một tủ đã chỉnh thành mẫu trong bảng giá để dùng lại. Trùng tên thì ghi đè mẫu cũ của xưởng.

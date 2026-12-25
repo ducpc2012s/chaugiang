@@ -74,7 +74,7 @@ pub fn page_of(q: &Quote, p: &Production, only: &Only) -> Html {
                         li { "Góc 0 ở " b { "góc trái dưới" } " của hình, đo trên tấm " b { "đã dán nẹp" } ". Cạnh vẽ nét đậm là cạnh dán nẹp, thường là mép trước của tủ." }
                         li { "Hình nhìn thẳng vào mặt có nhiều lỗ. Lỗ nét liền ở mặt này; lỗ nét đứt ở mặt sau hoặc ở cạnh tấm, tọa độ vẫn đo từ cùng góc 0." }
                         li { "Khổ cắt đã trừ độ dày nẹp" @if q.book.join.premill > 0 { " và cộng phần máy dán cạnh phay bớt " (mm10(q.book.join.premill)) " mm mỗi cạnh" } ". Độ dày nẹp chỉnh ở Bảng giá → Nẹp." }
-                        li { "Quy cách khoan đang dùng: " (rules(&q.book.join)) ". Đổi ở " @if q.id == 0 { "Bảng giá → Liên kết & khoan" } @else { "khung Nội bộ của báo giá" } "." }
+                        li { "Quy cách khoan đang dùng: " (rules(&q.book.join)) ". Đổi ở " @if q.id == 0 { "Cài đặt → Liên kết & khoan" } @else { "“Thiết lập riêng cho báo giá này” trong báo giá" } "." }
                         li { b { "Trước khi khoan hàng loạt" } ": đối chiếu với dưỡng của đúng loại ốc cam, bản lề, ray đang dùng và cắt thử một tủ." }
                     }
                 }

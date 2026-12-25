@@ -29,6 +29,10 @@ pub fn settings(s: &Settings, dir: &str, local: bool, lan_urls: &[String]) -> Ht
                 (date("vat_reduced_until", s.vat_reduced_until, "Áp dụng mức giảm đến hết"))
             }
         }
+        section.card { h2 { "Sản xuất" }
+            p { "Cách ghép tấm, khoảng cách lỗ khoan, bản lề, ray dùng cho bản vẽ sản xuất." }
+            div.actions { a.btn href="/bang-gia?nhom=lien-ket" { "Liên kết & khoan" } }
+        }
         section.card { h2 { "Sao lưu" }
             p { "Dữ liệu nằm tại " code { (dir) } ". Phần mềm tự sao lưu mỗi ngày vào thư mục “sao-luu” và giữ 30 bản. Nên tải thêm một bản để ở máy khác." }
             div.actions {

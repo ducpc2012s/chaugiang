@@ -53,7 +53,7 @@ pub fn list(rows: &[Row], search: &str, status: Option<Status>, trash: bool) -> 
                 } } }
             } }
         }
-        p.foot { button.link data-toggle="an-gia-von" { "Ẩn / hiện giá vốn và lãi" } }
+        p.foot { (cost_toggle()) }
     };
     page("Danh sách", Tab::Quotes, body)
 }
@@ -96,11 +96,13 @@ pub fn editor(x: &Ctx) -> Html {
                 a.btn.primary href={ "/bao-gia/" (q.id) "/in" } target="_blank" { "Xem & in PDF" }
                 a.btn href={ "/bao-gia/" (q.id) "/excel" } { "Tải Excel" }
                 @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "Mở bản vẽ 3D" } }
-                a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
-                a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { "Bản vẽ sản xuất" }
-                button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Bản điều chỉnh" }
-                button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản" }
-                button data-toggle="an-gia-von" title="Bật khi ngồi cạnh khách" { "Ẩn / hiện giá vốn" }
+                (cost_toggle())
+                details.menu { summary aria-label="Thao tác khác" { "⋯" } div {
+                    a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
+                    a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { "Bản vẽ sản xuất" }
+                    button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Tạo bản điều chỉnh" }
+                    button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản báo giá" }
+                } }
             }
         }
         @if locked {
@@ -109,7 +111,7 @@ pub fn editor(x: &Ctx) -> Html {
         @if let Some(n) = vat_notice(q, x.set) { div.note.warn { (n) } }
         @if !locked && !changed.is_empty() {
             div.note.noibo {
-                "Bảng giá đã thay đổi " b { (changed.len()) " vật tư" } " so với lúc lập báo giá này (" (changed.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if changed.len() > 3 { "…" } "). "
+                "Giá nhập đã thay đổi ở " b { (changed.len()) " vật tư" } " so với lúc lập báo giá này (" (changed.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if changed.len() > 3 { "…" } "). "
                 button data-act="refresh" { "Cập nhật giá vốn" }
             }
         }
@@ -174,7 +176,7 @@ fn section(x: &Ctx, n: usize, s: &Section) -> Html {
             }
             @if !s.items.is_empty() {
                 div.item.head aria-hidden="true" {
-                    span { "#" } span { "Hạng mục" } span.r { "Dài" } span.r { "Sâu" } span.r { "Cao" } span.r { "SL" } span.r { "Khối lượng" } span.r { "Đơn giá" } span.r { "Thành tiền" } span.r.noibo { "Lãi" } span {}
+                    span { "#" } span { "Hạng mục" } span.r { "Dài" } span.r { "Sâu" } span.r { "Cao" } span.r { "SL" } span.r { "Khối lượng" } span.r.von.noibo { "Giá vốn" } span.r.bao { "Giá báo" } span.r { "Thành tiền" } span {}
                 }
             }
             @for (n, i) in s.items.iter().enumerate() { (item(x, sid, n, i)) }
@@ -202,10 +204,6 @@ pub fn roman(mut n: usize) -> String {
     s
 }
 
-fn mm(v: i64) -> String {
-    if v == 0 { String::new() } else { fmt_money(v) }
-}
-
 fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
     let c = &x.c.items[&i.id];
     let id = i.id;
@@ -224,12 +222,15 @@ fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
             label.c { span.l { "Cao" } (input(&k("h"), &mm(i.h), "Cao (mm)").num().hint("mm").bare()) }
             label.c { span.l { "SL" } (input(&k("count"), &i.count.to_string(), "Số lượng").num().bare()) }
             div.c.r { span.l { "Khối lượng" } span { (qty_text(i, c, x.q)) } small { (i.unit.short()) @if i.qty.is_some() { ", đo thẳng" } } }
-            div.c.r { span.l { "Đơn giá" }
-                @if i.price_mode == PriceMode::List { (input(&k("unit_price"), &mm(c.unit_price), "Đơn giá").num().hint("đồng").bare()) }
-                @else { span title="Tính từ giá vốn + lợi nhuận" { (fmt_money(c.unit_price)) } small { "từ giá vốn" } }
+            div.c.r.von.noibo { span.l { "Giá vốn" }
+                @match c.unit_cost() { Some(v) => { span { (fmt_money(v)) } @if let Some(m) = c.margin() { small.lo[low] { @if m.is_sign_negative() { "lỗ " (fmt_dec(-m)) } @else { "lãi " (fmt_dec(m)) } "%" } } }, None => span.mute { "—" } }
+            }
+            div.c.r.bao { span.l { "Giá báo" }
+                @let auto = i.price_mode == PriceMode::Cost;
+                (input(&k("unit_price"), &if auto { String::new() } else { mm(c.unit_price) }, "Giá báo một đơn vị").num().hint(&if auto && c.unit_price > 0 { fmt_money(c.unit_price) } else { "nhập giá".into() }).bare())
+                @if auto && c.unit_price > 0 { small.noibo { "tự tính" } }
             }
             div.c.r { span.l { "Thành tiền" } b { (fmt_money(c.amount)) } }
-            div.c.r.noibo { span.l { "Lãi" } @match c.margin() { Some(m) => span.lo[low] { (fmt_dec(m)) "%" }, None => span.mute { "—" } } }
             div.tools {
                 button data-sel=(if open { String::new() } else { id.to_string() }) aria-expanded=(open) title="Cấu tạo, vật liệu, giá vốn" { @if open { "Đóng" } @else { "Chi tiết" } }
                 details.menu { summary aria-label="Thao tác với hạng mục" { "⋯" } div {
@@ -237,7 +238,7 @@ fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
                     button data-act={ "up:" (id) } { "Chuyển lên" }
                     button data-act={ "down:" (id) } { "Chuyển xuống" }
                     @for s in x.q.sections.iter().filter(|s| s.id != sid) { button data-act={ "move:" (id) ":" (s.id) } { "Chuyển sang " (s.name) } }
-                    button data-act={ "template:" (id) } data-done="Đã lưu vào bảng đơn giá" { "Lưu thành sản phẩm mẫu" }
+                    button data-act={ "template:" (id) } data-done="Đã lưu vào Bảng giá" { "Lưu thành sản phẩm mẫu" }
                     button.danger data-act={ "del:" (id) } data-confirm={ "Xoá hạng mục “" (i.name) "”?" } { "Xoá" }
                 } }
             }
@@ -265,24 +266,27 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
     html! {
         div.detail id={ "ct" (id) } {
             div.col {
-                h3 { "Cách tính tiền" }
+                h3 { "Giá một " (i.unit.short()) }
+                div.gia3.noibo {
+                    div.von { span { "Giá vốn" } @match c.unit_cost() { Some(v) => b { (fmt_money(v)) }, None => b { "chưa có" } } }
+                    div { label for=(ik("profit_pct")) { "+ Lợi nhuận" } span.box { (input(&ik("profit_pct"), &i.profit_pct.map(fmt_dec).unwrap_or_default(), "Lợi nhuận riêng cho hạng mục này").num().hint(&fmt_dec(b.rates.profit_pct)).bare()) i { "%" } } }
+                    div.bao { span { "= Giá báo tự tính" } @match c.suggested { Some(v) => b { (fmt_money(v)) }, None => b { "—" } } }
+                    @if i.price_mode == PriceMode::List {
+                        div { span { "Đang báo khách" } b { (fmt_money(c.unit_price)) } }
+                        @if c.suggested.is_some_and(|s| s != c.unit_price) { button data-act={ "autoprice:" (id) } { "Dùng giá tự tính" } }
+                    } @else { p.mute { "Đang dùng giá tự tính. Muốn đặt giá khác, gõ vào ô Giá báo ở dòng trên." } }
+                }
                 div.grid2 {
                     (select(&ik("unit"), i.unit.code(), "Đơn vị tính", "", Unit::ALL.iter().map(|u| (u.code(), u.label()))))
                     @if i.unit.is_measured() { (input(&ik("qty"), &i.qty.map(fmt_dec).unwrap_or_default(), "Khối lượng đo thẳng").num().hint("theo kích thước").suffix(i.unit.short()).field()) }
                     @if i.unit.is_measured() && i.qty.is_none() { (input(&ik("min_qty"), &fmt_dec(i.min_qty), "Tính tối thiểu mỗi chiếc").num().suffix(i.unit.short()).field()) }
-                    (select(&ik("price_mode"), i.price_mode.code(), "Đơn giá bán", "", PriceMode::ALL.iter().map(|u| (u.code(), u.label()))))
-                    (input(&ik("profit_pct"), &i.profit_pct.map(fmt_dec).unwrap_or_default(), "Lợi nhuận riêng").num().hint(&format!("{} (chung)", fmt_dec(b.rates.profit_pct))).suffix("%").class("noibo").field())
                 }
                 div.noibo {
-                    (select(&ik("cost_mode"), i.cost_mode.code(), "Giá vốn", "", CostMode::ALL.iter().map(|u| (u.code(), u.label()))))
+                    (select(&ik("cost_mode"), i.cost_mode.code(), "Giá vốn lấy từ", "", CostMode::ALL.iter().map(|u| (u.code(), u.label()))))
                     @if i.cost_mode == CostMode::Manual { (input(&ik("manual_cost"), &fmt_money(i.manual_cost), "Giá vốn một đơn vị tính").num().suffix(&format!("đ/{}", i.unit.short())).field()) }
-                    @if let Some(p) = c.suggested {
-                        p.sug { "Đơn giá để đạt mục tiêu: " b { (fmt_money(p)) " đ/" (i.unit.short()) }
-                            @if i.price_mode == PriceMode::List && p != i.unit_price { " " button data-act={ "usesug:" (id) } { "Dùng giá này" } }
-                        }
-                    }
                 }
                 @if i.cost_mode == CostMode::Spec { button data-act={ "mkdesc:" (id) } { "Viết quy cách theo cấu tạo" } }
+                @if let Some(cost) = &c.cost { div.noibo { (cost_table(cost, c)) } }
             }
             @if i.cost_mode == CostMode::Spec {
                 div.col.wide {
@@ -397,7 +401,6 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                     }
                 }
             }
-            @if let Some(cost) = &c.cost { div.col.noibo { (cost_table(cost, c)) } }
         }
     }
 }
@@ -414,17 +417,16 @@ fn cabin_text(c: &crate::cabin::Cabin) -> String {
 }
 
 fn cost_table(cost: &Cost, c: &ItemCalc) -> Html {
-    let mut group = "";
     html! {
         h3 { "Giá vốn một chiếc" }
-        table.cost {
-            @for l in &cost.lines {
-                @if l.group != group { ({ group = l.group; html! { tr.g { td colspan="2" { (l.group) } } } }) }
-                tr { td { (l.label) small { (l.detail) } } td.r { (fmt_money(l.amount)) } }
+        div.khoan-von {
+            @for (g, sum) in cost_groups(cost) {
+                @if cost.lines.iter().any(|l| l.group == g) { details {
+                    summary { span { (g) } b { (fmt_money(sum)) } }
+                    table.cost { @for l in cost.lines.iter().filter(|l| l.group == g) { tr { td { (l.label) small { (l.detail) } } td.r { (fmt_money(l.amount)) } } } }
+                } } @else { p { span { (g) } b { (fmt_money(sum)) } } }
             }
-            tr.g { td { "Chi phí trực tiếp" } td.r { (fmt_money(cost.direct)) } }
-            tr { td { "Chi phí chung (xưởng, quản lý, bán hàng)" } td.r { (fmt_money(cost.overhead)) } }
-            tr.t { td { "Giá thành" } td.r { (fmt_money(cost.total)) } }
+            p.von { span { "Giá vốn" } b { (fmt_money(cost.total)) } }
         }
         @if let Some(x) = &c.exploded {
             details {
@@ -466,50 +468,67 @@ fn summary(x: &Ctx) -> Html {
                 p.words { (money_in_words(c.total)) }
             }
             section.card.noibo {
-                h2 { "Nội bộ" }
+                h2 { "Xưởng lãi bao nhiêu" }
                 dl {
-                    dt { "Doanh thu trước VAT" } dd { (fmt_money(c.before_vat)) }
-                    dt { "Giá thành" } dd { (fmt_money(c.cost)) }
-                    @if let (Some(p), Some(m)) = (c.profit(), c.margin()) {
-                        dt { b { "Lãi" } } dd.lo[low] { b { (fmt_money(p)) } }
-                        dt { "Tỷ suất trên giá bán" } dd.lo[low] { (fmt_dec(m)) "%" }
-                    }
+                    dt { "Giá báo (chưa thuế)" } dd { (fmt_money(c.before_vat)) }
+                    dt.von { "Giá vốn" } dd.von { "−" (fmt_money(c.cost)) }
                 }
+                @if let (Some(p), Some(m)) = (c.profit(), c.margin()) {
+                    div.total.lo[low] { span { "Lãi " (fmt_dec(m)) "%" } b { (fmt_money(p)) " đ" } }
+                }
+                p.mute { "Khách không thấy phần này trên bản in và Excel." }
                 @if c.without_cost > 0 { p.lo { (c.without_cost) " hạng mục chưa có giá vốn nên chưa kết luận được lãi." } }
                 details {
-                    summary { "Định mức của báo giá này" }
-                    (rates_form(r))
-                }
-                details {
-                    summary { "Liên kết và khoan của báo giá này" }
-                    (join_form(&q.book.join))
-                }
-                details {
-                    summary { "Giá kiểu cánh, phay khoét của báo giá này" }
-                    (craft_form(&q.book.craft))
+                    summary { "Thiết lập riêng cho báo giá này" }
+                    details { summary { "Lợi nhuận" } (profit_form(r)) }
+                    details { summary { "Nhân công & hao hụt" } (cost_form(r)) }
+                    details { summary { "Kiểu cánh & phay" } (craft_form(&q.book.craft)) }
+                    details { summary { "Liên kết & khoan" } (join_form(&q.book.join)) }
                 }
             }
         }
     }
 }
 
-pub fn rates_form(r: &Rates) -> Html {
+/// Từ giá vốn ra giá báo.
+pub fn profit_form(r: &Rates) -> Html {
+    let p = |k: &'static str, v: Decimal, l: &'static str| input(&format!("rate.{k}"), &fmt_dec(v), l).num().suffix("%").field();
+    let sample = ceil_to(sell_price(Decimal::from(1_000_000), r.profit_pct, r.profit_mode), r.price_round);
+    html! {
+        div.rates {
+            (p("profit_pct", r.profit_pct, "Lợi nhuận muốn có"))
+            (select("rate.profit_mode", r.profit_mode.code(), "Tính phần trăm", "", ProfitMode::ALL.iter().map(|u| (u.code(), u.label()))))
+            (p("min_margin_pct", r.min_margin_pct, "Báo đỏ khi lãi dưới"))
+            (input("rate.price_round", &fmt_money(r.price_round), "Làm tròn giá báo lên").num().suffix("đ").field())
+            (select("rate.qty_dp", &r.qty_dp.to_string(), "Số lẻ khối lượng", "", [("2", "2 số lẻ (3,60)"), ("3", "3 số lẻ (3,600)")]))
+        }
+        p.mute { "Ví dụ với mức này:" } (flow(1_000_000, r.profit_pct, sample, "cái"))
+    }
+}
+
+/// Các khoản giá vốn ngoài vật tư.
+pub fn cost_form(r: &Rates) -> Html {
     let p = |k: &'static str, v: Decimal, l: &'static str| input(&format!("rate.{k}"), &fmt_dec(v), l).num().suffix("%").field();
     let m = |k: &'static str, v: i64, l: &'static str, u: &'static str| input(&format!("rate.{k}"), &fmt_money(v), l).num().suffix(u).field();
     html! {
+        h3 { "Nhân công" }
         div.rates {
-            (p("profit_pct", r.profit_pct, "Lợi nhuận mục tiêu"))
-            (select("rate.profit_mode", r.profit_mode.code(), "Cách tính lợi nhuận", "", ProfitMode::ALL.iter().map(|u| (u.code(), u.label()))))
-            (p("min_margin_pct", r.min_margin_pct, "Cảnh báo khi lãi dưới"))
-            (p("overhead_pct", r.overhead_pct, "Chi phí chung"))
-            (p("waste_pct", r.waste_pct, "Hao hụt ván"))
-            (p("edge_waste_pct", r.edge_waste_pct, "Hao hụt nẹp"))
-            (m("labor_per_m2", r.labor_per_m2, "Công cắt, khoan, lắp ráp", "đ/m²"))
-            (m("edging_per_m", r.edging_per_m, "Công dán cạnh", "đ/m"))
-            (m("install_per_m2", r.install_per_m2, "Công lắp đặt", "đ/m²"))
-            (m("aux_per_m2", r.aux_per_m2, "Vật tư phụ", "đ/m²"))
-            (m("price_round", r.price_round, "Làm tròn đơn giá lên", "đ"))
-            (select("rate.qty_dp", &r.qty_dp.to_string(), "Số lẻ khối lượng", "", [("2", "2 số lẻ (3,60)"), ("3", "3 số lẻ (3,600)")]))
+            (m("labor_per_m2", r.labor_per_m2, "Cắt, khoan, lắp ráp", "đ/m²"))
+            (m("edging_per_m", r.edging_per_m, "Dán cạnh", "đ/m"))
+            (m("install_per_m2", r.install_per_m2, "Lắp đặt tại công trình", "đ/m²"))
+        }
+        h3 { "Hao hụt" }
+        div.rates {
+            (p("waste_pct", r.waste_pct, "Ván"))
+            (p("edge_waste_pct", r.edge_waste_pct, "Nẹp"))
+        }
+        h3 { "Chi phí khác" }
+        div.rates {
+            (m("aux_per_m2", r.aux_per_m2, "Vật tư phụ (keo, vít)", "đ/m²"))
+            (p("overhead_pct", r.overhead_pct, "Chi phí chung (xưởng, quản lý)"))
+        }
+        h3 { "Xếp tấm khi cắt" }
+        div.rates {
             (m("kerf", r.kerf, "Mạch cưa", "mm"))
             (m("trim", r.trim, "Xén mép tấm", "mm"))
         }

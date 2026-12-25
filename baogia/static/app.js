@@ -93,7 +93,7 @@ async function call(url, opt, el, done) {
   const sel = r.headers.get('x-sel');
   if (sel) selUrl(sel);
   show(text);
-  if (sel) $('#i' + sel)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (sel) ($('#sua' + sel) || $('#i' + sel))?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   if (opt) $('#saved').textContent = 'Đã lưu ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   if (done) toast(done, true);
 }

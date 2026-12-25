@@ -52,7 +52,7 @@ Trên Linux, macOS phần mềm chạy phần máy chủ và mở bằng trình 
 ## Làm quen trong 10 phút
 
 1. **Cài đặt**: điền thông tin công ty, tài khoản, điều khoản, các đợt thanh toán.
-2. **Bảng giá**: thay giá mẫu bằng giá nhập thực tế (Ván, Nẹp, Phụ kiện), rồi chỉnh **Định mức & lợi nhuận** (công xưởng, công lắp, chi phí chung, % lợi nhuận). Tab “Đơn giá bán” cho thấy ngay giá nên bán và mức lãi từng sản phẩm.
+2. **Bảng giá** đi theo ba bước: **Giá vốn** (thay giá mẫu bằng giá nhập ván, nẹp, phụ kiện, công của xưởng) → **+ Lợi nhuận** (mức lãi muốn có) → **= Giá báo** (giá khách trả cho từng sản phẩm, đặt cạnh giá vốn và phần lãi).
 3. **Lập báo giá mới**: nhập khách, chọn “+ Thêm hạng mục”, gõ Dài / Sâu / Cao. Mọi thay đổi tự lưu.
 4. **Chi tiết** ở mỗi dòng: đổi loại ván, số khoang, ngăn kéo, phụ kiện; giá vốn tính lại ngay.
 5. **Xem & in PDF** để gửi khách. Chuyển trạng thái “Đã gửi khách” để khoá báo giá; khách muốn sửa thì bấm **Bản điều chỉnh** (R2, R3…), bản cũ vẫn còn nguyên.
@@ -61,7 +61,9 @@ Mẹo:
 
 - Gõ tiền kiểu nào cũng được: `1.200.000`, `1200000`, `1,2tr`, `850k`. Giảm giá gõ `5%` hoặc số tiền.
 - `Enter` sang ô kế tiếp.
-- Ngồi cạnh khách: bấm **Ẩn / hiện giá vốn**.
+- Ô **Giá báo** gõ số là giá cố định; để trống thì phần mềm tự tính từ giá vốn và lợi nhuận (có chữ “tự tính”). Bảng giá và báo giá đều như vậy.
+- Trong cả phần mềm, chữ xanh là **giá vốn** (xưởng bỏ ra), chữ nâu là **giá báo** (khách trả).
+- Ngồi cạnh khách: bấm **Ẩn giá vốn**.
 - Tủ đã chỉnh ưng ý: ⋯ → **Lưu thành sản phẩm mẫu**.
 
 ## Thiết kế 3D từ số đo khảo sát
@@ -137,10 +139,10 @@ Phím tắt: `R` xoay, `Ctrl+D` nhân bản, `Delete` xoá, `Ctrl+Z` hoàn tác,
 
 **4. Vật tư và báo giá.** **Vật tư & cắt ván** ra số tấm ván theo từng màu, nẹp, phụ kiện, bảng cắt và sơ đồ cắt. **Tạo báo giá** đưa mọi sản phẩm vào báo giá theo phòng.
 
-- Sửa bản vẽ rồi bấm **Cập nhật báo giá**: chỉ những gì bản vẽ thay đổi mới được ghi sang. Dòng tự thêm, đơn giá và câu chữ đã sửa tay trên báo giá được giữ nguyên. Báo giá đã khoá thì phần mềm lập bản điều chỉnh.
-- Đơn giá lấy từ **Bảng giá**. Sản phẩm bán theo cái mà đổi kích thước, hoặc bất kỳ sản phẩm nào đổi vật liệu, được tính lại từ giá vốn + lợi nhuận vì đơn giá niêm yết không còn đúng.
+- Sửa bản vẽ rồi bấm **Cập nhật báo giá**: chỉ những gì bản vẽ thay đổi mới được ghi sang. Dòng tự thêm, giá báo và câu chữ đã sửa tay trên báo giá được giữ nguyên. Báo giá đã khoá thì phần mềm lập bản điều chỉnh.
+- Giá báo lấy từ **Bảng giá**. Sản phẩm bán theo cái mà đổi kích thước, hoặc bất kỳ sản phẩm nào đổi vật liệu, được tính lại từ giá vốn + lợi nhuận vì giá đặt cho mẫu không còn đúng.
 - Mặt đá tính theo tổng chiều dài các tủ có mặt đá. Tủ góc liền khối tính hai cạnh tường trừ phần góc chung; hai dãy tủ thẳng đã ghép góc thì ô góc chỉ tính một lần, cho dãy chạy suốt.
-- Sàn, len chân tường, trần, sơn tính theo diện tích thật của phòng (đã trừ cửa) khi tích chọn trong phòng. Các mục này chưa có đơn giá mẫu, cần nhập ở **Bảng giá**.
+- Sàn, len chân tường, trần, sơn tính theo diện tích thật của phòng (đã trừ cửa) khi tích chọn trong phòng. Các mục này chưa có giá mẫu, cần nhập ở **Bảng giá**.
 
 Hình 3D của tủ dựng từ đúng danh sách tấm ván dùng để cắt, nên nhìn thấy gì thì bảng cắt có đúng tấm đó.
 
@@ -233,7 +235,7 @@ Mở từ: trang vẽ → **⋯ → Bản vẽ sản xuất, lỗ khoan, tem**; 
 - **Tem dán tấm**: 24 tem 70 × 37 mm mỗi tờ A4, mã QR chứa số hiệu, tên tấm và khổ cắt.
 - **Excel** có thêm tờ **Lỗ khoan**, mỗi dòng một lỗ.
 
-**Quy cách** chỉnh ở **Bảng giá → Liên kết & khoan**, hoặc riêng cho một báo giá trong khung **Nội bộ**. Mặc định:
+**Quy cách** chỉnh ở **Cài đặt → Liên kết & khoan**, hoặc riêng cho một báo giá trong **Thiết lập riêng cho báo giá này**. Mặc định:
 
 | Mục | Cách đặt |
 |---|---|
@@ -279,14 +281,14 @@ Có thể đặt khối lượng tối thiểu mỗi chiếc (ví dụ tủ 0,7 
 | Nẹp bù | ván cánh: cao thùng × bề rộng nẹp, dán cạnh 4 mặt |
 | Bản lề mỗi cánh | ≤ 900: 2 · ≤ 1600: 3 · ≤ 2000: 4 · ≤ 2400: 5 · hơn: 6 |
 
-**Giá thành** = (ván + nẹp + phụ kiện + vật tư phụ + công xưởng + công dán cạnh + công lắp) × (1 + % chi phí chung)
+**Giá vốn** = (ván + nẹp + phụ kiện + vật tư phụ + công xưởng + công dán cạnh + công lắp) × (1 + % chi phí chung)
 
 - Tiền ván = diện tích tinh × (1 + % hao hụt) ÷ diện tích tấm × giá tấm.
 
-**Giá bán** từ giá thành, làm tròn lên nghìn đồng, theo một trong hai cách (chọn trong định mức):
+**Giá báo tự tính** từ giá vốn, làm tròn lên nghìn đồng, theo một trong hai cách (chọn ở **Bảng giá → Lợi nhuận**):
 
-- *% trên giá bán* (mặc định): giá thành ÷ (1 − %). Đặt 25% nghĩa là bán 100 lãi 25.
-- *% trên giá thành*: giá thành × (1 + %). Đặt 25% nghĩa là bán 125 lãi 25, tức chỉ 20% doanh thu.
+- *Trên giá báo* (mặc định): giá vốn ÷ (1 − %). Đặt 25% nghĩa là bán 100 lãi 25.
+- *Trên giá vốn*: giá vốn × (1 + %). Đặt 25% nghĩa là bán 125 lãi 25, tức chỉ 20% doanh thu.
 
 **Tổng cộng** = cộng hạng mục − giảm giá + VAT trên phần sau giảm giá. Đợt thanh toán cuối nhận phần lẻ do làm tròn để tổng các đợt luôn khớp.
 

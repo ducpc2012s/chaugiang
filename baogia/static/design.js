@@ -595,7 +595,7 @@ function productPanel(o, p, row) {
     P.mats && h('details', { 'data-k': 'vattu' }, h('summary', {}, 'Vật liệu, phụ kiện'), P.mats()),
     P.reset && h('button.link', { onclick: P.reset }, 'Trả cấu tạo về mẫu trong Bảng giá'),
     P.box && h('button', { onclick: () => keepAsProduct(o) }, 'Lưu tủ này thành mẫu'),
-    row && !o.skip && h('div.tk-cost', {}, h('span', {}, `${row.qty} ${row.unit} × ${row.price} đ`), h('b', {}, row.amount + ' đ'), row.from_cost && h('small', {}, 'Khác mẫu niêm yết nên giá tính từ giá vốn + lợi nhuận'), row.margin && h('small.noibo' + (row.low ? '.lo' : ''), {}, `Lãi ${row.margin}%`)),
+    row && !o.skip && h('div.tk-cost', {}, h('span', {}, `${row.qty} ${row.unit} × ${row.price} đ`), h('b', {}, row.amount + ' đ'), row.from_cost && h('small', {}, 'Khác mẫu trong Bảng giá nên giá báo tự tính từ giá vốn + lợi nhuận'), row.margin && h('small.noibo' + (row.low ? '.lo' : ''), {}, `Lãi ${row.margin}%`)),
   ];
 }
 // ------------------------------------------------------------- Ghép góc, chia khoang
@@ -795,7 +795,7 @@ function projectPanel() {
   const c = S.d.customer, i = S.info, inp = (label, k) => h('label.f', {}, h('span', {}, label), h('input', { value: c[k], 'data-f': 'c' + k, onchange: e => { c[k] = e.target.value; commit(); } }));
   const q = i.quote;
   return [head('Khối lượng và giá', q && `Báo giá ${q.code}: ${q.total} đ${q.stale ? ' (chưa khớp bản vẽ)' : ' (khớp bản vẽ)'}`),
-    h('div.tk-total', {}, h('span', {}, 'Tạm tính, chưa thuế'), h('b', {}, i.subtotal + ' đ'), i.margin && h('small.noibo', {}, `Lãi dự kiến ${i.margin}%`), i.lines.length > 0 && h('a', { href: `/thiet-ke/${id}/vat-tu` }, 'Vật tư & cắt ván'), i.lines.length > 0 && h('a', { href: `/thiet-ke/${id}/ban-ve` }, 'Bản vẽ sản xuất')),
+    h('div.tk-total', {}, h('span', {}, 'Giá báo tạm tính, chưa thuế'), h('b', {}, i.subtotal + ' đ'), i.margin && h('small.noibo', {}, `Lãi dự kiến ${i.margin}%`), i.lines.length > 0 && h('a', { href: `/thiet-ke/${id}/vat-tu` }, 'Vật tư & cắt ván'), i.lines.length > 0 && h('a', { href: `/thiet-ke/${id}/ban-ve` }, 'Bản vẽ sản xuất')),
     i.warnings.length ? h('div', {}, h('h4', {}, `Cần xem lại (${i.warnings.length})`), i.warnings.map(w => h('button.tk-warn', { onclick: () => { const t = w.ids[0]; if (t === undefined) return; S.pick(S.d.objects.some(o => o.id === t) ? { type: 'object', id: t } : S.opening(t)[1] ? { type: 'opening', id: t } : S.d.walls.some(w => w.id === t) ? { type: 'free', id: t } : { type: 'room', id: t }); } }, w.text))) : null,
     i.lines.length ? h('div', {}, i.lines.map(l => h('div.tk-lines', {}, h('div', {}, h('b', {}, l.room), h('b', {}, l.sum)), l.rows.map(r => h('button', { type: 'button', disabled: !r.ids.length, onclick: () => S.pick({ type: 'object', id: r.ids[0] }) }, h('span', {}, r.name, r.count > 1 ? ` ×${r.count}` : ''), h('small', {}, `${r.qty} ${r.unit}`), h('span', {}, r.amount), r.notes.map(n => h('small.lo', {}, n))))))) : S.d.rooms.length ? h('p.mute', {}, 'Kéo tủ, kệ, giường từ thư viện vào phòng. Khối lượng và giá sẽ hiện ở đây.') : h('p.mute', {}, 'Bắt đầu bằng cách nhập kích thước phòng trong thư viện bên trái.'),
     h('details', { 'data-k': 'khach' }, h('summary', {}, c.name ? `Khách hàng: ${c.name}` : 'Thông tin khách hàng'), inp('Tên khách', 'name'), inp('Điện thoại', 'phone'), inp('Địa chỉ công trình', 'address')),

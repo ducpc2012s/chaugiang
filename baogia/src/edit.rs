@@ -204,7 +204,8 @@ fn set_item(i: &mut Item, f: &str, v: &str) -> Res {
         "unit" => i.unit = Unit::from_code(v)?,
         "min_qty" => i.min_qty = parse_dec(v, 100)?,
         "price_mode" => i.price_mode = PriceMode::from_code(v)?,
-        "unit_price" => i.unit_price = parse_money(v)?,
+        // Gõ số là giá cố định; để trống là tự tính từ giá vốn và lợi nhuận.
+        "unit_price" => (i.price_mode, i.unit_price) = if v.trim().is_empty() { (PriceMode::Cost, 0) } else { (PriceMode::List, parse_money(v)?) },
         "cost_mode" => i.cost_mode = CostMode::from_code(v)?,
         "manual_cost" => i.manual_cost = parse_money(v)?,
         "profit_pct" => i.profit_pct = if v.trim().is_empty() { None } else { Some(parse_dec(v, 500)?) },
@@ -485,12 +486,7 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
             let n = idx(n, extras.len())?;
             extras.remove(n);
         }
-        ["usesug", id] => {
-            let item = find_item(q, id)?.clone();
-            let price = calc::calc_item(&item, &q.book).suggested.ok_or("Chưa có giá vốn để gợi ý đơn giá")?;
-            let i = find_item(q, id)?;
-            (i.price_mode, i.unit_price) = (PriceMode::List, price);
-        }
+        ["autoprice", id] => set_item(find_item(q, id)?, "unit_price", "")?,
         ["mkdesc", id] => {
             let d = describe(&find_item(q, id)?.spec.clone(), &q.book);
             find_item(q, id)?.desc = d;
@@ -589,7 +585,15 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
                 "group" => p.group = name()?,
                 "desc" => p.desc = text(v, 2_000),
                 "unit" => p.unit = Unit::from_code(v)?,
-                "price" => p.price = parse_money(v)?,
+                // Gõ số là giá cố định; để trống là tự tính từ giá vốn và lợi nhuận.
+                "price" => {
+                    p.price = parse_money(v)?;
+                    p.price_mode = if p.price == 0 { PriceMode::Cost } else { PriceMode::List };
+                }
+                "cost" if p.cost_mode != CostMode::Spec => {
+                    p.manual_cost = parse_money(v)?;
+                    p.cost_mode = if p.manual_cost == 0 { CostMode::None } else { CostMode::Manual };
+                }
                 "min_qty" => p.min_qty = parse_dec(v, 100)?,
                 "elev" => p.elev = parse_int(v, 0, 5_000)?,
                 _ => return Err(unknown(k)),
@@ -633,6 +637,10 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
                 "prod" => l.products.retain(|b| b.id != *id),
                 _ => return Err(unknown(a)),
             }
+        }
+        ["auto", id] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or("Dòng này không còn tồn tại, hãy tải lại trang")?;
+            (p.price_mode, p.price) = (PriceMode::Cost, 0);
         }
         ["bulk", kind, v] => {
             let v = v.trim();

@@ -414,25 +414,42 @@ async fn production_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
 }
 
 #[derive(Deserialize)]
-struct Group {
+pub struct Group {
+    /// Mục đang xem: ván, nẹp, sản phẩm…
     #[serde(default)]
-    nhom: String,
+    pub nhom: String,
+    /// Loại sản phẩm (Tủ bếp, Phòng ngủ…), từ khoá tìm và dòng đang mở để sửa.
+    #[serde(default)]
+    pub loai: String,
+    #[serde(default)]
+    pub q: String,
+    #[serde(default)]
+    pub sel: String,
 }
 
 async fn library_page(State(app): S, Query(g): Query<Group>) -> Res<Html> {
-    Ok(library::library(&app.store().library()?, tab(&g.nhom)))
+    Ok(library::library(&app.store().library()?, tab(&g.nhom), &g))
 }
 
 fn tab(s: &str) -> &str {
-    if ["van", "nep", "phu-kien", "dinh-muc", "kieu-canh", "lien-ket"].contains(&s) { s } else { "san-pham" }
+    if ["van", "nep", "phu-kien", "dinh-muc", "kieu-canh", "loi-nhuan", "lien-ket"].contains(&s) { s } else { "san-pham" }
 }
 
-async fn library_edit(State(app): S, Query(g): Query<Group>, Form(e): Form<Edit>) -> Res<Html> {
+async fn library_edit(State(app): S, Query(mut g): Query<Group>, Form(e): Form<Edit>) -> Res {
     let store = app.store();
     let mut l = store.library()?;
     if e.op == "act" { edit::act_library(&mut l, &e.k)? } else { edit::set_library(&mut l, &e.k, &e.v)? }
     store.save_library(&l)?;
-    Ok(library::library(&l, tab(&g.nhom)))
+    // Sản phẩm mới mở sẵn để điền tên, giá.
+    let new = l.products.last().filter(|_| e.op == "act" && e.k == "add:prod").map(|p| p.id.clone());
+    if let Some(id) = &new {
+        g.sel = id.clone();
+    }
+    let page = library::library(&l, tab(&g.nhom), &g);
+    Ok(match new {
+        Some(id) => ([("x-sel", id)], page).into_response(),
+        None => page.into_response(),
+    })
 }
 
 fn settings_view(app: &App, s: &Settings, peer: SocketAddr) -> Html {

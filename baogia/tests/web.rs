@@ -71,14 +71,14 @@ async fn customer_copies_never_leak_cost() {
     let e = env("leak");
     sample(&e).await;
     let (_, editor) = get(&e.local, "/bao-gia/1?sel=2").await;
-    assert!(editor.contains("Giá thành") && editor.contains("Giá vốn một chiếc"));
+    assert!(editor.contains("Xưởng lãi bao nhiêu") && editor.contains("Giá vốn một chiếc"));
     let (s, page) = get(&e.local, "/bao-gia/1/in").await;
     assert_eq!(s, 200);
     // 3,65×3.000.000 + 3×3.200.000 = 20.550.000; −616.500; +8% của 19.933.500 = 1.594.680
     for v in ["20.550.000", "616.500", "19.933.500", "1.594.680", "21.528.180", "Hai mươi mốt triệu năm trăm hai mươi tám nghìn một trăm tám mươi đồng"] {
         assert!(page.contains(v), "thiếu {v}");
     }
-    for v in ["Giá thành", "giá vốn", "Lãi", "noibo", "2.300.000"] {
+    for v in ["Giá vốn", "giá vốn", "Lợi nhuận", "Lãi", "noibo", "2.300.000"] {
         assert!(!page.contains(v), "bản gửi khách lộ “{v}”");
     }
 }
@@ -140,15 +140,15 @@ async fn price_list_changes_do_not_touch_old_quotes_until_asked() {
     let e = env("price");
     sample(&e).await;
     let q = "/bao-gia/1";
-    let cost = |page: &str| page.split("<dt>Giá thành</dt><dd>").nth(1).unwrap().split('<').next().unwrap().to_string();
+    let cost = |page: &str| page.split("<dt class=\"von\">Giá vốn</dt><dd class=\"von\">").nth(1).unwrap().split('<').next().unwrap().to_string();
     let old = cost(&get(&e.local, q).await.1);
     ok(&e, "/bang-gia", "act", "bulk:board:10", "").await;
     let page = get(&e.local, q).await.1;
     assert_eq!(cost(&page), old);
-    assert!(page.contains("Bảng giá đã thay đổi"));
+    assert!(page.contains("Giá nhập đã thay đổi"));
     let page = ok(&e, q, "act", "refresh", "").await;
     assert_ne!(cost(&page), old);
-    assert!(!page.contains("Bảng giá đã thay đổi"));
+    assert!(!page.contains("Giá nhập đã thay đổi"));
     // không xoá được vật tư đang dùng trong sản phẩm mẫu
     assert_eq!(send(&e, "/bang-gia", "act", "del:board:mdf17t", "").await.0, 422);
 }
@@ -352,7 +352,9 @@ async fn old_databases_are_upgraded() {
     let old = std::fs::read(&file).unwrap();
     let check = async |r: &Router| {
         let (_, page) = get(r, "/bang-gia").await;
-        assert!(page.contains("1.234.000") && page.contains("Đảo bếp") && (page.contains("1450") || page.contains("1.450")));
+        assert!(page.contains("1.234.000") && page.contains("Đảo bếp"));
+        let (_, page) = get(r, "/bang-gia?sel=bep-tren").await;
+        assert!(page.contains("1450") || page.contains("1.450"));
         assert_eq!(get(r, "/thiet-ke").await.0, 200);
     };
     let again = web::router(web::App::new(Store::open(&e.dir).unwrap(), e.dir.clone(), vec![])).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
@@ -469,4 +471,35 @@ async fn shop_drawings() {
     assert!(get(&e.local, "/bang-gia?nhom=lien-ket").await.1.contains("Cách ghép tấm"));
     assert!(call(&e.local, "POST", "/bang-gia?nhom=nep", &[], "op=set&k=edge.pvc1.thick&v=0,5").await.0.status().is_success());
     assert!(get(&e.local, "/bang-gia?nhom=nep").await.1.contains("0,5"));
+}
+
+/// Một ô “Giá báo” duy nhất: gõ số là giá cố định, để trống là tự tính từ giá vốn và lợi nhuận.
+#[tokio::test]
+async fn one_price_box_fixed_or_computed() {
+    let e = env("giabao");
+    let row = |page: &str, id: &str| page.split(&format!("id=\"i{id}\"")).nth(1).unwrap().split("</tr>").next().unwrap().split("id=\"i3\"").next().unwrap().to_string();
+    let lib = "/bang-gia?nhom=san-pham";
+    let page = ok(&e, lib, "set", "prod.bep-duoi.price", "").await;
+    let r = row(&page, "bep-duoi");
+    assert!(r.contains("tự tính") && r.contains("25%"), "{r}");
+    // Lợi nhuận đổi thì giá tự tính đổi, giá cố định đứng yên.
+    ok(&e, "/bang-gia?nhom=loi-nhuan", "set", "rate.profit_pct", "40").await;
+    let r2 = row(&get(&e.local, lib).await.1, "bep-duoi");
+    assert!(r2.contains("40%") && r2 != r, "{r2}");
+    let r = row(&ok(&e, lib, "set", "prod.bep-duoi.price", "3.100.000").await, "bep-duoi");
+    assert!(r.contains("3.100.000") && !r.contains("tự tính"));
+    // Hàng thuê ngoài: nhập thẳng giá vốn một đơn vị; hàng bóc tách thì không cho ghi đè.
+    let r = row(&ok(&e, lib, "set", "prod.mat-da.cost", "2.000.000").await, "mat-da");
+    assert!(r.contains("2.000.000") && r.contains("37,5%"), "{r}");
+    assert_eq!(send(&e, lib, "set", "prod.bep-duoi.cost", "1").await.0, 422);
+    // Trong báo giá cũng vậy.
+    sample(&e).await;
+    let q = "/bao-gia/1";
+    let page = ok(&e, q, "set", "item.2.unit_price", "").await;
+    assert!(row(&page, "2").contains("tự tính"));
+    let page = ok(&e, q, "set", "item.2.unit_price", "2.990.000").await;
+    assert!(row(&page, "2").contains("2.990.000") && !row(&page, "2").contains("tự tính"));
+    // Lọc và tìm.
+    let page = get(&e.local, "/bang-gia?nhom=san-pham&q=l%C3%A0m%20vi%E1%BB%87c").await.1;
+    assert!(page.contains("ibep-duoi") as u8 == 0 && page.contains("Bàn làm việc"));
 }

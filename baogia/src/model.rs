@@ -52,8 +52,8 @@ impl Unit {
 
 choices!(/// Đơn giá bán lấy từ đâu.
 PriceMode {
-    List = "dongia", "Theo đơn giá";
-    Cost = "giavon", "Giá vốn + lợi nhuận";
+    List = "dongia", "Tự nhập";
+    Cost = "giavon", "Tự tính từ giá vốn + lợi nhuận";
 });
 
 choices!(/// Giá vốn của hạng mục lấy từ đâu.
@@ -65,8 +65,8 @@ CostMode {
 
 choices!(/// Cách hiểu "% lợi nhuận".
 ProfitMode {
-    Margin = "giaban", "% trên giá bán — giá bán = giá thành ÷ (1 − %)";
-    Markup = "giathanh", "% trên giá thành — giá bán = giá thành × (1 + %)";
+    Margin = "giaban", "trên giá báo: giá vốn ÷ (1 − %)";
+    Markup = "giathanh", "trên giá vốn: giá vốn × (1 + %)";
 });
 
 choices!(Status {

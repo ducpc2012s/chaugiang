@@ -1,5 +1,6 @@
 //! Khung trang và các ô nhập dùng chung.
 
+use crate::{calc::Cost, money::fmt_money};
 use maud::{DOCTYPE, Html, html};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -140,4 +141,34 @@ pub fn check(k: &str, on: bool, label: &str) -> Html {
 
 pub fn vn_date(d: chrono::NaiveDate) -> String {
     d.format("%d/%m/%Y").to_string()
+}
+
+/// Số nguyên có dấu chấm nghìn; 0 thì để trống.
+pub fn mm(v: i64) -> String {
+    if v == 0 { String::new() } else { fmt_money(v) }
+}
+
+/// Nút che giá vốn và lãi khi ngồi cạnh khách.
+pub fn cost_toggle() -> Html {
+    html! { button data-toggle="an-gia-von" title="Dùng khi ngồi cạnh khách" { span.khi-hien { "Ẩn giá vốn" } span.khi-an { "Hiện giá vốn" } } }
+}
+
+/// Giá vốn → lợi nhuận → giá báo tự tính, cho một đơn vị.
+pub fn flow(cost: i64, profit: rust_decimal::Decimal, auto: i64, unit: &str) -> Html {
+    html! { p.phep { span.von { "Giá vốn " b { (fmt_money(cost)) } } span { "+ lợi nhuận " b { (crate::money::fmt_dec(profit)) "%" } } span.bao { "= giá báo tự tính " b { (fmt_money(auto)) } " đ/" (unit) } } }
+}
+
+/// Giá vốn gộp theo nhóm: vật liệu, phụ kiện, nhân công, chi phí chung.
+pub fn cost_groups(c: &Cost) -> Vec<(&'static str, i64)> {
+    let mut out: Vec<(&'static str, i64)> = Vec::new();
+    for l in &c.lines {
+        match out.iter_mut().find(|g| g.0 == l.group) {
+            Some(g) => g.1 += l.amount,
+            None => out.push((l.group, l.amount)),
+        }
+    }
+    if c.overhead > 0 {
+        out.push(("Chi phí chung", c.overhead));
+    }
+    out
 }

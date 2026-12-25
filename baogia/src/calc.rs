@@ -1601,6 +1601,42 @@ impl ItemCalc {
     pub fn margin(&self) -> Option<Decimal> {
         margin_pct(self.amount, self.cost_total?)
     }
+    /// Giá vốn một đơn vị tính (1 md, 1 m², 1 cái…), để đặt cạnh giá báo.
+    pub fn unit_cost(&self) -> Option<i64> {
+        self.cost_total.filter(|_| !self.qty.is_zero()).map(|c| to_vnd(Decimal::from(c) / self.qty))
+    }
+}
+
+/// Ba con số của một sản phẩm mẫu, cùng tính cho một đơn vị: giá vốn, giá báo tự tính, giá báo đang dùng.
+pub struct UnitPrices {
+    pub cost: Option<i64>,
+    pub auto: Option<i64>,
+    pub price: i64,
+    /// Cách ra giá vốn một chiếc cỡ chuẩn.
+    pub detail: Option<Cost>,
+}
+
+impl UnitPrices {
+    pub fn margin(&self) -> Option<Decimal> {
+        margin_pct(self.price, self.cost?)
+    }
+}
+
+pub fn unit_prices(i: &Item, book: &PriceBook) -> UnitPrices {
+    let (cost, auto, detail) = if i.cost_mode == CostMode::Manual {
+        // Giá vốn nhập tay đã tính theo đơn vị nên không cần kích thước.
+        let c = Some(i.manual_cost).filter(|c| *c > 0);
+        let r = &book.rates;
+        (c, c.map(|c| ceil_to(sell_price(Decimal::from(c), i.profit_pct.unwrap_or(r.profit_pct), r.profit_mode), r.price_round)), None)
+    } else {
+        let c = calc_item(i, book);
+        (c.unit_cost(), c.suggested, c.cost)
+    };
+    let price = match i.price_mode {
+        PriceMode::List => i.unit_price,
+        PriceMode::Cost => auto.unwrap_or(0),
+    };
+    UnitPrices { cost, auto, price, detail }
 }
 
 /// Tỷ suất lãi trên giá bán, %, 1 chữ số lẻ.
@@ -1654,8 +1690,8 @@ pub fn calc_item(i: &Item, book: &PriceBook) -> ItemCalc {
     };
     if unit_price == 0 {
         warnings.push(match i.price_mode {
-            PriceMode::List => "Chưa có đơn giá".into(),
-            PriceMode::Cost => "Chưa có giá vốn nên chưa tính được đơn giá".into(),
+            PriceMode::List => "Chưa có giá báo".into(),
+            PriceMode::Cost => "Chưa có giá vốn nên chưa tính được giá báo".into(),
         });
     }
     let amount = to_vnd(qty * Decimal::from(unit_price));
