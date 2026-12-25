@@ -1,0 +1,600 @@
+//! Trang danh sách và trang soạn báo giá.
+
+use super::ui::*;
+use crate::{calc::*, model::*, money::*, store::Row, style::*};
+use maud::{Html, html};
+use rust_decimal::Decimal;
+
+pub fn list(rows: &[Row], search: &str, status: Option<Status>, trash: bool) -> Html {
+    let sum = |s: Status| rows.iter().filter(|r| r.status == s).fold((0, 0i64), |a, r| (a.0 + 1, a.1 + r.total));
+    let body = html! {
+        div.bar {
+            h1 { @if trash { "Thùng rác" } @else { "Báo giá" } }
+            button.primary data-act="new" { "+ Lập báo giá mới" }
+        }
+        @if !trash && search.is_empty() && status.is_none() && !rows.is_empty() {
+            div.stats {
+                @for s in Status::ALL {
+                    @let (n, t) = sum(*s);
+                    a.stat href={ "/?tt=" (s.code()) } { span { (s.label()) } b { (n) } small { (fmt_money(t)) " đ" } }
+                }
+            }
+        }
+        form.filter method="get" action="/" {
+            input type="search" name="q" value=(search) placeholder="Tìm số báo giá, tên khách, điện thoại, công trình…" aria-label="Tìm báo giá";
+            select name="tt" aria-label="Trạng thái" {
+                option value="" { "Mọi trạng thái" }
+                @for s in Status::ALL { option value=(s.code()) selected[status == Some(*s)] { (s.label()) } }
+                option value="rac" selected[trash] { "Thùng rác" }
+            }
+            button { "Tìm" }
+        }
+        @if rows.is_empty() {
+            div.empty {
+                @if trash { p { "Thùng rác trống." } }
+                @else if !search.is_empty() || status.is_some() { p { "Không có báo giá nào khớp. " a href="/" { "Xem tất cả" } } }
+                @else { p { "Chưa có báo giá nào. Bấm “Lập báo giá mới” để bắt đầu; trước đó nên cập nhật " a href="/bang-gia" { "bảng giá" } " theo giá nhập thực tế của xưởng." } }
+            }
+        } @else {
+            div.scroll { table.rows {
+                thead { tr { th { "Số" } th { "Ngày" } th { "Khách hàng" } th { "Công trình" } th.r { "Tổng cộng (đ)" } th.r.noibo { "Lãi" } th { "Trạng thái" } th {} } }
+                tbody { @for r in rows { tr {
+                    td { a href={ "/bao-gia/" (r.id) } { b { (r.code) } } }
+                    td { (vn_date(r.date)) }
+                    td { @if r.customer.is_empty() { span.mute { "chưa nhập" } } @else { (r.customer) } }
+                    td { (r.project) }
+                    td.r { (fmt_money(r.total)) }
+                    td.r.noibo { @match &r.margin { Some(m) => { (m.replace('.', ",")) "%" } None => span.mute title="Còn hạng mục chưa có giá vốn" { "—" } } }
+                    td { span.tag.(r.status.code()) { (r.status.label()) } }
+                    td.r {
+                        @if trash { button.link data-act={ "restore:" (r.id) } { "Khôi phục" } }
+                        @else { button.link data-act={ "trash:" (r.id) } data-confirm={ "Chuyển báo giá " (r.code) " vào thùng rác?" } { "Xoá" } }
+                    }
+                } } }
+            } }
+        }
+        p.foot { (cost_toggle()) }
+    };
+    page("Danh sách", Tab::Quotes, body)
+}
+
+pub struct Ctx<'a> {
+    pub q: &'a Quote,
+    pub c: &'a QuoteCalc,
+    pub lib: &'a Library,
+    pub set: &'a Settings,
+    pub customers: &'a [Customer],
+    pub open: Option<u32>,
+}
+
+/// Cảnh báo thuế suất ưu đãi hết hạn.
+pub fn vat_notice(q: &Quote, s: &Settings) -> Option<String> {
+    if q.vat != Some(s.vat_reduced) || s.vat_reduced == s.vat_standard {
+        return None;
+    }
+    let (r, std, until) = (fmt_dec(s.vat_reduced), fmt_dec(s.vat_standard), s.vat_reduced_until);
+    if q.date > until {
+        Some(format!("Thuế suất {r}% đã hết hạn ngày {}. Báo giá này nên dùng {std}%.", vn_date(until)))
+    } else if q.valid_until() > until {
+        Some(format!("Báo giá có hiệu lực đến {}, nhưng thuế suất {r}% chỉ áp dụng đến hết {}. Phần xuất hoá đơn sau ngày đó sẽ tính {std}% nếu chính sách không được gia hạn.", vn_date(q.valid_until()), vn_date(until)))
+    } else {
+        None
+    }
+}
+
+pub fn editor(x: &Ctx) -> Html {
+    let (q, c) = (x.q, x.c);
+    let locked = q.status != Status::Draft;
+    let changed = q.book.changed_against(&x.lib.book);
+    let body = html! {
+        div.bar {
+            div.titled {
+                h1 { (q.code()) }
+                (select_bare("status", q.status.code(), "Trạng thái", Status::ALL.iter().map(|s| (s.code(), s.label()))))
+            }
+            div.actions {
+                a.btn.primary href={ "/bao-gia/" (q.id) "/in" } target="_blank" { "Xem & in PDF" }
+                a.btn href={ "/bao-gia/" (q.id) "/excel" } { "Tải Excel" }
+                @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "Mở bản vẽ 3D" } }
+                (cost_toggle())
+                details.menu { summary aria-label="Thao tác khác" { "⋯" } div {
+                    a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
+                    a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { "Bản vẽ sản xuất" }
+                    button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Tạo bản điều chỉnh" }
+                    button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản báo giá" }
+                } }
+            }
+        }
+        @if locked {
+            div.note { "Báo giá đang khoá vì trạng thái là “" (q.status.label()) "”. Chuyển về “Đang soạn” để sửa, hoặc tạo “Bản điều chỉnh” để giữ lại bản đã gửi khách." }
+        }
+        @if let Some(n) = vat_notice(q, x.set) { div.note.warn { (n) } }
+        @if !locked && !changed.is_empty() {
+            div.note.noibo {
+                "Giá nhập đã thay đổi ở " b { (changed.len()) " vật tư" } " so với lúc lập báo giá này (" (changed.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if changed.len() > 3 { "…" } "). "
+                button data-act="refresh" { "Cập nhật giá vốn" }
+            }
+        }
+        fieldset.plain disabled[locked] {
+            div.layout {
+                div.work {
+                    (customer_card(x))
+                    @for (n, s) in q.sections.iter().enumerate() { (section(x, n, s)) }
+                    div.addsec {
+                        span { "Thêm khu vực:" }
+                        @for name in ["Phòng khách", "Phòng bếp", "Phòng ngủ Master", "Phòng ngủ", "Phòng làm việc", "Phòng vệ sinh", "Chi phí khác"] {
+                            button data-act={ "secadd:" (name) } { "+ " (name) }
+                        }
+                    }
+                    (terms_card(q, c))
+                }
+                (summary(x))
+            }
+        }
+    };
+    page(&q.code(), Tab::Quotes, body)
+}
+
+fn customer_card(x: &Ctx) -> Html {
+    let (q, u) = (x.q, &x.q.customer);
+    html! {
+        section.card.grid {
+            (input("customer.name", &u.name, "Khách hàng").class("w2").hint("Tên khách / công ty").list("dskhach").field())
+            (input("customer.phone", &u.phone, "Điện thoại").field())
+            (input("customer.address", &u.address, "Địa chỉ").class("w2").field())
+            (input("project", &q.project, "Công trình").class("w2").hint("VD: Căn hộ 12A08, Vinhomes…").field())
+            (date("date", q.date, "Ngày báo giá"))
+            (input("valid_days", &q.valid_days.to_string(), "Hiệu lực").num().suffix("ngày").field())
+            (input("sales", &q.sales, "Người lập").field())
+            (input("customer.email", &u.email, "Email").class("w2").field())
+            (input("customer.tax_code", &u.tax_code, "Mã số thuế").field())
+            datalist #dskhach { @for c in x.customers { option value=(c.name) { (c.phone) " " (c.address) } } }
+        }
+    }
+}
+
+fn section(x: &Ctx, n: usize, s: &Section) -> Html {
+    let sid = s.id;
+    let mut groups: Vec<&str> = Vec::new();
+    for p in &x.lib.products {
+        if !groups.contains(&p.group.as_str()) {
+            groups.push(&p.group);
+        }
+    }
+    html! {
+        section.card.sec id={ "sec" (sid) } {
+            div.sechead {
+                b.roman { (roman(n + 1)) }
+                (input(&format!("sec.{sid}.name"), &s.name, "Tên khu vực").bare())
+                b.secsum { (fmt_money(x.c.sections[&sid])) " đ" }
+                details.menu { summary aria-label="Thao tác với khu vực" { "⋯" } div {
+                    button data-act={ "secup:" (sid) } { "Chuyển lên" }
+                    button data-act={ "secdown:" (sid) } { "Chuyển xuống" }
+                    button data-act={ "secdup:" (sid) } { "Nhân bản khu vực" }
+                    button.danger data-act={ "secdel:" (sid) } data-confirm={ "Xoá khu vực “" (s.name) "” cùng " (s.items.len()) " hạng mục?" } { "Xoá khu vực" }
+                } }
+            }
+            @if !s.items.is_empty() {
+                div.item.head aria-hidden="true" {
+                    span { "#" } span { "Hạng mục" } span.r { "Dài" } span.r { "Sâu" } span.r { "Cao" } span.r { "SL" } span.r { "Khối lượng" } span.r.von.noibo { "Giá vốn" } span.r.bao { "Giá báo" } span.r { "Thành tiền" } span {}
+                }
+            }
+            @for (n, i) in s.items.iter().enumerate() { (item(x, sid, n, i)) }
+            div.additem {
+                select data-act-select={ "add:" (sid) ":" } aria-label="Thêm hạng mục" id={ "add" (sid) } {
+                    option value="" { "+ Thêm hạng mục…" }
+                    option value="trong" { "Dòng trống (tự nhập)" }
+                    @for g in groups { optgroup label=(g) { @for p in x.lib.products.iter().filter(|p| p.group == g) {
+                        option value=(p.id) { (p.name) @if p.price > 0 { " — " (fmt_money(p.price)) " đ/" (p.unit.short()) } }
+                    } } }
+                }
+            }
+        }
+    }
+}
+
+pub fn roman(mut n: usize) -> String {
+    let mut s = String::new();
+    for (v, r) in [(50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
+        while n >= v {
+            s.push_str(r);
+            n -= v;
+        }
+    }
+    s
+}
+
+fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
+    let c = &x.c.items[&i.id];
+    let id = i.id;
+    let open = x.open == Some(id);
+    let k = |f: &str| format!("item.{id}.{f}");
+    let low = c.margin().is_some_and(|m| m < x.q.book.rates.min_margin_pct);
+    html! {
+        div.item.open[open] id={ "i" (id) } {
+            span.no { (n + 1) }
+            div.what {
+                (input(&k("name"), &i.name, "Tên hạng mục").hint("Tên hạng mục").bare())
+                textarea id=(k("desc")) data-k=(k("desc")) rows="2" aria-label="Quy cách, vật liệu" placeholder="Quy cách, vật liệu (in trên báo giá)" { (i.desc) }
+            }
+            label.c { span.l { "Dài" } (input(&k("w"), &mm(i.w), "Dài (mm)").num().hint("mm").bare()) }
+            label.c { span.l { "Sâu" } (input(&k("d"), &mm(i.d), "Sâu (mm)").num().hint("mm").bare()) }
+            label.c { span.l { "Cao" } (input(&k("h"), &mm(i.h), "Cao (mm)").num().hint("mm").bare()) }
+            label.c { span.l { "SL" } (input(&k("count"), &i.count.to_string(), "Số lượng").num().bare()) }
+            div.c.r { span.l { "Khối lượng" } span { (qty_text(i, c, x.q)) } small { (i.unit.short()) @if i.qty.is_some() { ", đo thẳng" } } }
+            div.c.r.von.noibo { span.l { "Giá vốn" }
+                @match c.unit_cost() { Some(v) => { span { (fmt_money(v)) } @if let Some(m) = c.margin() { small.lo[low] { @if m.is_sign_negative() { "lỗ " (fmt_dec(-m)) } @else { "lãi " (fmt_dec(m)) } "%" } } }, None => span.mute { "—" } }
+            }
+            div.c.r.bao { span.l { "Giá báo" }
+                @let auto = i.price_mode == PriceMode::Cost;
+                (input(&k("unit_price"), &if auto { String::new() } else { mm(c.unit_price) }, "Giá báo một đơn vị").num().hint(&if auto && c.unit_price > 0 { fmt_money(c.unit_price) } else { "nhập giá".into() }).bare())
+                @if auto && c.unit_price > 0 { small.noibo { "tự tính" } }
+            }
+            div.c.r { span.l { "Thành tiền" } b { (fmt_money(c.amount)) } }
+            div.tools {
+                button data-sel=(if open { String::new() } else { id.to_string() }) aria-expanded=(open) title="Cấu tạo, vật liệu, giá vốn" { @if open { "Đóng" } @else { "Chi tiết" } }
+                details.menu { summary aria-label="Thao tác với hạng mục" { "⋯" } div {
+                    button data-act={ "dup:" (id) } { "Nhân bản" }
+                    button data-act={ "up:" (id) } { "Chuyển lên" }
+                    button data-act={ "down:" (id) } { "Chuyển xuống" }
+                    @for s in x.q.sections.iter().filter(|s| s.id != sid) { button data-act={ "move:" (id) ":" (s.id) } { "Chuyển sang " (s.name) } }
+                    button data-act={ "template:" (id) } data-done="Đã lưu vào Bảng giá" { "Lưu thành sản phẩm mẫu" }
+                    button.danger data-act={ "del:" (id) } data-confirm={ "Xoá hạng mục “" (i.name) "”?" } { "Xoá" }
+                } }
+            }
+            @if !c.warnings.is_empty() {
+                ul.warns { @for w in &c.warnings { li.noibo[w.starts_with("Lãi") || w.starts_with("Đang lỗ")] { (w) } } }
+            }
+            @if open { (detail(x, i, c)) }
+        }
+    }
+}
+
+fn qty_text(i: &Item, c: &ItemCalc, q: &Quote) -> String {
+    if i.unit.is_measured() { fmt_fixed(c.qty, q.book.rates.qty_dp) } else { fmt_dec(c.qty) }
+}
+
+fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
+    let (id, s, b) = (i.id, &i.spec, &x.q.book);
+    let ik = |f: &str| format!("item.{id}.{f}");
+    let sk = |f: &str| format!("spec.{id}.{f}");
+    let boards = |none: Option<&'static str>| none.map(|n| ("", n)).into_iter().chain(b.boards.iter().map(|b| (b.id.as_str(), b.name.as_str()))).collect::<Vec<_>>();
+    let edges = || b.edges.iter().map(|b| (b.id.as_str(), b.name.as_str()));
+    let hws = |kind: HwKind| std::iter::once(("", "Không dùng")).chain(b.hardware.iter().filter(move |h| h.kind == kind).map(|h| (h.id.as_str(), h.name.as_str()))).collect::<Vec<_>>();
+    let int = |f: &'static str, v: i64, label: &'static str| input(&sk(f), &if v == 0 { String::new() } else { v.to_string() }, label).num().hint("0").field();
+    let auto = |f: &'static str, v: i64, label: &'static str| input(&sk(f), &if v == 0 { String::new() } else { v.to_string() }, label).num().hint("tự chia").field();
+    html! {
+        div.detail id={ "ct" (id) } {
+            div.col {
+                h3 { "Giá một " (i.unit.short()) }
+                div.gia3.noibo {
+                    div.von { span { "Giá vốn" } @match c.unit_cost() { Some(v) => b { (fmt_money(v)) }, None => b { "chưa có" } } }
+                    div { label for=(ik("profit_pct")) { "+ Lợi nhuận" } span.box { (input(&ik("profit_pct"), &i.profit_pct.map(fmt_dec).unwrap_or_default(), "Lợi nhuận riêng cho hạng mục này").num().hint(&fmt_dec(b.rates.profit_pct)).bare()) i { "%" } } }
+                    div.bao { span { "= Giá báo tự tính" } @match c.suggested { Some(v) => b { (fmt_money(v)) }, None => b { "—" } } }
+                    @if i.price_mode == PriceMode::List {
+                        div { span { "Đang báo khách" } b { (fmt_money(c.unit_price)) } }
+                        @if c.suggested.is_some_and(|s| s != c.unit_price) { button data-act={ "autoprice:" (id) } { "Dùng giá tự tính" } }
+                    } @else { p.mute { "Đang dùng giá tự tính. Muốn đặt giá khác, gõ vào ô Giá báo ở dòng trên." } }
+                }
+                div.grid2 {
+                    (select(&ik("unit"), i.unit.code(), "Đơn vị tính", "", Unit::ALL.iter().map(|u| (u.code(), u.label()))))
+                    @if i.unit.is_measured() { (input(&ik("qty"), &i.qty.map(fmt_dec).unwrap_or_default(), "Khối lượng đo thẳng").num().hint("theo kích thước").suffix(i.unit.short()).field()) }
+                    @if i.unit.is_measured() && i.qty.is_none() { (input(&ik("min_qty"), &fmt_dec(i.min_qty), "Tính tối thiểu mỗi chiếc").num().suffix(i.unit.short()).field()) }
+                }
+                div.noibo {
+                    (select(&ik("cost_mode"), i.cost_mode.code(), "Giá vốn lấy từ", "", CostMode::ALL.iter().map(|u| (u.code(), u.label()))))
+                    @if i.cost_mode == CostMode::Manual { (input(&ik("manual_cost"), &fmt_money(i.manual_cost), "Giá vốn một đơn vị tính").num().suffix(&format!("đ/{}", i.unit.short())).field()) }
+                }
+                @if i.cost_mode == CostMode::Spec { button data-act={ "mkdesc:" (id) } { "Viết quy cách theo cấu tạo" } }
+                @if let Some(cost) = &c.cost { div.noibo { (cost_table(cost, c)) } }
+            }
+            @if i.cost_mode == CostMode::Spec {
+                div.col.wide {
+                    h3 { "Cấu tạo một chiếc" }
+                    div.grid3 {
+                        (select(&sk("shape"), s.shape.code(), "Kiểu", "", Shape::ALL.iter().map(|u| (u.code(), u.label()))))
+                        @if s.is_cabinet() { (select(&sk("carcass"), &s.carcass, "Ván thùng", "", boards(None))) }
+                        @if s.shape != Shape::Free { (select(&sk("front"), &s.front, if s.is_cabinet() { "Ván cánh" } else { "Ván ốp" }, "", boards(s.is_cabinet().then_some("Không cánh (kệ hở)")))) }
+                        @if s.is_cabinet() { (select(&sk("back"), &s.back, "Ván hậu", "", boards(Some("Không có hậu")))) }
+                        @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.is_cabinet() { "Nẹp thùng" } else { "Nẹp dán cạnh" }, "", edges())) }
+                        @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.is_cabinet() { "Nẹp cánh" } else { "Nẹp dán cạnh" }, "", edges())) }
+                    }
+                    @if s.is_cabinet() && !s.front.is_empty() { div.grid3 {
+                        (select(&sk("style"), s.style.code(), "Kiểu cánh", "", DoorStyle::ALL.iter().map(|u| (u.code(), u.label()))))
+                        (select(&sk("pull"), s.pull.code(), "Kiểu tay nắm", "", Pull::ALL.iter().map(|u| (u.code(), u.label()))))
+                        @if s.shape == Shape::Corner { (select(&sk("plan"), s.plan.code(), "Mặt bằng tủ góc", "", CornerPlan::ALL.iter().map(|u| (u.code(), u.label())))) }
+                        @else { (int("recess", s.recess, "Nẹp viền tủ âm tường (0 = đặt nổi)")) }
+                    } }
+                    @if s.shape == Shape::Flat { div.grid3 { (auto("modules", s.modules, "Số tấm theo chiều dài")) } }
+                    @if s.shape == Shape::Corner {
+                        div.grid4 {
+                            (auto("arm", s.arm, "Sâu thân tủ (mm)"))
+                            (int("shelves", s.shelves, "Số đợt"))
+                            (int("end_panels", s.end_panels, "Tấm che hồi"))
+                            (int("plinth", s.plinth, "Chân cao (mm)"))
+                            (auto("upper_h", s.upper_h, "Thùng kịch trần (mm)"))
+                        }
+                        p.mute { "Dài và Sâu là hai cạnh áp tường. Sâu thân tủ tính cả cánh, thường 600 cho tủ dưới và 350 cho tủ treo." }
+                        div.checks { (check(&sk("top_rails"), s.top_rails, "Nóc dùng thanh giằng (có mặt đá)")) }
+                        div.grid4 {
+                            (select(&sk("hinge"), &s.hinge, "Bản lề góc", "", hws(HwKind::Hinge)))
+                            (select(&sk("handle"), &s.handle, "Tay nắm", "", hws(HwKind::Handle)))
+                            (select(&sk("leg"), &s.leg, "Chân tủ", "", hws(HwKind::Leg)))
+                        }
+                    }
+                    @if s.shape == Shape::Box {
+                        div.grid4 {
+                            (int("sliding", s.sliding, "Cánh lùa (0 = cánh mở)"))
+                            @if s.slides() {
+                                (select(&sk("slider"), &s.slider, "Bộ cánh lùa", "", hws(HwKind::Slider)))
+                                (select(&sk("track"), &s.track, "Ray cánh lùa", "", hws(HwKind::Track)))
+                            }
+                        }
+                        @let custom = !s.cabins.is_empty() && !s.slides();
+                        @if custom {
+                            p.mute { "Tủ chia khoang riêng, sửa ở mặt đứng trong Thiết kế 3D. Khoang không ghi số thì chia đều phần còn lại." }
+                            ol.cabins { @for c in &s.cabins { li { (cabin_text(c)) } } }
+                            button data-act={ "cabreset:" (id) } data-confirm="Bỏ cách chia khoang riêng, quay về khai theo số khoang?" { "Bỏ chia khoang riêng" }
+                        }
+                        @for (e, side) in s.ends.iter().zip(["trái", "phải"]) { @if e.lead() > 0 {
+                            p.mute { "Đầu " (side) ": " @if e.blind > 0 { "góc khuất " (mm(e.blind)) " mm, " } "nẹp bù " (mm(e.filler)) " mm" }
+                        } }
+                        div.grid4 {
+                            @if custom {} @else {
+                                (auto("modules", s.modules, "Số khoang"))
+                                (int("drawer_modules", s.drawer_modules, "Khoang ngăn kéo"))
+                                (int("drawers_per_module", s.drawers_per_module, "Ngăn kéo / khoang"))
+                                (int("open_modules", s.open_modules, "Khoang hở"))
+                                (auto("doors_per_module", s.doors_per_module, "Cánh / khoang"))
+                                (int("shelves", s.shelves, "Đợt / khoang"))
+                                (int("inner_drawers", s.inner_drawers, "Ngăn kéo âm"))
+                            }
+                            (int("end_panels", s.end_panels, "Tấm che hồi"))
+                            (int("plinth", s.plinth, "Chân cao (mm)"))
+                            (auto("upper_h", s.upper_h, "Thùng kịch trần (mm)"))
+                        }
+                        div.checks {
+                            (check(&sk("top_rails"), s.top_rails, "Nóc dùng thanh giằng (có mặt đá)"))
+                            (check(&sk("band_all"), s.band_all, "Dán cạnh 4 mặt cả thùng"))
+                        }
+                        div.grid4 {
+                            (select(&sk("hinge"), &s.hinge, "Bản lề", "", hws(HwKind::Hinge)))
+                            (select(&sk("slide"), &s.slide, "Ray ngăn kéo", "", hws(HwKind::Slide)))
+                            (select(&sk("handle"), &s.handle, "Tay nắm", "", hws(HwKind::Handle)))
+                            (select(&sk("leg"), &s.leg, "Chân tủ", "", hws(HwKind::Leg)))
+                        }
+                    }
+                    h4 { @if s.shape == Shape::Free { "Chi tiết ván" } @else { "Chi tiết ván thêm" } }
+                    @if !s.parts.is_empty() {
+                        div.scroll { table.parts {
+                            thead { tr { th { "Tên" } th { "Ván" } th.r { "Dài (vân)" } th.r { "Rộng" } th.r { "SL" } th.r { "Dán cạnh dài" } th.r { "Dán cạnh ngắn" } th {} } }
+                            tbody { @for (n, p) in s.parts.iter().enumerate() {
+                                @let pk = |f: &str| format!("part.{id}.{n}.{f}");
+                                tr {
+                                    td { (input(&pk("name"), &p.name, "Tên chi tiết").bare()) }
+                                    td { (select_bare(&pk("board"), &p.board, "Ván", boards(None))) }
+                                    td { (input(&pk("l"), &mm(p.l), "Dài theo vân").num().bare()) }
+                                    td { (input(&pk("w"), &mm(p.w), "Rộng").num().bare()) }
+                                    td { (input(&pk("qty"), &p.qty.to_string(), "Số lượng").num().bare()) }
+                                    td { (input(&pk("edge_l"), &p.edge_l.to_string(), "Số cạnh dài dán nẹp (0–2)").num().bare()) }
+                                    td { (input(&pk("edge_w"), &p.edge_w.to_string(), "Số cạnh ngắn dán nẹp (0–2)").num().bare()) }
+                                    td { button.link data-act={ "partdel:" (id) ":" (n) } aria-label="Xoá chi tiết" { "✕" } }
+                                }
+                            } }
+                        } }
+                    }
+                    button data-act={ "partadd:" (id) } { "+ Thêm chi tiết ván" }
+                    h4 { "Phụ kiện thêm" }
+                    div.extras {
+                        @for (n, e) in s.extras.iter().enumerate() {
+                            div.extra {
+                                span { (b.hw(&e.hw).map_or("⚠ không còn trong bảng giá", |h| h.name.as_str())) }
+                                (input(&format!("hw.{id}.{n}"), &e.qty.to_string(), "Số lượng phụ kiện").num().bare())
+                                small { (b.hw(&e.hw).map_or("", |h| h.unit.as_str())) }
+                                button.link data-act={ "hwdel:" (id) ":" (n) } aria-label="Xoá phụ kiện" { "✕" }
+                            }
+                        }
+                        select data-act-select={ "hwadd:" (id) ":" } aria-label="Thêm phụ kiện" id={ "hwadd" (id) } {
+                            option value="" { "+ Thêm phụ kiện…" }
+                            @for h in &b.hardware { option value=(h.id) { (h.name) " — " (fmt_money(h.price)) "/" (h.unit) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tóm tắt một khoang cho trang báo giá.
+fn cabin_text(c: &crate::cabin::Cabin) -> String {
+    let zones = |z: &[crate::cabin::Zone]| z.iter().map(|z| {
+        let size = if z.h > 0 { format!(" cao {}", mm(z.h)) } else { String::new() };
+        format!("{}{}{size}", if z.n > 1 { format!("{} ", z.n) } else { String::new() }, z.kind.label())
+    }).collect::<Vec<_>>().join(", ");
+    let body = if c.void { "khoang trống chờ thiết bị".into() } else { zones(&c.zones) };
+    let up = if c.up.is_empty() { String::new() } else { format!("; tầng kịch trần: {}", zones(&c.up)) };
+    format!("{}{body}{up}", if c.w > 0 { format!("{} mm: ", mm(c.w)) } else { String::new() })
+}
+
+fn cost_table(cost: &Cost, c: &ItemCalc) -> Html {
+    html! {
+        h3 { "Giá vốn một chiếc" }
+        div.khoan-von {
+            @for (g, sum) in cost_groups(cost) {
+                @if cost.lines.iter().any(|l| l.group == g) { details {
+                    summary { span { (g) } b { (fmt_money(sum)) } }
+                    table.cost { @for l in cost.lines.iter().filter(|l| l.group == g) { tr { td { (l.label) small { (l.detail) } } td.r { (fmt_money(l.amount)) } } } }
+                } } @else { p { span { (g) } b { (fmt_money(sum)) } } }
+            }
+            p.von { span { "Giá vốn" } b { (fmt_money(cost.total)) } }
+        }
+        @if let Some(x) = &c.exploded {
+            details {
+                summary { "Danh sách chi tiết (" (x.parts.iter().map(|p| p.qty).sum::<i64>()) " tấm)" }
+                table.cost { @for p in &x.parts { tr { td { (p.name) } td.r { (p.l) " × " (p.w) } td.r { "×" (p.qty) } } } }
+            }
+        }
+    }
+}
+
+fn summary(x: &Ctx) -> Html {
+    let (q, c, r) = (x.q, x.c, &x.q.book.rates);
+    let disc = match q.discount {
+        Discount::Percent(p) if p.is_zero() => String::new(),
+        Discount::Percent(p) => format!("{}%", fmt_dec(p)),
+        Discount::Amount(0) => String::new(),
+        Discount::Amount(a) => fmt_money(a),
+    };
+    let cur = q.vat.map_or("khong".into(), |v| v.normalize().to_string());
+    let mut rates: Vec<Decimal> = vec![x.set.vat_reduced, x.set.vat_standard, Decimal::ZERO];
+    rates.extend(q.vat);
+    rates.sort();
+    rates.dedup();
+    let vats: Vec<(String, String)> = std::iter::once(("khong".to_string(), "Chưa gồm VAT".to_string()))
+        .chain(rates.iter().map(|v| (v.normalize().to_string(), format!("VAT {}%", fmt_dec(*v)))))
+        .collect();
+    let low = c.margin().is_some_and(|m| m < r.min_margin_pct);
+    html! {
+        aside.sum {
+            section.card {
+                h2 { "Tổng hợp" }
+                dl {
+                    dt { "Cộng hạng mục" } dd { (fmt_money(c.subtotal)) }
+                    dt { label for="discount" { "Giảm giá" } } dd { (input("discount", &disc, "Giảm giá").num().hint("5% hoặc 2.000.000").bare()) }
+                    @if c.discount > 0 { dt {} dd { "−" (fmt_money(c.discount)) } dt { "Sau giảm giá" } dd { (fmt_money(c.before_vat)) } }
+                    dt { (select_bare("vat", &cur, "Thuế GTGT", vats.iter().map(|(a, b)| (a.as_str(), b.as_str())))) } dd { @if q.vat.is_some() { (fmt_money(c.vat)) } @else { "—" } }
+                }
+                div.total { span { "Tổng cộng" } b { (fmt_money(c.total)) " đ" } }
+                p.words { (money_in_words(c.total)) }
+            }
+            section.card.noibo {
+                h2 { "Xưởng lãi bao nhiêu" }
+                dl {
+                    dt { "Giá báo (chưa thuế)" } dd { (fmt_money(c.before_vat)) }
+                    dt.von { "Giá vốn" } dd.von { "−" (fmt_money(c.cost)) }
+                }
+                @if let (Some(p), Some(m)) = (c.profit(), c.margin()) {
+                    div.total.lo[low] { span { "Lãi " (fmt_dec(m)) "%" } b { (fmt_money(p)) " đ" } }
+                }
+                p.mute { "Khách không thấy phần này trên bản in và Excel." }
+                @if c.without_cost > 0 { p.lo { (c.without_cost) " hạng mục chưa có giá vốn nên chưa kết luận được lãi." } }
+                details {
+                    summary { "Thiết lập riêng cho báo giá này" }
+                    details { summary { "Lợi nhuận" } (profit_form(r)) }
+                    details { summary { "Nhân công & hao hụt" } (cost_form(r)) }
+                    details { summary { "Kiểu cánh & phay" } (craft_form(&q.book.craft)) }
+                    details { summary { "Liên kết & khoan" } (join_form(&q.book.join)) }
+                }
+            }
+        }
+    }
+}
+
+/// Từ giá vốn ra giá báo.
+pub fn profit_form(r: &Rates) -> Html {
+    let p = |k: &'static str, v: Decimal, l: &'static str| input(&format!("rate.{k}"), &fmt_dec(v), l).num().suffix("%").field();
+    let sample = ceil_to(sell_price(Decimal::from(1_000_000), r.profit_pct, r.profit_mode), r.price_round);
+    html! {
+        div.rates {
+            (p("profit_pct", r.profit_pct, "Lợi nhuận muốn có"))
+            (select("rate.profit_mode", r.profit_mode.code(), "Tính phần trăm", "", ProfitMode::ALL.iter().map(|u| (u.code(), u.label()))))
+            (p("min_margin_pct", r.min_margin_pct, "Báo đỏ khi lãi dưới"))
+            (input("rate.price_round", &fmt_money(r.price_round), "Làm tròn giá báo lên").num().suffix("đ").field())
+            (select("rate.qty_dp", &r.qty_dp.to_string(), "Số lẻ khối lượng", "", [("2", "2 số lẻ (3,60)"), ("3", "3 số lẻ (3,600)")]))
+        }
+        p.mute { "Ví dụ với mức này:" } (flow(1_000_000, r.profit_pct, sample, "cái"))
+    }
+}
+
+/// Các khoản giá vốn ngoài vật tư.
+pub fn cost_form(r: &Rates) -> Html {
+    let p = |k: &'static str, v: Decimal, l: &'static str| input(&format!("rate.{k}"), &fmt_dec(v), l).num().suffix("%").field();
+    let m = |k: &'static str, v: i64, l: &'static str, u: &'static str| input(&format!("rate.{k}"), &fmt_money(v), l).num().suffix(u).field();
+    html! {
+        h3 { "Nhân công" }
+        div.rates {
+            (m("labor_per_m2", r.labor_per_m2, "Cắt, khoan, lắp ráp", "đ/m²"))
+            (m("edging_per_m", r.edging_per_m, "Dán cạnh", "đ/m"))
+            (m("install_per_m2", r.install_per_m2, "Lắp đặt tại công trình", "đ/m²"))
+        }
+        h3 { "Hao hụt" }
+        div.rates {
+            (p("waste_pct", r.waste_pct, "Ván"))
+            (p("edge_waste_pct", r.edge_waste_pct, "Nẹp"))
+        }
+        h3 { "Chi phí khác" }
+        div.rates {
+            (m("aux_per_m2", r.aux_per_m2, "Vật tư phụ (keo, vít)", "đ/m²"))
+            (p("overhead_pct", r.overhead_pct, "Chi phí chung (xưởng, quản lý)"))
+        }
+        h3 { "Xếp tấm khi cắt" }
+        div.rates {
+            (m("kerf", r.kerf, "Mạch cưa", "mm"))
+            (m("trim", r.trim, "Xén mép tấm", "mm"))
+        }
+    }
+}
+
+pub fn craft_form(c: &Craft) -> Html {
+    html! {
+        div.rates {
+            (input("craft.cnc", &fmt_money(c.cnc_per_m), "Phay khoét, bo cong CNC").num().suffix("đ/m").field())
+            @for s in DoorStyle::ALL.iter().filter(|s| **s != DoorStyle::Flat) { (input(&format!("craft.{}", s.code()), &fmt_money(c.door(*s)), s.label()).num().suffix("đ/m²").field()) }
+        }
+        p.mute { "Phụ thu tính trên diện tích cánh, đã gồm phay và hoàn thiện lại bề mặt; chưa gồm kính, gương, mây, tay nắm." }
+    }
+}
+
+pub fn join_form(j: &Joinery) -> Html {
+    let n = |k: &'static str, v: i64, l: &'static str| input(&format!("join.{k}"), &v.to_string(), l).num().suffix("mm").field();
+    let t = |k: &'static str, v: i64, l: &'static str| input(&format!("join.{k}"), &fmt_dec(Decimal::new(v, 1)), l).num().suffix("mm").field();
+    html! {
+        div.rates {
+            (select("join.kind", j.kind.code(), "Cách ghép tấm", "", JoinKind::ALL.iter().map(|k| (k.code(), k.label()))))
+            (select("join.back", j.back.code(), "Hậu tủ", "", BackMode::ALL.iter().map(|k| (k.code(), k.label()))))
+            @if j.kind == JoinKind::Cam { (n("cam_b", j.cam_b, "Tâm ốc cam cách cạnh")) }
+            (n("margin", j.margin, "Liên kết đầu cách mép"))
+            (n("pitch", j.pitch, "Khoảng cách tối đa"))
+            @if j.back == BackMode::Groove { (n("groove_in", j.groove_in, "Rãnh cách lưng tủ")) (n("groove_d", j.groove_d, "Rãnh sâu")) }
+            (t("cup", j.cup, "Tâm chén bản lề cách cạnh cánh"))
+            (select("join.cup_screws", j.cup_screws.code(), "Lỗ vít chén bản lề", "", CupScrews::ALL.iter().map(|k| (k.code(), k.label()))))
+            (t("pilot", j.pilot, "Lỗ mồi đế bản lề, ray: Φ"))
+            (n("pilot_d", j.pilot_d, "Lỗ mồi sâu"))
+            (input("join.shelf_adj", &j.shelf_adj.to_string(), "Nấc chỉnh đợt mỗi phía").num().suffix("× 32 mm").field())
+            (n("handle_cc", j.handle_cc, "Hai lỗ tay nắm cách nhau (0 = không khoan)"))
+            (t("premill", j.premill, "Máy dán cạnh phay bớt mỗi cạnh"))
+        }
+        (check("join.count", j.count, "Tính ốc, chốt, vít thật vào giá vốn"))
+        p.mute { @if j.count { "Đang cộng số ốc, chốt đếm từ bản vẽ vào giá vốn. “Vật tư phụ” chỉ nên còn keo, vít vặt, silicon." }
+            @else { "Đang tắt: ốc, chốt nằm chung trong “Vật tư phụ”. Khi bật, hãy giảm định mức “Vật tư phụ” để không tính hai lần." } }
+    }
+}
+
+pub fn payments_form(list: &[Payment], amounts: Option<&[i64]>) -> Html {
+    let sum: Decimal = list.iter().map(|p| p.pct).sum();
+    html! {
+        div.pays {
+            @for (n, p) in list.iter().enumerate() {
+                div.pay {
+                    b { "Đợt " (n + 1) }
+                    (input(&format!("pay.{n}.label"), &p.label, "Nội dung đợt").bare())
+                    span.box { (input(&format!("pay.{n}.pct"), &fmt_dec(p.pct), "Tỷ lệ").num().bare()) i { "%" } }
+                    @if let Some(a) = amounts { span.r { (fmt_money(a[n])) } }
+                    button.link data-act={ "paydel:" (n) } aria-label="Xoá đợt" { "✕" }
+                }
+            }
+            button data-act="payadd" { "+ Thêm đợt" }
+            @if !list.is_empty() && sum != Decimal::ONE_HUNDRED { p.lo { "Tổng các đợt đang là " (fmt_dec(sum)) "%, cần đúng 100%." } }
+        }
+    }
+}
+
+fn terms_card(q: &Quote, c: &QuoteCalc) -> Html {
+    html! {
+        section.card {
+            h2 { "Thanh toán và điều khoản" }
+            (payments_form(&q.payments, Some(&c.payments)))
+            (area("terms", &q.terms, "Điều khoản, ghi chú (mỗi dòng một ý)", 5, ""))
+        }
+    }
+}

@@ -1,0 +1,306 @@
+//! Tab thiết kế 3D: danh sách, khung trang vẽ và dữ liệu cho giao diện.
+
+use super::{App, Edit, Err, Res, S, XLSX, download, drawings, goto, production, ui::*};
+use crate::{calc::calc_quote, design::*, form::CutKind, model::*, money::fmt_money, production::plan, scene, store::{DesignRow, Store}, style::{DoorStyle, Pull, Rack}};
+use axum::{
+    Form, Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+};
+use maud::{Html, html};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize, Default)]
+pub struct Filter {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    tt: String,
+}
+
+fn list_view(app: &App, f: &Filter) -> Res<Html> {
+    let trash = f.tt == "rac";
+    Ok(list(&app.store().designs(&f.q, trash)?, &f.q, trash))
+}
+
+pub async fn index(State(app): S, Query(f): Query<Filter>) -> Res<Html> {
+    list_view(&app, &f)
+}
+
+pub async fn index_act(State(app): S, Query(f): Query<Filter>, Form(e): Form<Edit>) -> Res {
+    let id = |s: &str| s.parse::<i64>().map_err(|_| Err::NotFound);
+    match e.k.split(':').collect::<Vec<_>>().as_slice() {
+        ["new"] => {
+            let d = Design { name: format!("Thiết kế {}", vn_date(crate::store::today())), ..Design::default() };
+            return Ok(goto(format!("/thiet-ke/{}", app.store().add_design(&d)?)));
+        }
+        ["sample"] => {
+            let s = app.store();
+            let d = sample(&s.library()?);
+            return Ok(goto(format!("/thiet-ke/{}", s.add_design(&d)?)));
+        }
+        ["copy", i] => {
+            let s = app.store();
+            let d = load(&s, id(i)?)?.0;
+            return Ok(goto(format!("/thiet-ke/{}", s.add_design(&Design { name: format!("{} (bản sao)", d.name), ..d })?)));
+        }
+        ["trash", i] => app.store().delete_design(id(i)?, true)?,
+        ["restore", i] => app.store().delete_design(id(i)?, false)?,
+        _ => return Err(Err::User("Lệnh không xác định".into())),
+    }
+    Ok(list_view(&app, &f)?.into_response())
+}
+
+fn load(s: &Store, id: i64) -> Res<(Design, i64)> {
+    s.design(id)?.ok_or(Err::NotFound)
+}
+
+fn list(rows: &[DesignRow], search: &str, trash: bool) -> Html {
+    let body = html! {
+        div.bar {
+            h1 { @if trash { "Thùng rác" } @else { "Thiết kế 3D" } }
+            div.actions {
+                button data-act="sample" { "Mở căn hộ mẫu" }
+                button.primary data-act="new" { "+ Thiết kế mới" }
+            }
+        }
+        form.filter method="get" action="/thiet-ke" {
+            input type="search" name="q" value=(search) placeholder="Tìm tên công trình, khách hàng, điện thoại…" aria-label="Tìm thiết kế";
+            select name="tt" aria-label="Loại" { option value="" { "Đang dùng" } option value="rac" selected[trash] { "Thùng rác" } }
+            button { "Tìm" }
+        }
+        @if rows.is_empty() {
+            div.empty {
+                @if trash { p { "Thùng rác trống." } }
+                @else if !search.is_empty() { p { "Không có thiết kế nào khớp. " a href="/thiet-ke" { "Xem tất cả" } } }
+                @else {
+                    p { "Dựng lại căn hộ từ số đo khảo sát, kéo thả nội thất, rồi tạo báo giá và bảng cắt ván từ chính bản vẽ." }
+                    p { "Lần đầu dùng, nên mở căn hộ mẫu để xem thử." }
+                }
+            }
+        } @else {
+            div.scroll { table.rows {
+                thead { tr { th { "Công trình" } th { "Khách hàng" } th.r { "Số phòng" } th.r { "Số đồ vật" } th { "Sửa lần cuối" } th {} } }
+                tbody { @for r in rows { tr {
+                    td { a href={ "/thiet-ke/" (r.id) } { b { @if r.name.is_empty() { "Chưa đặt tên" } @else { (r.name) } } } }
+                    td { (r.customer) } td.r { (r.rooms) } td.r { (r.objects) } td { (r.updated) }
+                    td.r {
+                        @if trash { button.link data-act={ "restore:" (r.id) } { "Khôi phục" } }
+                        @else {
+                            button.link data-act={ "copy:" (r.id) } { "Nhân bản" }
+                            button.link data-act={ "trash:" (r.id) } data-confirm={ "Chuyển thiết kế “" (r.name) "” vào thùng rác?" } { "Xoá" }
+                        }
+                    }
+                } } }
+            } }
+        }
+    };
+    page("Thiết kế 3D", Tab::Design, body)
+}
+
+/// Khung trang vẽ; nội dung do `design.js` dựng từ dữ liệu ở `/du-lieu`.
+pub async fn editor(State(app): S, Path(id): Path<i64>) -> Res<Html> {
+    let (d, _) = load(&app.store(), id)?;
+    let title = if d.name.is_empty() { "Thiết kế 3D" } else { d.name.as_str() };
+    Ok(page_with(title, Tab::Design, html! { div #tk data-id=(id) { p.mute.dang { "Đang mở bản vẽ…" } } }, Some("/static/design.js")))
+}
+
+/// Hình khối và danh sách tấm ván (để chọn, khoét) của một vật.
+fn geometry(lib: &Library, r: &Shape3) -> (Vec<scene::Prim>, Vec<scene::Piece>) {
+    let size = (r.w.clamp(1, 30_000), r.d.clamp(0, 30_000), r.h.clamp(1, 30_000));
+    match (&r.spec, r.kind.as_str()) {
+        (Some(s), PRODUCT) if crate::edit::check_spec(s).is_ok() => {
+            let x = if r.by_spec { crate::calc::explode(s, size.0, size.1, size.2, &lib.book) } else { Default::default() };
+            (scene::shapes(&x, s, size, r.stone, r.by_spec, &lib.book), scene::pieces(&x, &lib.book))
+        }
+        (_, PRODUCT) => (scene::product(&Spec::default(), size, r.stone, false, &lib.book), vec![]),
+        (_, k) => (scene::decor_prims(k, size), vec![]),
+    }
+}
+
+/// Các khoang của tủ, để vẽ mặt đứng và chỉnh tay. Tủ góc, tủ cánh lùa và đồ khác không chia khoang được.
+fn cabins(lib: &Library, r: &Shape3) -> Option<Value> {
+    let s = r.spec.as_ref().filter(|s| r.kind == PRODUCT && r.by_spec && s.shape == Shape::Box && !s.slides() && crate::edit::check_spec(s).is_ok())?;
+    let mut v = json!(crate::cabin::layout(s, r.w.clamp(1, 30_000), r.h.clamp(1, 30_000)));
+    v["t"] = json!(lib.book.board(&s.carcass).map_or(17, |b| b.thickness));
+    Some(v)
+}
+
+/// Thẻ sản phẩm cho thư viện 3D.
+fn card(p: &Product, lib: &Library) -> Value {
+    let by_spec = p.cost_mode == CostMode::Spec;
+    let prims = scene::product(&p.spec, (p.w, p.d, p.h), p.spec.top_rails, by_spec, &lib.book);
+    json!({ "product": p, "price": match crate::calc::unit_prices(&crate::edit::item_from(p, 0), &lib.book).price { 0 => "chưa có giá".into(), v => format!("{} đ/{}", fmt_money(v), p.unit.short()) }, "prims": prims, "wood": lib.book.board(&p.spec.front).is_none_or(|b| b.grain) })
+}
+
+/// Lưu một tủ đã chỉnh thành mẫu trong bảng giá để dùng lại. Trùng tên thì ghi đè mẫu cũ của xưởng.
+pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> {
+    o.name = o.name.trim().chars().take(200).collect();
+    if o.name.is_empty() {
+        return Err(Err::User("Hãy đặt tên cho mẫu tủ".into()));
+    }
+    if let Some(s) = &o.spec {
+        crate::edit::check_spec(s)?;
+    }
+    if o.kind != PRODUCT || ![o.w, o.d, o.h].iter().all(|v| (1..=30_000).contains(v)) || !(0..=30_000).contains(&o.z) {
+        return Err(Err::User("Kích thước tủ chưa hợp lệ".into()));
+    }
+    let s = app.store();
+    let mut lib = s.library()?;
+    let i = item_of(&o, &lib).ok_or(Err::NotFound)?;
+    let desc = crate::edit::describe(&i.spec, &lib.book);
+    let p = crate::edit::keep_product(&mut lib, Item { desc, ..i }, "Mẫu của xưởng", o.z)?;
+    s.save_library(&lib)?;
+    Ok(Json(card(&p, &lib)))
+}
+
+/// Dữ liệu mở trang: bản vẽ, thư viện, màu sắc, vật tư chọn được.
+pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
+    let s = app.store();
+    let (d, rev) = load(&s, id)?;
+    let (lib, set) = (s.library()?, s.settings()?);
+    let products: Vec<Value> = lib.products.iter()
+        .filter(|p| p.w > 0 && p.h > 0 && p.id != STONE)
+        .map(|p| card(p, &lib))
+        .collect();
+    let decor: Vec<Value> = scene::DECOR.iter().map(|e| json!({ "item": e, "prims": scene::decor_prims(e.kind, (e.size[0], e.size[1], e.size[2])) })).collect();
+    let named = |v: Vec<(&str, &str)>| -> Vec<Value> { v.into_iter().map(|(id, name)| json!([id, name])).collect() };
+    let hw = |k: HwKind| named(lib.book.hardware.iter().filter(|h| h.kind == k).map(|h| (h.id.as_str(), h.name.as_str())).collect());
+    Ok(Json(json!({
+        "design": d, "rev": rev, "info": full_info(&s, &d, &lib, &set)?,
+        "products": products, "decor": decor, "finishes": scene::FINISHES, "floors": scene::FLOORS,
+        "boards": named(lib.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
+        "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        "edges": named(lib.book.edges.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
+        "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
+        "thick": lib.book.boards.iter().map(|b| (b.id.clone(), json!(b.thickness))).collect::<serde_json::Map<_, _>>(),
+        "styles": DoorStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "pulls": Pull::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
+        "racks": Rack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "cuts": CutKind::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
+        "milled": DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>(),
+        "cornerHinge": crate::edit::CORNER_HINGE,
+        "company": set.company.name,
+    })))
+}
+
+/// Số liệu của thiết kế kèm tình trạng báo giá đi cùng.
+fn full_info(s: &Store, d: &Design, lib: &Library, set: &Settings) -> Res<Value> {
+    let mut v = info(d, lib, set);
+    v["quote"] = match s.quote_of_design(d.id)? {
+        None => Value::Null,
+        Some(q) => {
+            let mut next = q.clone();
+            let stale = apply(d, lib, &mut next).map_or(true, |c| c.any());
+            json!({ "id": q.id, "code": q.code(), "total": fmt_money(calc_quote(&q).total), "locked": q.status != Status::Draft, "status": q.status.label(), "stale": stale })
+        }
+    };
+    Ok(v)
+}
+
+#[derive(Deserialize)]
+pub struct Save {
+    rev: i64,
+    design: Design,
+}
+
+pub async fn save(State(app): S, Path(id): Path<i64>, Json(b): Json<Save>) -> Res {
+    let s = app.store();
+    let (old, rev) = load(&s, id)?;
+    if rev != b.rev {
+        return Ok((StatusCode::CONFLICT, "Thiết kế này vừa được sửa ở máy hoặc cửa sổ khác. Tải lại trang để xem bản mới nhất.").into_response());
+    }
+    let mut d = Design { id, ..b.design };
+    crate::design::check(&mut d)?;
+    let rev = if d == old { rev } else { s.put_design(&d)? };
+    let (lib, set) = (s.library()?, s.settings()?);
+    Ok(Json(json!({ "rev": rev, "info": full_info(&s, &d, &lib, &set)? })).into_response())
+}
+
+/// Yêu cầu dựng hình một vật.
+#[derive(Deserialize)]
+pub struct Shape3 {
+    key: String,
+    kind: String,
+    w: i64,
+    d: i64,
+    h: i64,
+    #[serde(default)]
+    stone: bool,
+    #[serde(default)]
+    by_spec: bool,
+    #[serde(default)]
+    spec: Option<Spec>,
+}
+
+pub async fn shapes(State(app): S, Json(list): Json<Vec<Shape3>>) -> Res<Json<Value>> {
+    let lib = app.store().library()?;
+    let out: serde_json::Map<String, Value> = list.iter().take(500).map(|r| {
+        let (prims, panels) = geometry(&lib, r);
+        (r.key.clone(), json!({ "prims": prims, "panels": panels, "lay": cabins(&lib, r) }))
+    }).collect();
+    Ok(Json(Value::Object(out)))
+}
+
+pub async fn close_survey(Json(steps): Json<Vec<Step>>) -> Res<Json<Closed>> {
+    Ok(Json(close(&steps)?))
+}
+
+/// Tạo báo giá từ thiết kế, hoặc cập nhật báo giá đã có. Báo giá đã khoá thì mở bản điều chỉnh.
+pub async fn to_quote(State(app): S, Path(id): Path<i64>) -> Res {
+    let s = app.store();
+    let (d, _) = load(&s, id)?;
+    let lib = s.library()?;
+    if items(&d, &lib).is_empty() {
+        return Err(Err::User("Chưa có sản phẩm nào để báo giá. Hãy đặt tủ, kệ, giường… vào phòng trước.".into()));
+    }
+    let mut q = match s.quote_of_design(id)? {
+        Some(q) if q.status == Status::Draft => q,
+        Some(q) => {
+            let new = s.revise(&q)?;
+            s.load(new)?.ok_or(Err::NotFound)?
+        }
+        None => {
+            let new = s.create()?;
+            Quote { design: Some(id), ..s.load(new)?.ok_or(Err::NotFound)? }
+        }
+    };
+    apply(&d, &lib, &mut q)?;
+    s.save(&q)?;
+    Ok(goto(format!("/bao-gia/{}", q.id)))
+}
+
+/// Dự trù vật tư và sơ đồ cắt ván tính thẳng từ bản vẽ, không cần tạo báo giá.
+async fn design_plan(app: &App, id: i64) -> Res<(Quote, crate::production::Production)> {
+    let (d, lib, set) = {
+        let s = app.store();
+        (load(&s, id)?.0, s.library()?, s.settings()?)
+    };
+    tokio::task::spawn_blocking(move || {
+        let q = preview(&d, &lib, &set);
+        let p = plan(&q, &calc_quote(&q));
+        (q, p)
+    })
+    .await
+    .map_err(|e| Err::Internal(e.into()))
+}
+
+pub async fn materials(State(app): S, Path(id): Path<i64>) -> Res<Html> {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(production::page_of(&q, &p))
+}
+
+pub async fn drawings_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(drawings::page_of(&q, &p, &only))
+}
+
+pub async fn labels_page(State(app): S, Path(id): Path<i64>, Query(only): Query<drawings::Only>) -> Res<Html> {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(drawings::labels(&q, &p, &only))
+}
+
+pub async fn materials_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
+    let (q, p) = design_plan(&app, id).await?;
+    Ok(download(&format!("Vat-tu-thiet-ke-{id}.xlsx"), XLSX, crate::xlsx::production(&q, &p)?))
+}

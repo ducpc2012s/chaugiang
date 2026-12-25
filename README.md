@@ -15,6 +15,10 @@ Landing website song ngữ **Việt / Anh** cho thương hiệu thiết kế & t
   - Mặt bằng bố trí công năng bằng Inline SVG trong Modal chi tiết từng dự án.
 - **Công cụ Ước tính Dự toán Sơ bộ & Đặt lịch Tư vấn**: Tính toán tức thì theo loại hình, diện tích (`50–400 m²`), gói dịch vụ và tự động quy đổi hiển thị `VNĐ` / `USD` theo ngôn ngữ.
 
+## Phần mềm báo giá nội bộ
+
+Thư mục [`baogia/`](baogia/) là phần mềm báo giá đồ gỗ công nghiệp viết bằng Rust (ứng dụng Windows: thiết kế 3D, bóc tách giá vốn, in báo giá, sơ đồ cắt ván). Xem [hướng dẫn và nơi tải](baogia/README.md). Phần này độc lập với website.
+
 ## Cấu trúc thư mục
 
 ```text

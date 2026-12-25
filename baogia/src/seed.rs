@@ -1,0 +1,387 @@
+//! Dữ liệu khởi tạo. Đơn giá là GIÁ MẪU để chạy thử, xưởng phải thay bằng giá
+//! nhập thực tế (xem README, mục "Nguồn của giá mẫu").
+
+use crate::cabin::{Cabin, Zone, ZoneKind};
+use crate::model::*;
+use crate::style::*;
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+
+#[allow(clippy::too_many_arguments)]
+fn board(id: &str, name: &str, thickness: i64, price: i64, grain: bool, by_area: bool) -> Board {
+    Board { id: id.into(), name: name.into(), thickness, sheet_l: 2440, sheet_w: 1220, price, grain, by_area }
+}
+
+fn hw(id: &str, name: &str, kind: HwKind, unit: &str, price: i64) -> Hardware {
+    Hardware { id: id.into(), name: name.into(), kind, unit: unit.into(), price }
+}
+
+pub fn library() -> Library {
+    let edge = |id: &str, name: &str, price| Edge { id: id.into(), name: name.into(), price, thick: 10 };
+    let book = PriceBook {
+        boards: vec![
+            board("mdf17t", "MDF chống ẩm 17mm phủ Melamine trơn/trắng", 17, 600_000, false, false),
+            board("mdf17v", "MDF chống ẩm 17mm phủ Melamine vân gỗ", 17, 680_000, true, false),
+            board("mfc18", "MFC chống ẩm 18mm phủ Melamine", 18, 520_000, true, false),
+            board("ply17", "Plywood 17mm phủ Melamine", 17, 950_000, true, false),
+            board("lam18", "MDF chống ẩm 18mm phủ Laminate", 18, 1_250_000, true, false),
+            board("acr18", "MDF chống ẩm 18mm phủ Acrylic bóng gương", 18, 1_900_000, false, false),
+            board("mdf9", "MDF chống ẩm 9mm phủ Melamine (hậu, đáy ngăn kéo)", 9, 430_000, false, false),
+            board("son18", "MDF chống ẩm 18mm sơn bệt 2K hai mặt", 18, 1_650_000, false, false),
+            board("ven18", "MDF chống ẩm 18mm phủ Veneer sồi, sơn PU", 18, 1_750_000, true, false),
+            board("kinh", "Cánh kính cường lực khung nhôm (đặt theo m²)", 20, 1_900_000, false, true),
+            board("kinh5", "Kính cường lực 5mm mài cạnh (lắp cánh khung)", 5, 420_000, false, true),
+            board("may", "Mây đan mắt cáo, nẹp giữ (lắp cánh khung)", 5, 380_000, false, true),
+            board("guong", "Gương 5mm dán cánh", 5, 480_000, false, true),
+        ],
+        edges: vec![
+            edge("pvc1", "Nẹp PVC 1mm", 2_500),
+            edge("lam", "Nẹp Laminate / ABS 1mm", 6_000),
+            edge("acr", "Nẹp Acrylic 2 màu", 9_000),
+        ],
+        hardware: vec![
+            hw("bl-pt", "Bản lề giảm chấn phổ thông", HwKind::Hinge, "cái", 28_000),
+            hw("bl-blum", "Bản lề giảm chấn Blum", HwKind::Hinge, "cái", 98_000),
+            hw("ray-bi", "Ray bi giảm chấn 3 tầng", HwKind::Slide, "bộ", 106_000),
+            hw("ray-am", "Ray âm giảm chấn Blum", HwKind::Slide, "bộ", 667_000),
+            hw("tn-nhom", "Tay nắm nhôm / tay nắm âm", HwKind::Handle, "cái", 40_000),
+            hw("tn-cc", "Tay nắm cao cấp", HwKind::Handle, "cái", 120_000),
+            hw("chan", "Chân nhựa tăng chỉnh", HwKind::Leg, "cái", 9_000),
+            hw("treo-ao", "Bộ suốt treo áo", HwKind::Other, "bộ", 90_000),
+            hw("tay-nang", "Tay nâng cánh thủy lực", HwKind::Other, "cặp", 180_000),
+            hw("bat-treo", "Bát treo tủ bếp trên", HwKind::Other, "bộ", 35_000),
+            hw("gia-bat", "Giá bát đĩa inox 304 cố định", HwKind::Other, "bộ", 850_000),
+            hw("gia-bat-nh", "Giá bát nâng hạ inox 304", HwKind::Other, "bộ", 3_200_000),
+            hw("gia-gv", "Giá gia vị, dao thớt inox 304", HwKind::Other, "bộ", 1_600_000),
+            hw("led", "Đèn LED thanh + nguồn", HwKind::Other, "m", 180_000),
+            hw(crate::edit::CORNER_HINGE, "Bản lề góc cánh gập đôi (165° + 135°)", HwKind::Hinge, "cặp", 170_000),
+            hw("lua-pt", "Bánh xe, dẫn hướng cánh lùa phổ thông", HwKind::Slider, "cánh", 180_000),
+            hw("lua-gc", "Bánh xe cánh lùa giảm chấn", HwKind::Slider, "cánh", 850_000),
+            hw("ray-lua", "Ray nhôm đôi cho cánh lùa", HwKind::Track, "m", 110_000),
+            hw("dat-giuong", "Bộ khung sắt + nan đỡ nệm", HwKind::Other, "bộ", 900_000),
+            hw(crate::joinery::CAM, "Ốc cam liên kết 15 mm (thân, chân, nắp)", HwKind::Other, "bộ", 1_500),
+            hw(crate::joinery::DOWEL, "Chốt gỗ 8×30", HwKind::Other, "cái", 200),
+            hw(crate::joinery::SCREW, "Vít liên kết 7×50", HwKind::Other, "cái", 600),
+            hw("tn-num", "Tay nắm núm tròn", HwKind::Handle, "cái", 35_000),
+            hw("tn-dai", "Tay nắm thanh dài", HwKind::Handle, "cái", 160_000),
+            hw("tn-am", "Tay nắm âm lắp chìm", HwKind::Handle, "cái", 55_000),
+            hw("tn-mep", "Nhôm ốp mép cánh làm tay nắm", HwKind::Other, "m", 90_000),
+            hw("tn-gola", "Thanh nhôm rãnh gola", HwKind::Other, "m", 140_000),
+            hw("nut-nhan", "Nút nhấn mở cánh", HwKind::Other, "cái", 30_000),
+            hw("treo-ly", "Thanh treo ly inox", HwKind::Other, "thanh", 45_000),
+            hw("bl-45", "Bản lề góc 45° cho cánh trên mặt chéo", HwKind::Hinge, "cái", 65_000),
+            hw(crate::joinery::PIN, "Chốt đỡ đợt 5 mm", HwKind::Other, "cái", 500),
+        ],
+        rates: Rates { aux_per_m2: AUX_LEFT, ..Rates::default() },
+        join: Joinery { count: true, ..Joinery::default() },
+        craft: Craft::default(),
+    };
+
+    let base = Spec {
+        carcass: "mdf17t".into(),
+        front: "mdf17v".into(),
+        back: "mdf9".into(),
+        edge: "pvc1".into(),
+        front_edge: "pvc1".into(),
+        hinge: "bl-pt".into(),
+        slide: "ray-bi".into(),
+        handle: "tn-nhom".into(),
+        ..Spec::default()
+    };
+    let acrylic = |s: &Spec| Spec { front: "acr18".into(), front_edge: "acr".into(), ..s.clone() };
+    let extra = |hw: &str, qty| ExtraHw { hw: hw.into(), qty };
+
+    let lower = Spec { drawer_modules: 1, top_rails: true, plinth: 100, leg: "chan".into(), ..base.clone() };
+    let upper = Spec { extras: vec![extra("bat-treo", 4)], ..base.clone() };
+    let wardrobe = Spec { shelves: 2, plinth: 80, inner_drawers: 2, extras: vec![extra("treo-ao", 2)], ..base.clone() };
+    let shelf = Spec { front: String::new(), shelves: 5, plinth: 60, ..base.clone() };
+    let tv = Spec { drawer_modules: 1, drawers_per_module: 1, open_modules: 1, shelves: 0, ..base.clone() };
+    let shoe = Spec { shelves: 5, plinth: 80, ..base.clone() };
+    let flat = Spec { shape: Shape::Flat, ..base.clone() };
+    let bed = Spec { shape: Shape::Bed, extras: vec![extra("dat-giuong", 1)], ..base.clone() };
+    let desk = Spec { shape: Shape::Desk, ..base.clone() };
+
+    let mut products = Vec::new();
+    let mut add = |id: &str, group: &str, name: &str, desc: &str, unit, price, min_qty: Decimal, (w, d, h), spec: Option<&Spec>| {
+        products.push(Product {
+            id: id.into(), group: group.into(), name: name.into(), desc: desc.into(), unit, price, min_qty, w, d, h,
+            price_mode: PriceMode::List,
+            cost_mode: if spec.is_some() { CostMode::Spec } else { CostMode::None },
+            manual_cost: 0,
+            spec: spec.cloned().unwrap_or_default(),
+            elev: 0,
+        });
+    };
+    const MEL: &str = "Thùng và cánh MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm; phụ kiện giảm chấn";
+    const ACR: &str = "Thùng MDF chống ẩm 17mm phủ Melamine; cánh MDF 18mm phủ Acrylic bóng gương; hậu MDF 9mm; phụ kiện giảm chấn";
+    let z = Decimal::ZERO;
+    let bep = "Tủ bếp";
+    add("bep-duoi", bep, "Tủ bếp dưới", MEL, Unit::Md, 3_000_000, dec!(1), (3000, 600, 810), Some(&lower));
+    add("bep-tren", bep, "Tủ bếp trên", MEL, Unit::Md, 2_500_000, dec!(1), (3000, 350, 800), Some(&upper));
+    add("bep-duoi-acr", bep, "Tủ bếp dưới cánh Acrylic", ACR, Unit::Md, 3_900_000, dec!(1), (3000, 600, 810), Some(&acrylic(&lower)));
+    add("bep-tren-acr", bep, "Tủ bếp trên cánh Acrylic", ACR, Unit::Md, 3_200_000, dec!(1), (3000, 350, 800), Some(&acrylic(&upper)));
+    let ngu = "Phòng ngủ";
+    add("tu-ao", ngu, "Tủ quần áo cánh mở", MEL, Unit::M2, 2_600_000, dec!(1), (2000, 600, 2400), Some(&wardrobe));
+    add("tu-ao-acr", ngu, "Tủ quần áo cánh Acrylic", ACR, Unit::M2, 4_000_000, dec!(1), (2000, 600, 2400), Some(&acrylic(&wardrobe)));
+    add("giuong", ngu, "Giường ngủ 1,6 × 2,0 m", "MDF chống ẩm 17mm phủ Melamine; khung sắt và nan đỡ nệm. Chưa gồm nệm", Unit::Cai, 5_900_000, z, (1640, 2050, 1000), Some(&bed));
+    add("ban", ngu, "Bàn làm việc / trang điểm", "MDF chống ẩm 17mm phủ Melamine, mặt dày 34mm", Unit::Cai, 1_900_000, z, (1200, 600, 750), Some(&desk));
+    let khach = "Phòng khách";
+    add("ke-tv", khach, "Kệ tivi", MEL, Unit::Md, 1_500_000, dec!(1), (2000, 400, 400), Some(&tv));
+    add("ke-sach", khach, "Kệ sách / kệ trang trí hở", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm", Unit::M2, 1_500_000, dec!(1), (1200, 300, 2200), Some(&shelf));
+    add("tu-giay", khach, "Tủ giày", MEL, Unit::M2, 2_600_000, dec!(1), (1200, 350, 1200), Some(&shoe));
+    add("vach", khach, "Vách ốp phẳng", "Tấm MDF chống ẩm 17mm phủ Melamine, dán cạnh 4 mặt. Chưa gồm khung xương", Unit::M2, 620_000, dec!(1), (3000, 0, 2700), Some(&flat));
+    // Mẫu cho thư viện 3D: không có đơn giá niêm yết, tính từ giá vốn + lợi nhuận.
+    let glass = |s: &Spec| Spec { front: "kinh".into(), front_edge: "pvc1".into(), ..s.clone() };
+    let tall = Spec { shelves: 5, plinth: 100, ..base.clone() };
+    let chest = |drawers| Spec { modules: 1, drawer_modules: 1, drawers_per_module: drawers, ..base.clone() };
+    let vanity = Spec { shelves: 0, top_rails: true, extras: vec![], ..base.clone() };
+    add("tu-kho", bep, "Tủ đồ khô / tủ đứng bếp", MEL, Unit::Cai, 0, z, (600, 600, 2200), Some(&tall));
+    add("dao-bep", bep, "Đảo bếp", MEL, Unit::Cai, 0, z, (1800, 800, 810), Some(&Spec { end_panels: 2, ..lower.clone() }));
+    add("bep-kt", bep, "Tủ bếp kịch trần", MEL, Unit::Md, 0, dec!(1), (3000, 350, 400), Some(&Spec { shelves: 0, ..upper.clone() }));
+    add("tu-ao-kt", ngu, "Tủ quần áo kịch trần", MEL, Unit::M2, 0, dec!(1), (2000, 600, 2700), Some(&wardrobe));
+    add("giuong-18", ngu, "Giường ngủ 1,8 × 2,0 m", "MDF chống ẩm 17mm phủ Melamine; khung sắt và nan đỡ nệm. Chưa gồm nệm", Unit::Cai, 0, z, (1840, 2050, 1000), Some(&bed));
+    add("giuong-12", ngu, "Giường đơn 1,2 × 2,0 m", "MDF chống ẩm 17mm phủ Melamine; khung sắt và nan đỡ nệm. Chưa gồm nệm", Unit::Cai, 0, z, (1240, 2050, 900), Some(&bed));
+    add("tab", ngu, "Tab đầu giường", MEL, Unit::Cai, 0, z, (450, 400, 450), Some(&chest(2)));
+    add("tu-keo", ngu, "Tủ ngăn kéo", MEL, Unit::Cai, 0, z, (900, 450, 850), Some(&chest(4)));
+    add("ban-phan", ngu, "Bàn trang điểm nhỏ", "MDF chống ẩm 17mm phủ Melamine, mặt dày 34mm", Unit::Cai, 0, z, (900, 420, 750), Some(&desk));
+    add("tu-kinh", khach, "Tủ trưng bày cánh kính", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh kính cường lực khung nhôm; hậu MDF 9mm", Unit::Cai, 0, z, (900, 350, 2100), Some(&glass(&Spec { shelves: 4, plinth: 60, ..base.clone() })));
+    add("ke-treo", khach, "Kệ treo tường", "MDF chống ẩm 17mm phủ Melamine; dán cạnh PVC 1mm", Unit::Cai, 0, z, (1000, 250, 300), Some(&Spec { modules: 1, shelves: 0, back: String::new(), band_all: true, ..shelf.clone() }));
+    add("tu-ho-so", khach, "Tủ sách / hồ sơ có cánh", MEL, Unit::Cai, 0, z, (800, 400, 2000), Some(&Spec { shelves: 4, plinth: 60, ..base.clone() }));
+    add("tu-lavabo", "Vệ sinh", "Tủ lavabo treo", MEL, Unit::Cai, 0, z, (800, 480, 500), Some(&vanity));
+    add("tu-guong", "Vệ sinh", "Tủ treo phòng vệ sinh", MEL, Unit::Cai, 0, z, (700, 160, 700), Some(&Spec { shelves: 2, ..base.clone() }));
+    let sliding = |s: &Spec| Spec { sliding: 2, slider: "lua-pt".into(), track: "ray-lua".into(), ..s.clone() };
+    add("tu-ao-lua", ngu, "Tủ quần áo cánh lùa", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&sliding(&wardrobe)));
+    let corner = |s: &Spec, arm| Spec { shape: Shape::Corner, arm, drawer_modules: 0, inner_drawers: 0, hinge: crate::edit::CORNER_HINGE.into(), ..s.clone() };
+    add("bep-goc-duoi", bep, "Tủ bếp dưới góc L liền khối", MEL, Unit::Cai, 0, z, (900, 900, 810), Some(&corner(&lower, 600)));
+    add("bep-goc-tren", bep, "Tủ bếp trên góc L liền khối", MEL, Unit::Cai, 0, z, (650, 650, 800), Some(&corner(&upper, 350)));
+    add("tu-ao-goc", ngu, "Tủ quần áo góc L liền khối", MEL, Unit::Cai, 0, z, (1150, 1150, 2400), Some(&corner(&wardrobe, 600)));
+    // Cabin lẻ để ghép dãy, và mẫu tủ áo chia khoang sẵn.
+    use ZoneKind::*;
+    let z0 = |kind, h, n| Zone { kind, h, n, ..Zone::default() };
+    let cab = |zones| vec![Cabin { zones, ..Cabin::default() }];
+    let one = |s: &Spec, zones| Spec { drawer_modules: 0, shelves: 1, cabins: cab(zones), ..s.clone() };
+    let le = "Cabin lẻ (ghép dãy)";
+    add("cab-keo", le, "Cabin dưới 3 ngăn kéo", MEL, Unit::Cai, 0, z, (600, 600, 810), Some(&one(&lower, vec![z0(Drawer, 160, 1), z0(Drawer, 0, 2)])));
+    add("cab-canh", le, "Cabin dưới 2 cánh", MEL, Unit::Cai, 0, z, (800, 600, 810), Some(&one(&lower, vec![Zone { shelves: 1, ..z0(Door, 0, 2) }])));
+    add("cab-chau", le, "Cabin chậu rửa", MEL, Unit::Cai, 0, z, (900, 600, 810), Some(&one(&lower, vec![z0(Door, 0, 2)])));
+    add("cab-bep", le, "Cabin bếp từ, 2 ngăn kéo lớn", MEL, Unit::Cai, 0, z, (800, 600, 810), Some(&one(&lower, vec![z0(Drawer, 0, 2)])));
+    add("cab-lo", le, "Tủ cột lò nướng, lò vi sóng", MEL, Unit::Cai, 0, z, (600, 600, 2200), Some(&one(&tall, vec![Zone { shelves: 1, ..z0(Door, 0, 0) }, z0(Device, 400, 0), z0(Device, 600, 0), z0(Drawer, 500, 2)])));
+    add("cab-nang", le, "Cabin trên 2 tầng cánh nâng", MEL, Unit::Cai, 0, z, (900, 350, 800), Some(&one(&upper, vec![z0(Lift, 0, 1), z0(Lift, 0, 1)])));
+    add("cab-kinh", le, "Cabin trên cánh kính", MEL, Unit::Cai, 0, z, (800, 350, 800), Some(&one(&upper, vec![Zone { shelves: 2, front: "kinh".into(), ..z0(Door, 0, 2) }])));
+    let hang = |shelves, inner| Zone { rod: true, shelves, inner, ..z0(Door, 0, 2) };
+    add("tu-ao-khoang", ngu, "Tủ quần áo chia khoang", MEL, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec { inner_drawers: 0, cabins: vec![
+        Cabin { zones: vec![hang(1, 0)], ..Cabin::default() },
+        Cabin { zones: vec![Zone { shelves: 4, ..z0(Door, 0, 2) }, z0(Drawer, 600, 3)], ..Cabin::default() },
+        Cabin { zones: vec![hang(1, 2)], ..Cabin::default() },
+    ], ..wardrobe.clone() }));
+    // Mẫu theo phong cách và biên dạng; mọi mẫu tự chia lại theo kích thước đặt.
+    let paint = |s: &Spec, style, pull| Spec { front: "son18".into(), style, pull, ..s.clone() };
+    const SON: &str = "Thùng MDF chống ẩm 17mm phủ Melamine; cánh MDF 18mm sơn bệt 2K; hậu MDF 9mm; phụ kiện giảm chấn";
+    use {DoorStyle as K, Pull as P};
+    add("bep-duoi-khung", bep, "Tủ bếp dưới cánh khung nổi", SON, Unit::Md, 0, dec!(1), (3000, 600, 810), Some(&paint(&lower, K::Shaker, P::Knob)));
+    add("bep-tren-khung", bep, "Tủ bếp trên cánh khung nổi", SON, Unit::Md, 0, dec!(1), (3000, 350, 800), Some(&paint(&upper, K::Shaker, P::Knob)));
+    add("bep-duoi-phao", bep, "Tủ bếp dưới tân cổ điển", SON, Unit::Md, 0, dec!(1), (3000, 600, 810), Some(&paint(&lower, K::Classic, P::Knob)));
+    add("bep-tren-phao", bep, "Tủ bếp trên tân cổ điển", SON, Unit::Md, 0, dec!(1), (3000, 350, 800), Some(&paint(&upper, K::Classic, P::Knob)));
+    add("bep-duoi-gola", bep, "Tủ bếp dưới không tay nắm (gola)", MEL, Unit::Md, 0, dec!(1), (3000, 600, 810), Some(&Spec { pull: P::Gola, ..lower.clone() }));
+    add("bep-tren-vat", bep, "Tủ bếp trên nhấn mở", MEL, Unit::Md, 0, dec!(1), (3000, 350, 800), Some(&Spec { pull: P::Push, ..upper.clone() }));
+    add("tu-ao-khung", ngu, "Tủ quần áo cánh khung nổi", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Shaker, P::Long)));
+    add("tu-ao-phao", ngu, "Tủ quần áo tân cổ điển", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Classic, P::Knob)));
+    add("tu-ao-lam", ngu, "Tủ quần áo lam sóng", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Flutes, P::Lip)));
+    add("tu-ao-may", ngu, "Tủ quần áo mây đan", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Rattan, P::Slit)));
+    add("tu-ao-guong", ngu, "Tủ quần áo cánh lùa gương", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&Spec { leaves: vec![Leaf { style: Some(K::Mirror), pull: None }], ..sliding(&wardrobe) }));
+    let cut = |s: &Spec, arm| Spec { plan: CornerPlan::Cut, hinge: "bl-45".into(), ..corner(s, arm) };
+    add("tu-ao-cheo", ngu, "Tủ quần áo góc vát chéo", MEL, Unit::Cai, 0, z, (1150, 1150, 2400), Some(&cut(&wardrobe, 600)));
+    add("bep-cheo-tren", bep, "Tủ bếp trên góc vát chéo", MEL, Unit::Cai, 0, z, (650, 650, 800), Some(&cut(&upper, 350)));
+    add("tu-goc-kinh", khach, "Tủ góc trưng bày cánh kính", SON, Unit::Cai, 0, z, (800, 800, 2100), Some(&cut(&Spec { shelves: 4, ..paint(&Spec { plinth: 60, ..base.clone() }, K::Glass, P::Knob) }, 350)));
+    let tip = |side, zones| Cabin { tip: Tip { side, ..Tip::default() }, zones, ..Cabin::default() };
+    let hollow = |shelves| Zone { shelves, ..z0(Open, 0, 0) };
+    add("ke-goc-bo", khach, "Kệ góc bo tròn", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh cong PVC 1mm", Unit::Cai, 0, z, (350, 350, 2000), Some(&Spec { shelves: 5, cabins: vec![tip(2, vec![hollow(5)])], ..shelf.clone() }));
+    add("ke-goc-vat", khach, "Kệ góc vát chéo", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm", Unit::Cai, 0, z, (350, 350, 2000), Some(&Spec { shelves: 5, cabins: vec![Cabin { tip: Tip { side: 2, r: 0, flat: true }, ..tip(2, vec![hollow(5)]) }], ..shelf.clone() }));
+    let side_shelf = |w, side, n| Cabin { w, ..tip(side, vec![hollow(n)]) };
+    add("tu-ao-bo", ngu, "Tủ quần áo, đầu tủ kệ bo tròn", MEL, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec { inner_drawers: 0, cabins: vec![
+        Cabin { zones: vec![hang(1, 2)], ..Cabin::default() }, Cabin { zones: vec![hang(1, 2)], ..Cabin::default() },
+        Cabin { zones: vec![Zone { shelves: 4, ..z0(Door, 0, 2) }, z0(Drawer, 500, 2)], ..Cabin::default() }, side_shelf(350, 2, 5),
+    ], ..wardrobe.clone() }));
+    add("bep-bo", bep, "Đảo bếp hai đầu kệ bo tròn", MEL, Unit::Cai, 0, z, (2000, 600, 810), Some(&Spec { drawer_modules: 0, cabins: vec![
+        side_shelf(300, 1, 1), Cabin { zones: vec![z0(Drawer, 0, 3)], ..Cabin::default() }, Cabin { zones: vec![Zone { shelves: 1, ..z0(Door, 0, 2) }], ..Cabin::default() }, side_shelf(300, 2, 1),
+    ], ..lower.clone() }));
+    // Tủ rượu: đặt nổi và âm tường.
+    let ruou = "Tủ rượu & quầy bar";
+    let wine = |rack, h| Zone { rack, ..z0(Open, h, 0) };
+    let show = |shelves, h, n| Zone { shelves, led: true, style: Some(K::Glass), ..z0(Door, h, n) };
+    let bar = Spec { back: "mdf9".into(), plinth: 80, ..paint(&base, K::Shaker, P::Knob) };
+    add("ruou-noi", ruou, "Tủ rượu đặt nổi", SON, Unit::Cai, 0, z, (1200, 380, 2200), Some(&Spec { cabins: vec![
+        Cabin { zones: vec![show(3, 0, 1), Zone { shelves: 1, ..z0(Door, 550, 1) }], ..Cabin::default() },
+        Cabin { zones: vec![Zone { rack: Rack::Stems, led: true, ..z0(Open, 0, 0) }, wine(Rack::Cells, 750), Zone { shelves: 1, ..z0(Door, 550, 1) }], ..Cabin::default() },
+    ], ..bar.clone() }));
+    let sunk = |s: &Spec| Spec { recess: 40, plinth: 0, ..s.clone() };
+    add("ruou-am", ruou, "Tủ rượu âm tường", SON, Unit::Cai, 0, z, (1200, 380, 1800), Some(&sunk(&Spec { cabins: vec![
+        Cabin { zones: vec![Zone { shelves: 2, led: true, ..z0(Open, 0, 0) }, wine(Rack::Cross, 580)], ..Cabin::default() },
+        Cabin { zones: vec![Zone { shelves: 1, led: true, ..z0(Open, 0, 0) }, wine(Rack::Cells, 1000)], ..Cabin::default() },
+    ], ..bar.clone() })));
+    add("ruou-quay", ruou, "Quầy bar có giá ly, ô chéo", SON, Unit::Cai, 0, z, (1800, 400, 2200), Some(&Spec { cabins: vec![
+        Cabin { zones: vec![Zone { rack: Rack::Stems, led: true, shelves: 1, ..z0(Open, 0, 0) }, Zone { shelves: 1, ..z0(Door, 800, 2) }], ..Cabin::default() },
+        Cabin { zones: vec![Zone { rack: Rack::Stems, led: true, shelves: 1, ..z0(Open, 0, 0) }, z0(Drawer, 800, 3)], ..Cabin::default() },
+        Cabin { w: 500, zones: vec![show(4, 0, 1), wine(Rack::Cross, 800)], ..Cabin::default() },
+    ], ..bar.clone() }));
+    add("ruou-vom", ruou, "Tủ rượu cánh kính vòm", SON, Unit::Cai, 0, z, (900, 400, 2100), Some(&Spec { cabins: vec![
+        Cabin { zones: vec![Zone { style: Some(K::Arch), ..show(3, 0, 2) }, wine(Rack::Cells, 420), z0(Drawer, 220, 1)], ..Cabin::default() },
+    ], ..bar.clone() }));
+    add("ke-am", khach, "Hốc kệ trang trí âm tường", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; nẹp viền quanh ô tường", Unit::Cai, 0, z, (900, 220, 1200), Some(&sunk(&Spec { cabins: vec![Cabin { zones: vec![Zone { shelves: 2, led: true, ..z0(Open, 0, 0) }], ..Cabin::default() }], ..shelf.clone() })));
+    add("ke-tv-lam", khach, "Kệ tivi lam sóng", SON, Unit::Md, 0, dec!(1), (2000, 400, 400), Some(&paint(&tv, K::Flutes, P::Push)));
+    add("tu-giay-lasach", khach, "Tủ giày cánh lá sách", SON, Unit::M2, 0, dec!(1), (1200, 350, 1200), Some(&paint(&shoe, K::Louver, P::Knob)));
+    add("vach-lam", khach, "Vách ốp lam sóng", "MDF 18mm phay lam sóng, sơn bệt 2K. Chưa gồm khung xương", Unit::M2, 0, dec!(1), (3000, 0, 2700), Some(&Spec { style: K::Flutes, front: "son18".into(), ..flat.clone() }));
+    add("tab-soi", ngu, "Tab đầu giường soi rãnh", SON, Unit::Cai, 0, z, (450, 400, 450), Some(&paint(&chest(2), K::Lines, P::Bay)));
+    let ht = "Hoàn thiện phòng";
+    add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("len-chan", ht, "Len chân tường", "", Unit::Md, 0, z, (0, 0, 0), None);
+    add("tran", ht, "Trần thạch cao", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("tran-gc", ht, "Trần thạch cao giật cấp", "Khối lượng khai triển: mặt trần, thành đứng và phần viền đua khe hắt", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("led-tran", ht, "Đèn LED hắt trần", "Đèn LED dây và nguồn, đo theo mép viền trần", Unit::Md, 0, z, (0, 0, 0), None);
+    add("son-tuong", ht, "Sơn tường", "", Unit::M2, 0, z, (0, 0, 0), None);
+    let khac = "Thuê ngoài & dịch vụ";
+    add("mat-da", khac, "Mặt đá bếp", "Đá nhân tạo gốc thạch anh, gồm khoét chậu và bếp", Unit::Md, 3_200_000, dec!(1), (3000, 600, 0), None);
+    add("kinh-op", khac, "Kính ốp bếp", "Kính cường lực 8mm sơn màu", Unit::M2, 950_000, dec!(1), (3000, 0, 600), None);
+    add("van-chuyen", khac, "Vận chuyển, bốc xếp", "Nội thành, xe tải đến chân công trình", Unit::Goi, 1_500_000, z, (0, 0, 0), None);
+    add("thao-do", khac, "Tháo dỡ, vận chuyển đồ cũ", "", Unit::Goi, 1_000_000, z, (0, 0, 0), None);
+    for (id, c) in [("mat-da", 2_300_000), ("kinh-op", 700_000), ("van-chuyen", 1_200_000), ("thao-do", 800_000)] {
+        let p = products.iter_mut().find(|p| p.id == id).unwrap();
+        (p.cost_mode, p.manual_cost) = (CostMode::Manual, c);
+    }
+    for p in &mut products {
+        if p.price == 0 && p.cost_mode == CostMode::Spec {
+            p.price_mode = PriceMode::Cost;
+        }
+        p.elev = elevation(&p.id);
+    }
+    Library { book, products }
+}
+
+fn elevation(id: &str) -> i64 {
+    match id {
+        "bep-tren-khung" | "bep-tren-phao" | "bep-tren-vat" | "bep-cheo-tren" => 1_450,
+        "ruou-am" => 500,
+        "ke-am" => 900,
+        "bep-tren" | "bep-tren-acr" | "bep-goc-tren" | "cab-nang" | "cab-kinh" => 1_450,
+        "bep-kt" => 2_250,
+        "kinh-op" => 850,
+        "ke-treo" => 1_400,
+        "tu-lavabo" => 300,
+        "tu-guong" => 1_300,
+        _ => 0,
+    }
+}
+
+/// Vật tư và mẫu thêm ở bản 3 (cánh lùa, tủ góc, trần giật cấp).
+const V3_HW: [&str; 4] = [crate::edit::CORNER_HINGE, "lua-pt", "lua-gc", "ray-lua"];
+const V3_PRODUCTS: [&str; 6] = ["tu-ao-lua", "bep-goc-duoi", "bep-goc-tren", "tu-ao-goc", "tran-gc", "led-tran"];
+/// Mẫu thêm ở bản 4 (tủ chia khoang).
+const V4_PRODUCTS: [&str; 8] = ["cab-keo", "cab-canh", "cab-chau", "cab-bep", "cab-lo", "cab-nang", "cab-kinh", "tu-ao-khoang"];
+
+/// Vật tư và mẫu thêm ở bản 6 (kiểu cánh, tay nắm, tủ rượu, đầu tủ bo).
+const V6_BOARDS: [&str; 5] = ["son18", "ven18", "kinh5", "may", "guong"];
+const V6_HW: [&str; 8] = ["tn-num", "tn-dai", "tn-am", "tn-mep", "tn-gola", "nut-nhan", "treo-ly", "bl-45"];
+const V6_PRODUCTS: [&str; 27] = [
+    "bep-duoi-khung", "bep-tren-khung", "bep-duoi-phao", "bep-tren-phao", "bep-duoi-gola", "bep-tren-vat", "tu-ao-khung", "tu-ao-phao", "tu-ao-lam", "tu-ao-may", "tu-ao-guong", "tu-ao-cheo",
+    "bep-cheo-tren", "tu-goc-kinh", "ke-goc-bo", "ke-goc-vat", "tu-ao-bo", "bep-bo", "ruou-noi", "ruou-am", "ruou-quay", "ruou-vom", "ke-am", "ke-tv-lam", "tu-giay-lasach", "tab-soi", "vach-lam",
+];
+
+/// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
+const AUX_LEFT: i64 = 6_000;
+
+/// Bảng giá lập từ bản `from`: thêm vật tư và mẫu mới của các bản sau, không đụng tới giá
+/// và sản phẩm xưởng đã sửa hay đã xoá. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
+pub fn upgrade(l: &mut Library, from: i64) {
+    let new = library();
+    if from < 3 {
+        for h in new.book.hardware.iter().filter(|h| V3_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h.clone());
+            }
+        }
+    }
+    // Công tắc tính ốc, chốt vào giá vốn để tắt: tiền của xưởng đang dùng không tự đổi.
+    if from < 5 {
+        use crate::joinery::{CAM, DOWEL, PIN, SCREW};
+        for h in new.book.hardware.into_iter().filter(|h| [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h);
+            }
+        }
+    }
+    if from < 6 {
+        for b in new.book.boards.iter().filter(|b| V6_BOARDS.contains(&b.id.as_str())) {
+            if l.book.board(&b.id).is_none() {
+                l.book.boards.push(b.clone());
+            }
+        }
+        for h in library().book.hardware.into_iter().filter(|h| V6_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h);
+            }
+        }
+    }
+    for p in new.products {
+        if from >= 2 && !(from < 6 && V6_PRODUCTS.contains(&p.id.as_str())) && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) && !(from < 4 && V4_PRODUCTS.contains(&p.id.as_str())) {
+            continue;
+        }
+        match l.products.iter_mut().find(|q| q.id == p.id) {
+            Some(q) => {
+                if q.elev == 0 {
+                    q.elev = p.elev;
+                }
+                // Giường và bàn mẫu cũ khai chi tiết cố định; nếu chưa ai sửa thì chuyển sang kiểu tự co giãn.
+                let sizes: i64 = q.spec.parts.iter().map(|x| x.l * x.w * x.qty).sum();
+                if q.spec.shape == Shape::Free && [("giuong", 7_018_000), ("ban", 2_727_700)].contains(&(q.id.as_str(), sizes)) {
+                    q.spec.shape = p.spec.shape;
+                    q.spec.parts.clear();
+                }
+            }
+            None => {
+                let s = &p.spec;
+                let known = p.cost_mode != CostMode::Spec
+                    || ([&s.carcass, &s.front, &s.back].into_iter().chain(s.zones().map(|z| &z.front)).all(|b| b.is_empty() || l.book.board(b).is_some())
+                        && (!s.has_lift() || l.book.hw(crate::calc::LIFT).is_some())
+                        && [&s.edge, &s.front_edge].iter().all(|e| l.book.edge(e).is_some())
+                        && [&s.hinge, &s.slide, &s.handle, &s.leg, &s.slider, &s.track].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
+                        && s.extras.iter().all(|e| l.book.hw(&e.hw).is_some()));
+                // Chỉ thêm mẫu mới của thư viện 3D (chưa có đơn giá); mẫu cũ thiếu là do xưởng đã xoá.
+                if known && p.price == 0 {
+                    l.products.push(p);
+                }
+            }
+        }
+    }
+}
+
+pub fn settings() -> Settings {
+    let pay = |label: &str, pct| Payment { label: label.into(), pct };
+    Settings {
+        company: Company {
+            name: "Nội Thất Châu Giang".into(),
+            address: "Tầng 4, Số 28 Quảng An, Tây Hồ, Hà Nội".into(),
+            phone: "0912 345 678".into(),
+            email: "studio@chaugianginterior.vn".into(),
+            ..Company::default()
+        },
+        prefix: "BG".into(),
+        valid_days: 15,
+        vat_standard: dec!(10),
+        vat_reduced: dec!(8),
+        vat_reduced_until: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+        payments: vec![
+            pay("Tạm ứng khi ký hợp đồng", dec!(40)),
+            pay("Khi hàng về đến công trình", dec!(50)),
+            pay("Sau khi nghiệm thu bàn giao", dec!(10)),
+        ],
+        terms: "Khối lượng thanh toán theo kích thước thực tế nghiệm thu.\n\
+                Thời gian sản xuất và lắp đặt: 20–25 ngày kể từ ngày nhận tạm ứng và chốt bản vẽ.\n\
+                Bảo hành 24 tháng với sản phẩm gỗ; phụ kiện bảo hành theo nhà sản xuất.\n\
+                Giá chưa gồm thiết bị bếp, thiết bị điện, nệm và các hạng mục không nêu trong báo giá."
+            .into(),
+        lan: false,
+        password_hash: String::new(),
+        auto_update: true,
+    }
+}
