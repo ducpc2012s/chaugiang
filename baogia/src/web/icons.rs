@@ -90,4 +90,24 @@ pub fn calendar() -> Html { sm(r#"<rect x="3" y="4" width="18" height="18" rx="2
 pub fn wifi() -> Html { sm(r#"<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>"#) }
 pub fn info() -> Html { sm(r#"<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>"#) }
 pub fn tag() -> Html { sm(r#"<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>"#) }
+/// Ô vuông bo góc hiển thị mã màu ván/nẹp (SVG thuần, không dùng inline style).
+pub fn color_swatch(hex: &str, label: &str) -> Html {
+    let valid = (hex.len() == 7 || hex.len() == 4)
+        && hex.starts_with('#')
+        && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let fill = if valid { hex } else { "#e6dfd4" };
+    html! {
+        svg.csw viewBox="0 0 16 16" role="img" aria-label=(label) {
+            title { (label) }
+            rect x="1" y="1" width="14" height="14" rx="3" fill=(fill) stroke="#0000002e" stroke-width="1" {}
+        }
+    }
+}
+
+pub fn qr() -> Html { sm(r#"<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v6h-6"/>"#) }
+pub fn zoom_in() -> Html { sm(r#"<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>"#) }
+pub fn wallet() -> Html { sm(r#"<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4"/><path d="M18 10v4"/>"#) }
+pub fn split_view() -> Html { sm(r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/>"#) }
+pub fn layout_grid() -> Html { sm(r#"<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>"#) }
+pub fn layout_list() -> Html { sm(r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>"#) }
 pub fn file_plus() -> Html { sm(r#"<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/>"#) }

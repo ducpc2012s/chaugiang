@@ -6,11 +6,17 @@ use std::collections::BTreeMap;
 pub struct CutRow {
     /// Số hiệu tấm, dùng chung cho bảng cắt, sơ đồ, bản vẽ và tem.
     pub code: String,
+    /// Mã tủ gốc (T1, T2…) để lọc nhanh theo hạng mục.
+    pub unit_code: String,
     pub item: String,
     /// Khổ thành phẩm (đã dán nẹp).
     pub part: Part,
     /// Khổ cắt, phần mười mm.
     pub cut: [i64; 2],
+    /// Nẹp theo đúng 4 cạnh của bản vẽ (dưới, trên, trái, phải).
+    pub band: [bool; 4],
+    /// Có lỗ khoan liên kết hoặc rãnh hậu trên bản vẽ sản xuất.
+    pub has_holes: bool,
 }
 
 /// Một hạng mục có bóc tách, kèm mọi thứ để ra bản vẽ sản xuất.
@@ -44,6 +50,8 @@ pub struct BoardPlan {
     pub color_id: String,
     /// Tên hiển thị của màu (hoặc Hãng + Mã màu hãng).
     pub color: Option<String>,
+    /// Có khóa chiều vân gỗ khi xếp tấm hay không (đã xét riêng theo mã màu hãng).
+    pub grain: bool,
     /// Đơn giá thực tế áp dụng cho nhóm ván/màu này (đ/tấm hoặc đ/m²).
     pub unit_price: i64,
     /// Chi tiết đã nhân số lượng chiếc.
@@ -53,6 +61,39 @@ pub struct BoardPlan {
     pub plan: Option<Plan>,
     /// Số chi tiết không xếp được vì đơn quá lớn.
     pub skipped: bool,
+}
+
+/// Một nhóm nẹp dán cạnh cần mua, tách theo loại nẹp và mã màu.
+pub struct EdgePlan {
+    pub edge: Edge,
+    pub color_id: String,
+    pub color: Option<String>,
+    /// Tổng chiều dài tinh, mm.
+    pub mm: i64,
+    /// Đơn giá đ/m đã xét giá riêng theo mã màu hãng.
+    pub unit_price: i64,
+}
+
+impl EdgePlan {
+    pub fn title(&self) -> String {
+        title(&self.edge.name, self.color.as_deref())
+    }
+    /// Chiều dài tinh (m), làm tròn 1 chữ số thập phân.
+    pub fn net_m(&self) -> rust_decimal::Decimal {
+        crate::money::round_half_up(rust_decimal::Decimal::from(self.mm) / rust_decimal::Decimal::ONE_THOUSAND, 1)
+    }
+    /// Chiều dài cần mua đã cộng % hao hụt nẹp, khớp công thức xuất Excel.
+    pub fn buy_m(&self, r: &Rates) -> rust_decimal::Decimal {
+        use rust_decimal::Decimal;
+        crate::money::round_half_up(
+            Decimal::from(self.mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + r.edge_waste_pct / Decimal::ONE_HUNDRED),
+            1,
+        )
+    }
+    /// Thành tiền mua nẹp (đ), khớp công thức xuất Excel.
+    pub fn cost(&self, r: &Rates) -> i64 {
+        crate::money::to_vnd(self.buy_m(r) * rust_decimal::Decimal::from(self.unit_price))
+    }
 }
 
 /// Tên vật tư kèm màu (giữ nguyên chữ hoa cho mã màu hãng có dấu “·”).
@@ -81,6 +122,28 @@ impl BoardPlan {
     pub fn area_cost(&self) -> i64 {
         crate::money::to_vnd(m2(self.area_mm2) * rust_decimal::Decimal::from(self.unit_price))
     }
+    /// Tiền mua thực tế của nhóm ván này (nguyên tấm hoặc theo m²).
+    pub fn cost(&self) -> i64 {
+        if self.board.by_area { self.area_cost() } else { self.purchase() }
+    }
+    /// Tổng diện tích tấm mua nguyên tấm, mm².
+    pub fn bought_mm2(&self) -> i64 {
+        if self.plan.is_some() { self.sheets() as i64 * self.board.sheet_l * self.board.sheet_w } else { 0 }
+    }
+    /// Tổng diện tích chi tiết đã xếp trên sơ đồ, mm².
+    pub fn used_mm2(&self) -> i64 {
+        self.plan.as_ref().map_or(0, |p| p.sheets.iter().map(|s| s.used_mm2() / 100).sum())
+    }
+    /// Hiệu suất tận dụng ván (% diện tích hữu ích / tổng diện tích tấm mua).
+    pub fn efficiency_pct(&self) -> Option<rust_decimal::Decimal> {
+        let bought = self.bought_mm2();
+        (bought > 0).then(|| {
+            crate::money::round_half_up(
+                rust_decimal::Decimal::from(self.used_mm2() * 100) / rust_decimal::Decimal::from(bought),
+                1,
+            )
+        })
+    }
     /// Hao hụt thực tế so với diện tích tinh, %.
     pub fn waste_pct(&self) -> Option<rust_decimal::Decimal> {
         // Sơ đồ xếp tính bằng phần mười mm.
@@ -93,8 +156,7 @@ impl BoardPlan {
 pub struct Production {
     pub units: Vec<Cabinet>,
     pub boards: Vec<BoardPlan>,
-    /// (nẹp, màu, mm tinh, đơn giá đ/m)
-    pub edges: Vec<(Edge, Option<String>, i64, i64)>,
+    pub edges: Vec<EdgePlan>,
     pub hardware: Vec<(Hardware, i64)>,
     /// Hạng mục có tiền nhưng không có bóc tách.
     pub without_spec: Vec<String>,
@@ -115,6 +177,32 @@ impl Production {
             })
             .sum();
         (est, buy)
+    }
+    pub fn total_boards_cost(&self) -> i64 {
+        self.boards.iter().map(BoardPlan::cost).sum()
+    }
+    pub fn total_edges_cost(&self, r: &Rates) -> i64 {
+        self.edges.iter().map(|e| e.cost(r)).sum()
+    }
+    pub fn total_hardware_cost(&self) -> i64 {
+        self.hardware.iter().map(|(h, n)| h.price * *n).sum()
+    }
+    pub fn total_sheets(&self) -> usize {
+        self.boards.iter().map(BoardPlan::sheets).sum()
+    }
+    pub fn total_pieces(&self) -> i64 {
+        self.boards.iter().flat_map(|b| &b.rows).map(|r| r.part.qty).sum()
+    }
+    pub fn total_area_mm2(&self) -> i64 {
+        self.boards.iter().map(|b| b.area_mm2).sum()
+    }
+    /// Hiệu suất xếp tấm trung bình toàn công trình (% diện tích chi tiết / tổng diện tích tấm mua).
+    pub fn overall_efficiency_pct(&self) -> Option<rust_decimal::Decimal> {
+        let bought: i64 = self.boards.iter().map(BoardPlan::bought_mm2).sum();
+        let used: i64 = self.boards.iter().map(BoardPlan::used_mm2).sum();
+        (bought > 0).then(|| {
+            crate::money::round_half_up(rust_decimal::Decimal::from(used * 100) / rust_decimal::Decimal::from(bought), 1)
+        })
     }
 }
 
@@ -157,7 +245,15 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 if part.edge_mm() > 0 && sheet {
                     *edges.entry((p.edge.clone(), cid.clone())).or_default() += part.edge_mm();
                 }
-                rows.entry((p.board, cid)).or_default().push(CutRow { code: unit.code_of(k), item: unit.item.clone(), part, cut: blank.cut });
+                rows.entry((p.board, cid)).or_default().push(CutRow {
+                    code: unit.code_of(k),
+                    unit_code: unit.code.clone(),
+                    item: unit.item.clone(),
+                    part,
+                    cut: blank.cut,
+                    band: blank.band,
+                    has_holes: !blank.holes.is_empty() || !blank.slots.is_empty(),
+                });
             }
             for (id, n) in &x.hardware {
                 *hw.entry(id).or_default() += n * i.count;
@@ -187,15 +283,18 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 .collect();
             nest(&Board { sheet_l: b.sheet_l * 10, sheet_w: b.sheet_w * 10, grain, ..b.clone() }, &pieces, r.kerf * 10, r.trim * 10)
         });
-        BoardPlan { board: b.clone(), color_id, color, unit_price, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
+        BoardPlan { board: b.clone(), color_id, color, grain, unit_price, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
     });
     Production {
         units,
         boards: boards.collect(),
         edges: q.book.edges.iter().flat_map(|e| {
-            edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| {
-                let price = q.book.effective_edge_price(&e.id, &k.1);
-                (e.clone(), q.book.color_label(&k.1), *mm, price)
+            edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| EdgePlan {
+                edge: e.clone(),
+                color_id: k.1.clone(),
+                color: q.book.color_label(&k.1),
+                mm: *mm,
+                unit_price: q.book.effective_edge_price(&e.id, &k.1),
             })
         }).collect(),
         hardware: q.book.hardware.iter().filter_map(|h| Some((h.clone(), *hw.get(h.id.as_str())?))).collect(),

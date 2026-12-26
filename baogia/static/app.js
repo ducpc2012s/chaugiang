@@ -262,3 +262,390 @@ function veCapNhat() {
   box.replaceChildren(...out);
 }
 if ($('.top')) capNhat();
+
+// ------------------------------------------------------------- Bàn làm việc Vật tư & cắt ván
+(function initVatTu() {
+  const root = $('.vt-page');
+  if (!root) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const $$ = (s, r = root) => [...r.querySelectorAll(s)];
+  const tabs = $$('[data-vt-tab]');
+  const panels = {
+    overview: $('#vt-panel-overview', root),
+    cut: $('#vt-panel-cut', root),
+    supplies: $('#vt-panel-supplies', root),
+  };
+  const boardBtns = $$('[data-vt-board]');
+  const boardPanes = $$('.vt-board-pane');
+  const cabBtns = $$('[data-vt-cab]');
+  const modeBtns = $$('[data-vt-mode]');
+  const searchEl = $('#vt-search', root);
+  const dlg = $('#vt-zoom-dlg', root);
+
+  let curBoard = 0, curCab = 'all', curMode = 'split', curSel = '', zoomState = { board: 0, sheet: 0 };
+
+  function setTab(name, focusTab = false) {
+    if (!panels[name]) return;
+    tabs.forEach(t => {
+      const on = t.dataset.vtTab === name;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      if (on && focusTab) t.focus();
+      if (on) t.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    Object.entries(panels).forEach(([k, el]) => { if (el) el.hidden = k !== name; });
+  }
+
+  function setBoard(idx) {
+    if (idx < 0 || idx >= boardPanes.length) return;
+    curBoard = idx;
+    boardBtns.forEach((b, i) => {
+      const on = i === idx;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    boardPanes.forEach((p, i) => { p.hidden = i !== idx; });
+    applyFilters();
+    const firstRow = $('tr.vt-cut-row:not([hidden])', boardPanes[curBoard]);
+    selectPiece(firstRow ? firstRow.dataset.code : '', false);
+  }
+
+  function applyFilters() {
+    const pane = boardPanes[curBoard];
+    if (!pane) return;
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const matchedCodes = new Set();
+    $$('tr.vt-cut-row', pane).forEach(tr => {
+      const okCab = curCab === 'all' || tr.dataset.unit === curCab;
+      const okQ = !q || (tr.dataset.search || '').includes(q);
+      const show = okCab && okQ;
+      tr.hidden = !show;
+      if (show) matchedCodes.add(tr.dataset.code);
+    });
+    const filtering = curCab !== 'all' || !!q;
+    $$('g.pc-g', pane).forEach(g => {
+      g.classList.toggle('dim', filtering && !matchedCodes.has(g.dataset.code));
+    });
+  }
+
+  function setMode(mode) {
+    curMode = mode;
+    modeBtns.forEach(b => b.classList.toggle('active', b.dataset.vtMode === mode));
+    $$('.vt-split', root).forEach(s => {
+      s.classList.toggle('mode-cad', mode === 'cad');
+      s.classList.toggle('mode-tbl', mode === 'tbl');
+    });
+  }
+
+  function rowData(pane, code) {
+    const tr = pane && code ? $(`tr.vt-cut-row[data-code="${CSS.escape(code)}"]`, pane) : null;
+    if (!tr) return null;
+    return {
+      code: tr.dataset.code || '',
+      name: tr.dataset.name || '',
+      item: tr.dataset.item || '',
+      fin: tr.dataset.fin || '',
+      cut: tr.dataset.cut || '',
+      qty: tr.dataset.qty || '',
+      edge: tr.dataset.edge || '—',
+      band: tr.dataset.band || '0000',
+      cnc: tr.dataset.cnc || 'Cắt thẳng',
+      tr,
+    };
+  }
+
+  function scrollInside(box, el) {
+    if (!box || !el) return;
+    const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
+    const visBottom = Math.min(br.bottom, window.innerHeight - 40);
+    if (er.top < br.top + 36 || er.bottom > visBottom - 16) {
+      box.scrollTop += (er.top - br.top) - Math.max(44, (visBottom - br.top) * 0.25);
+    }
+  }
+
+  function selectPiece(code, scrollTarget) {
+    const pane = boardPanes[curBoard];
+    if (!pane) return;
+    curSel = code || '';
+    $$('tr.vt-cut-row.sel, g.pc-g.sel', pane).forEach(el => el.classList.remove('sel'));
+    const info = rowData(pane, curSel);
+    const bar = $('.vt-sel-bar', pane);
+    if (!info) {
+      if (bar) $('.vt-sel-txt', bar).textContent = 'Rê chuột hoặc bấm vào chi tiết trên sơ đồ hoặc bảng cắt để đối chiếu trực tiếp.';
+      return;
+    }
+    info.tr.classList.add('sel');
+    const pieces = $$(`g.pc-g[data-code="${CSS.escape(curSel)}"]`, pane);
+    pieces.forEach(g => g.classList.add('sel'));
+    if (scrollTarget === 'row') scrollInside($('.vt-cut-card .xl-wrap', pane), info.tr);
+    if (scrollTarget === 'sheet' && pieces[0]) scrollInside($('.vt-cad-grid', pane), pieces[0].closest('figure.vt-sheet'));
+
+    if (bar) {
+      const sheetFig = pieces[0]?.closest('figure.vt-sheet');
+      const sIdx = sheetFig ? Number(sheetFig.dataset.sheetIdx) : 0;
+      const txt = $('.vt-sel-txt', bar);
+      txt.replaceChildren();
+      const mk = (t, cls, text) => { const n = document.createElement(t); if (cls) n.className = cls; n.textContent = text; return n; };
+      txt.append(
+        mk('span', '', 'Đang chọn: '),
+        mk('span', 'vt-code-tag', info.code),
+        mk('b', '', info.name),
+        mk('span', '', ` · Cắt ${info.cut} mm · Dán cạnh: ${info.edge}`),
+        sheetFig ? mk('span', 'pill pill-oak', `Sơ đồ ${sIdx + 1}`) : mk('span', '', '')
+      );
+      const zBtn = $('.vt-zoom-btn', bar);
+      if (zBtn) zBtn.dataset.zoomSheet = String(sIdx);
+    }
+  }
+
+  function hoverPiece(pane, code, on) {
+    if (!pane || !code) return;
+    const esc = CSS.escape(code);
+    $$(`tr.vt-cut-row[data-code="${esc}"], g.pc-g[data-code="${esc}"]`, pane).forEach(el => el.classList.toggle('hov', on));
+  }
+
+  // --- Hộp thoại Phóng to sơ đồ xưởng (native <dialog> + thước mm + minh hoạ 4 cạnh) ---
+  function renderMiniEdge(info) {
+    const svg = $('#vt-mini-edge', root);
+    if (!svg) return;
+    svg.replaceChildren();
+    const el = (t, a) => { const n = document.createElementNS(NS, t); Object.entries(a).forEach(([k, v]) => n.setAttribute(k, v)); return n; };
+    svg.append(el('rect', { x: 26, y: 14, width: 168, height: 64, rx: 3, fill: '#fff', stroke: '#b8afa3', 'stroke-width': 1.5 }));
+    const m = info ? info.band : '0000';
+    if (m[0] === '1') svg.append(el('line', { x1: 26, y1: 14, x2: 194, y2: 14, stroke: '#d4551d', 'stroke-width': 4.5 }));
+    if (m[1] === '1') svg.append(el('line', { x1: 194, y1: 14, x2: 194, y2: 78, stroke: '#d4551d', 'stroke-width': 4.5 }));
+    if (m[2] === '1') svg.append(el('line', { x1: 26, y1: 78, x2: 194, y2: 78, stroke: '#d4551d', 'stroke-width': 4.5 }));
+    if (m[3] === '1') svg.append(el('line', { x1: 26, y1: 14, x2: 26, y2: 78, stroke: '#d4551d', 'stroke-width': 4.5 }));
+    const txt = el('text', { x: 110, y: 49, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 700, fill: '#1c1917' });
+    txt.textContent = info ? `${info.cut} mm` : '—';
+    svg.append(txt);
+  }
+
+  function updateInspector(pane, code) {
+    const info = rowData(pane, code);
+    const set = (id, v) => { const n = $(id, root); if (n) n.textContent = v; };
+    if (!info) {
+      set('#vt-in-code', '—'); set('#vt-in-name', 'Bấm một chi tiết trên sơ đồ');
+      set('#vt-in-item', '—'); set('#vt-in-fin', '—'); set('#vt-in-cut', '—');
+      set('#vt-in-qty', '—'); set('#vt-in-edge', '—'); set('#vt-in-cnc', '—');
+      renderMiniEdge(null); return;
+    }
+    set('#vt-in-code', info.code);
+    set('#vt-in-name', info.name);
+    set('#vt-in-item', info.item);
+    set('#vt-in-fin', `${info.fin} mm`);
+    set('#vt-in-cut', `${info.cut} mm`);
+    set('#vt-in-qty', `${info.qty} tấm`);
+    set('#vt-in-edge', info.edge);
+    set('#vt-in-cnc', info.cnc);
+    renderMiniEdge(info);
+    const host = $('#vt-zoom-svg', root);
+    if (host) {
+      $$('g.pc-g.sel', host).forEach(g => g.classList.remove('sel'));
+      $$(`g.pc-g[data-code="${CSS.escape(code)}"]`, host).forEach(g => g.classList.add('sel'));
+    }
+  }
+
+  function buildRulerSvg(srcSvg, sl, sw) {
+    const padL = 138, padT = 76;
+    const outer = document.createElementNS(NS, 'svg');
+    outer.setAttribute('class', 'cad-svg');
+    outer.setAttribute('viewBox', `0 0 ${sl + padL + 42} ${sw + padT + 30}`);
+    const mk = (t, a, text) => { const n = document.createElementNS(NS, t); Object.entries(a).forEach(([k, v]) => n.setAttribute(k, v)); if (text !== undefined) n.textContent = text; return n; };
+    const stepX = sl > 1800 ? 600 : 400;
+    const ticksX = [];
+    for (let x = 0; x < sl - stepX * 0.45; x += stepX) ticksX.push(x);
+    ticksX.push(sl);
+    ticksX.forEach(x => {
+      outer.append(mk('line', { class: 'ruler-line', x1: padL + x, y1: padT - 18, x2: padL + x, y2: padT - 4 }));
+      outer.append(mk('text', { class: 'ruler-txt', x: padL + x, y: padT - 26, 'text-anchor': x === 0 ? 'start' : x === sl ? 'end' : 'middle' }, String(x)));
+    });
+    const stepY = sw > 900 ? 600 : 400;
+    const ticksY = [];
+    for (let y = 0; y < sw - stepY * 0.45; y += stepY) ticksY.push(y);
+    ticksY.push(sw);
+    ticksY.forEach(y => {
+      outer.append(mk('line', { class: 'ruler-line', x1: padL - 18, y1: padT + y, x2: padL - 4, y2: padT + y }));
+      outer.append(mk('text', { class: 'ruler-txt', x: padL - 24, y: padT + y + 12, 'text-anchor': 'end' }, String(y)));
+    });
+    const inner = document.createElementNS(NS, 'g');
+    inner.setAttribute('transform', `translate(${padL} ${padT})`);
+    [...srcSvg.children].forEach(c => inner.append(c.cloneNode(true)));
+    outer.append(inner);
+    return outer;
+  }
+
+  function renderZoom() {
+    if (!dlg) return;
+    const pane = boardPanes[zoomState.board];
+    if (!pane) return;
+    const figs = $$('figure.vt-sheet', pane);
+    if (!figs.length) return;
+    zoomState.sheet = Math.max(0, Math.min(zoomState.sheet, figs.length - 1));
+    const fig = figs[zoomState.sheet];
+    const sl = Number(pane.dataset.sl) || 2440;
+    const sw = Number(pane.dataset.sw) || 1220;
+    const qty = Number(fig.dataset.sheetQty) || 1;
+    const pct = fig.dataset.sheetPct || '0';
+
+    $('#vt-zoom-title', dlg).textContent = `Sơ đồ ${zoomState.sheet + 1} · ${pane.dataset.boardTitle || ''}`;
+    const qEl = $('#vt-zoom-qty', dlg);
+    qEl.textContent = qty > 1 ? `× ${qty} tấm` : '1 tấm';
+    $('#vt-zoom-dims', dlg).textContent = `${sl} × ${sw} mm · Dùng ${pct}%`;
+    $('#vt-zoom-count', dlg).textContent = `${figs.length} mẫu cắt`;
+
+    const host = $('#vt-zoom-svg', dlg);
+    const srcSvg = $('svg.cad-svg', fig);
+    host.replaceChildren(buildRulerSvg(srcSvg, sl, sw));
+    $$('g.pc-g', host).forEach(g => {
+      g.classList.remove('dim', 'hov');
+      g.onclick = () => updateInspector(pane, g.dataset.code);
+      g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); updateInspector(pane, g.dataset.code); } };
+    });
+
+    const thumbs = $('#vt-zoom-thumbs', dlg);
+    thumbs.replaceChildren(...figs.map((f, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'vt-thumb' + (i === zoomState.sheet ? ' active' : '');
+      const left = document.createElement('div');
+      const title = document.createElement('b');
+      const qn = Number(f.dataset.sheetQty) || 1;
+      title.textContent = `Sơ đồ ${i + 1}` + (qn > 1 ? ` (× ${qn} tấm)` : '');
+      const sub = document.createElement('small');
+      sub.textContent = `${f.dataset.sheetPieces || 0} chi tiết`;
+      left.append(title, sub);
+      const pill = document.createElement('span');
+      pill.className = 'pill pill-ok';
+      pill.textContent = `${f.dataset.sheetPct || 0}%`;
+      b.append(left, pill);
+      b.onclick = () => { zoomState.sheet = i; renderZoom(); };
+      return b;
+    }));
+
+    $('#vt-zoom-prev', dlg).disabled = zoomState.sheet <= 0;
+    $('#vt-zoom-next', dlg).disabled = zoomState.sheet >= figs.length - 1;
+
+    const firstCode = curSel && $(`g.pc-g[data-code="${CSS.escape(curSel)}"]`, host)
+      ? curSel
+      : $('g.pc-g', host)?.dataset.code || '';
+    updateInspector(pane, firstCode);
+  }
+
+  function openZoom(bIdx, sIdx) {
+    if (!dlg) return;
+    zoomState = { board: bIdx, sheet: sIdx };
+    renderZoom();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  // Fallback light-dismiss cho trình duyệt chưa hỗ trợ `closedby="any"` (Modern Web Guidance)
+  if (dlg && !('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let downOut = false;
+    dlg.addEventListener('pointerdown', e => { downOut = outside(e); });
+    dlg.addEventListener('pointerup', e => { if (downOut && outside(e)) dlg.close(); });
+  }
+
+  // Gắn sự kiện tab + điều hướng phím mũi tên chuẩn ARIA tablist
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => setTab(t.dataset.vtTab));
+    t.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      setTab(tabs[next].dataset.vtTab, true);
+    });
+  });
+
+  // Bấm dòng ván trên Tab 1 → mở thẳng sơ đồ cắt loại ván đó
+  $$('[data-open-board]').forEach(el => {
+    const go = () => { setTab('cut'); setBoard(Number(el.dataset.openBoard)); };
+    el.addEventListener('click', e => { if (e.target.closest('button') && el.tagName === 'TR') return; go(); });
+    if (el.tagName === 'TR') el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+
+  boardBtns.forEach(b => b.addEventListener('click', () => setBoard(Number(b.dataset.vtBoard))));
+  cabBtns.forEach(b => b.addEventListener('click', () => {
+    cabBtns.forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    curCab = b.dataset.vtCab || 'all';
+    applyFilters();
+  }));
+  modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.vtMode)));
+  searchEl?.addEventListener('input', applyFilters);
+
+  // Đồng bộ hai chiều CAD SVG ↔ Bảng cắt Excel
+  boardPanes.forEach(pane => {
+    pane.addEventListener('pointerover', e => {
+      const t = e.target.closest('tr.vt-cut-row, g.pc-g');
+      if (t) hoverPiece(pane, t.dataset.code, true);
+    });
+    pane.addEventListener('pointerout', e => {
+      const t = e.target.closest('tr.vt-cut-row, g.pc-g');
+      if (t) hoverPiece(pane, t.dataset.code, false);
+    });
+    pane.addEventListener('click', e => {
+      const z = e.target.closest('[data-zoom-board]');
+      if (z) { openZoom(Number(z.dataset.zoomBoard), Number(z.dataset.zoomSheet || 0)); return; }
+      const g = e.target.closest('g.pc-g');
+      if (g) { selectPiece(g.dataset.code, 'row'); return; }
+      const tr = e.target.closest('tr.vt-cut-row');
+      if (tr) selectPiece(tr.dataset.code, 'sheet');
+    });
+    pane.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const g = e.target.closest('g.pc-g');
+      if (g) { e.preventDefault(); selectPiece(g.dataset.code, 'row'); return; }
+      const tr = e.target.closest('tr.vt-cut-row');
+      if (tr) { e.preventDefault(); selectPiece(tr.dataset.code, 'sheet'); }
+    });
+  });
+
+  if (dlg) {
+    $('[data-zoom-close]', dlg)?.addEventListener('click', () => dlg.close());
+    $('#vt-zoom-prev', dlg)?.addEventListener('click', () => { zoomState.sheet--; renderZoom(); });
+    $('#vt-zoom-next', dlg)?.addEventListener('click', () => { zoomState.sheet++; renderZoom(); });
+    $$('[data-zoom-tog]', dlg).forEach(b => b.addEventListener('click', () => {
+      b.classList.toggle('on');
+      const host = $('#vt-zoom-svg', dlg);
+      host.classList.toggle('hide-' + b.dataset.zoomTog, !b.classList.contains('on'));
+    }));
+    dlg.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft' && zoomState.sheet > 0) { e.preventDefault(); zoomState.sheet--; renderZoom(); }
+      if (e.key === 'ArrowRight') {
+        const total = $$('figure.vt-sheet', boardPanes[zoomState.board]).length;
+        if (zoomState.sheet < total - 1) { e.preventDefault(); zoomState.sheet++; renderZoom(); }
+      }
+    });
+  }
+
+  // Tab 3: Lọc nhóm & lưu ô tích "Đã đặt" trên localStorage
+  const supBtns = $$('[data-sup-cat]');
+  supBtns.forEach(b => b.addEventListener('click', () => {
+    supBtns.forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    const cat = b.dataset.supCat;
+    $$('tr[data-sup-row]', root).forEach(tr => { tr.hidden = cat !== 'all' && tr.dataset.supRow !== cat; });
+  }));
+
+  const storeKey = 'cg-vt-buy-' + (root.dataset.vtKey || '0');
+  let bought = {};
+  try { bought = JSON.parse(localStorage.getItem(storeKey) || '{}') || {}; } catch { bought = {}; }
+  $$('input[data-buy-key]', root).forEach(cb => {
+    const k = cb.dataset.buyKey;
+    if (bought[k]) cb.checked = true;
+    cb.closest('tr')?.classList.toggle('vt-bought', cb.checked);
+    cb.addEventListener('change', () => {
+      cb.closest('tr')?.classList.toggle('vt-bought', cb.checked);
+      if (cb.checked) bought[k] = 1; else delete bought[k];
+      try { localStorage.setItem(storeKey, JSON.stringify(bought)); } catch { /* bỏ qua */ }
+    });
+  });
+
+  if (boardPanes.length) selectPiece($('tr.vt-cut-row', boardPanes[0])?.dataset.code || '', false);
+})();
+

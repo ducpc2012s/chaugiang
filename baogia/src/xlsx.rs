@@ -169,12 +169,11 @@ pub fn production(q: &Quote, p: &Production) -> Res<Vec<u8>> {
     for (n, h) in ["Vật tư", "ĐVT", "Số lượng", "Đơn giá (đ)", "Thành tiền (đ)"].iter().enumerate() {
         ws.write_with_format(2, n as u16, *h, &head)?;
     }
-    let edge_m = |mm: i64| round_half_up(Decimal::from(mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + r.edge_waste_pct / Decimal::ONE_HUNDRED), 1);
     let boards = p.boards.iter().map(|b| {
         if b.board.by_area { (b.title(), "m²".to_string(), round_half_up(m2(b.area_mm2), 2), b.unit_price) }
         else { (b.title(), "tấm".into(), Decimal::from(b.sheets()), b.unit_price) }
     });
-    let edges = p.edges.iter().map(|(e, color, mm, price)| (title(&e.name, color.as_deref()), "m".to_string(), edge_m(*mm), *price));
+    let edges = p.edges.iter().map(|e| (e.title(), "m".to_string(), e.buy_m(r), e.unit_price));
     let hw = p.hardware.iter().map(|(h, n)| (h.name.clone(), h.unit.clone(), Decimal::from(*n), h.price));
     let mut row = 3;
     let mut sum = 0;
