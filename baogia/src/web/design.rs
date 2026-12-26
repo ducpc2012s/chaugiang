@@ -1,6 +1,6 @@
 //! Tab thiết kế 3D: danh sách, khung trang vẽ và dữ liệu cho giao diện.
 
-use super::{App, Edit, Err, Res, S, XLSX, download, drawings, goto, production, ui::*};
+use super::{App, Edit, Err, Res, S, XLSX, download, drawings, goto, icons, production, ui::*};
 use crate::{calc::calc_quote, design::*, form::CutKind, model::*, money::fmt_money, production::plan, scene, store::{DesignRow, Store}, style::{DoorStyle, Pull, Rack}};
 use axum::{
     Form, Json,
@@ -58,18 +58,29 @@ fn load(s: &Store, id: i64) -> Res<(Design, i64)> {
 }
 
 fn list(rows: &[DesignRow], search: &str, trash: bool) -> Html {
+    let on = |x: bool| x.then_some("true");
     let body = html! {
         div.bar {
-            h1 { @if trash { "Thùng rác" } @else { "Thiết kế 3D" } }
+            div.titled {
+                h1 { @if trash { "Thùng rác · 3D" } @else { "Thiết kế 3D" } }
+                span.sub { "(" (rows.len()) ")" }
+            }
             div.actions {
-                button data-act="sample" { "Mở căn hộ mẫu" }
-                button.primary data-act="new" { "+ Thiết kế mới" }
+                button data-act="sample" { (icons::home()) "Mở căn hộ mẫu" }
+                button.primary data-act="new" { (icons::plus()) "Thiết kế mới" }
             }
         }
         form.filter method="get" action="/thiet-ke" {
-            input type="search" name="q" value=(search) placeholder="Tìm tên công trình, khách hàng, điện thoại…" aria-label="Tìm thiết kế";
-            select name="tt" aria-label="Loại" { option value="" { "Đang dùng" } option value="rac" selected[trash] { "Thùng rác" } }
-            button { "Tìm" }
+            div.search-box {
+                (icons::search())
+                input type="search" name="q" value=(search) placeholder="Tìm tên công trình, khách hàng, điện thoại…" aria-label="Tìm thiết kế";
+            }
+            @if trash { input type="hidden" name="tt" value="rac"; }
+            nav.pills aria-label="Trạng thái bản vẽ" {
+                a href="/thiet-ke" aria-current=[on(!trash)] { "Đang dùng" }
+                a href="/thiet-ke?tt=rac" aria-current=[on(trash)] { (icons::trash()) "Thùng rác" }
+            }
+            button.icon-btn type="submit" title="Tìm" aria-label="Tìm" { (icons::search()) }
         }
         @if rows.is_empty() {
             div.empty {
@@ -81,16 +92,30 @@ fn list(rows: &[DesignRow], search: &str, trash: bool) -> Html {
                 }
             }
         } @else {
-            div.scroll { table.rows {
-                thead { tr { th { "Công trình" } th { "Khách hàng" } th.r { "Số phòng" } th.r { "Số đồ vật" } th { "Sửa lần cuối" } th {} } }
+            div.scroll role="region" aria-label="Danh sách thiết kế 3D" tabindex="0" { table.rows {
+                thead { tr {
+                    th scope="col" { "Công trình" }
+                    th scope="col" { "Khách hàng" }
+                    th.r scope="col" { "Số phòng" }
+                    th.r scope="col" { "Số đồ vật" }
+                    th scope="col" { "Sửa lần cuối" }
+                    th.r scope="col" { "Thao tác" }
+                } }
                 tbody { @for r in rows { tr {
                     td { a href={ "/thiet-ke/" (r.id) } { b { @if r.name.is_empty() { "Chưa đặt tên" } @else { (r.name) } } } }
-                    td { (r.customer) } td.r { (r.rooms) } td.r { (r.objects) } td { (r.updated) }
+                    td { @if r.customer.is_empty() { span.mute { "chưa nhập" } } @else { (r.customer) } }
+                    td.r { (r.rooms) }
+                    td.r { (r.objects) }
+                    td.mute { (r.updated) }
                     td.r {
-                        @if trash { button.link data-act={ "restore:" (r.id) } { "Khôi phục" } }
-                        @else {
-                            button.link data-act={ "copy:" (r.id) } { "Nhân bản" }
-                            button.link data-act={ "trash:" (r.id) } data-confirm={ "Chuyển thiết kế “" (r.name) "” vào thùng rác?" } { "Xoá" }
+                        div.row-acts {
+                            @if trash {
+                                button.icon-btn.sm data-act={ "restore:" (r.id) } title="Khôi phục" aria-label="Khôi phục" { (icons::restore()) }
+                            } @else {
+                                a.btn.icon-btn.sm href={ "/thiet-ke/" (r.id) } title="Mở thiết kế 3D" aria-label="Mở thiết kế 3D" { (icons::cube_sm()) }
+                                button.icon-btn.sm data-act={ "copy:" (r.id) } title="Nhân bản" aria-label="Nhân bản" { (icons::copy()) }
+                                button.icon-btn.sm.danger data-act={ "trash:" (r.id) } data-confirm={ "Chuyển thiết kế “" (r.name) "” vào thùng rác?" } title="Xoá" aria-label="Xoá" { (icons::trash()) }
+                            }
                         }
                     }
                 } } }

@@ -151,11 +151,11 @@ document.addEventListener('click', e => {
 });
 
 // Chuột phải vào hạng mục hoặc khu vực: mở menu thao tác ngay tại con trỏ. Ô đang gõ vẫn dùng menu của trình duyệt (dán, chép).
-const rowMenu = e => (e.target.closest?.('.item:not(.head), .sechead') || null)?.querySelector('details.menu');
+const rowMenu = e => (e.target.closest?.('tr.xl-row, tr.xl-sec, .item:not(.head), .sechead') || null)?.querySelector('details.menu');
 let editing = null;
 document.addEventListener('mousedown', e => { if (e.button !== 2) return; editing = document.activeElement === e.target && e.target.matches('input, textarea, select') ? e.target : null; if (!editing && rowMenu(e)) e.preventDefault(); });
 document.addEventListener('contextmenu', e => {
-  const m = rowMenu(e); if (!m || editing === e.target || e.target.closest('.detail, details.menu') || m.closest('fieldset:disabled')) return;
+  const m = rowMenu(e); if (!m || editing === e.target || e.target.closest('.detail, tr.xl-detail, details.menu') || m.closest('fieldset:disabled')) return;
   e.preventDefault(); document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
   m.classList.add('tai-cho'); m.open = true; const b = m.querySelector('div');
   b.style.left = Math.max(8, Math.min(e.clientX, innerWidth - b.offsetWidth - 8)) + 'px'; b.style.top = Math.max(8, Math.min(e.clientY, innerHeight - b.offsetHeight - 8)) + 'px';
@@ -171,12 +171,37 @@ document.addEventListener('submit', e => {
   }
 });
 
-// Enter sang ô kế tiếp như Excel; bấm vào ô số thì chọn sẵn cả ô.
+// Điều hướng bảng tính kiểu Excel: ↑/↓ và Enter di chuyển theo cột giữa các dòng; Tab đi ngang; bấm ô số chọn sẵn cả ô.
+function excelMove(t, dir) {
+  const td = t.closest('td'), tr = td?.closest('tr'), tbl = tr?.closest('table.xl');
+  if (!tbl || tr.classList.contains('xl-detail')) return false;
+  const col = td.cellIndex;
+  const rows = [...tbl.querySelectorAll('tbody tr')].filter(r => r.offsetParent && !r.classList.contains('xl-detail') && !r.classList.contains('xl-sec') && !r.classList.contains('nhom') && !r.classList.contains('sua'));
+  let i = rows.indexOf(tr);
+  if (i < 0) return false;
+  for (i += dir; i >= 0 && i < rows.length; i += dir) {
+    const cell = rows[i].cells[col];
+    const target = cell?.querySelector('input[data-k]:not([type=hidden]):not(:disabled), select[data-k]:not(:disabled)');
+    if (target && target.offsetParent) { target.focus(); return true; }
+  }
+  return false;
+}
+
 document.addEventListener('keydown', e => {
   const t = e.target;
-  if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
-  if (e.key !== 'Enter' || t.nodeName !== 'INPUT' || !t.dataset.k || e.isComposing) return;
+  if (e.key === 'Escape') {
+    document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
+    if (t.matches?.('table.xl input, table.xl select, table.xl textarea')) t.blur();
+    return;
+  }
+  if (e.isComposing || !t.dataset?.k) return;
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.nodeName === 'INPUT' && t.type !== 'color' && t.closest('table.xl')) {
+    if (excelMove(t, e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
+    return;
+  }
+  if (e.key !== 'Enter' || t.nodeName !== 'INPUT') return;
   e.preventDefault();
+  if (t.closest('table.xl') && excelMove(t, e.shiftKey ? -1 : 1)) return;
   const all = [...document.querySelectorAll('#app input[data-k], #app select[data-k], #app textarea[data-k]')].filter(x => x.offsetParent && !x.matches(':disabled'));
   const n = all[all.indexOf(t) + (e.shiftKey ? -1 : 1)];
   if (n) n.focus(); else t.blur();
@@ -184,7 +209,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('focusin', e => { if (e.target.matches('input.num')) e.target.select(); });
 
 // Khung nhập nhiều dòng tự cao theo nội dung.
-function fit(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+function fit(t) { t.style.height = 'auto'; t.style.height = Math.max(22, t.scrollHeight) + 'px'; }
 function grow() { document.querySelectorAll('textarea').forEach(fit); }
 grow();
 
@@ -211,8 +236,12 @@ async function capNhat(viec) {
 }
 function veCapNhat() {
   if (!banMoi) return;
-  const { phase, release: m, percent, error, installable, page } = banMoi, top = $('.top nav'), box = $('#cap-nhat');
-  if (m && top && !$('#ban-moi')) { const a = document.createElement('a'); a.id = 'ban-moi'; a.href = '/cai-dat#cap-nhat'; a.textContent = 'Có bản mới ' + m.version; top.after(a); }
+  const { phase, release: m, percent, error, installable, page } = banMoi, slot = $('#upd-slot'), top = $('.top nav'), box = $('#cap-nhat');
+  if (m && !$('#ban-moi')) {
+    const a = document.createElement('a'); a.id = 'ban-moi'; a.href = '/cai-dat#cap-nhat'; a.textContent = 'Có bản mới ' + m.version;
+    if (slot) slot.replaceChildren(a);
+    else if (top) top.after(a);
+  }
   if (!box) return;
   const line = (t, c) => { const p = document.createElement('p'); p.textContent = t; if (c) p.className = c; return p; };
   const button = (t, f, c) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (c) b.className = c; b.onclick = f; return b; };

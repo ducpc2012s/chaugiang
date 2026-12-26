@@ -1,33 +1,73 @@
-//! Trang danh sách và trang soạn báo giá.
+//! Trang danh sách và trang soạn báo giá (Clean, Icon-first & lưới bảng tính Excel).
 
-use super::ui::*;
+use super::{icons, ui::*};
 use crate::{calc::*, model::*, money::*, store::Row, style::*};
 use maud::{Html, html};
 use rust_decimal::Decimal;
 
+fn margin_pill_class(m: Decimal, min: Decimal) -> &'static str {
+    if m < min {
+        "mpill lo"
+    } else if m < min + Decimal::from(5) {
+        "mpill mid"
+    } else {
+        "mpill"
+    }
+}
+
 pub fn list(rows: &[Row], search: &str, status: Option<Status>, trash: bool) -> Html {
     let sum = |s: Status| rows.iter().filter(|r| r.status == s).fold((0, 0i64), |a, r| (a.0 + 1, a.1 + r.total));
+    let on = |x: bool| x.then_some("true");
     let body = html! {
         div.bar {
-            h1 { @if trash { "Thùng rác" } @else { "Báo giá" } }
-            button.primary data-act="new" { "+ Lập báo giá mới" }
+            div.titled {
+                h1 { @if trash { "Thùng rác" } @else { "Báo giá" } }
+                span.sub { "(" (rows.len()) ")" }
+            }
+            div.actions {
+                button.primary data-act="new" { (icons::plus()) "Lập báo giá mới" }
+            }
         }
         @if !trash && search.is_empty() && status.is_none() && !rows.is_empty() {
             div.stats {
                 @for s in Status::ALL {
                     @let (n, t) = sum(*s);
-                    a.stat href={ "/?tt=" (s.code()) } { span { (s.label()) } b { (n) } small { (fmt_money(t)) " đ" } }
+                    @let cls = match s {
+                        Status::Won => "stat st-chot",
+                        Status::Sent => "stat st-gui",
+                        _ => "stat",
+                    };
+                    a class=(cls) href={ "/?tt=" (s.code()) } {
+                        span.st-l { (s.label()) }
+                        span.st-ic {
+                            @match s {
+                                Status::Draft => (icons::edit()),
+                                Status::Sent => (icons::send()),
+                                Status::Won => (icons::check_circle()),
+                                Status::Lost => (icons::x_mark()),
+                            }
+                        }
+                        b { (n) }
+                        small { (fmt_money(t)) " đ" }
+                    }
                 }
             }
         }
         form.filter method="get" action="/" {
-            input type="search" name="q" value=(search) placeholder="Tìm số báo giá, tên khách, điện thoại, công trình…" aria-label="Tìm báo giá";
-            select name="tt" aria-label="Trạng thái" {
-                option value="" { "Mọi trạng thái" }
-                @for s in Status::ALL { option value=(s.code()) selected[status == Some(*s)] { (s.label()) } }
-                option value="rac" selected[trash] { "Thùng rác" }
+            div.search-box {
+                (icons::search())
+                input type="search" name="q" value=(search) placeholder="Tìm số báo giá, tên khách, điện thoại, công trình…" aria-label="Tìm báo giá";
             }
-            button { "Tìm" }
+            @if let Some(s) = status { input type="hidden" name="tt" value=(s.code()); }
+            @if trash { input type="hidden" name="tt" value="rac"; }
+            nav.pills aria-label="Lọc trạng thái" {
+                a href="/" aria-current=[on(!trash && status.is_none())] { "Tất cả" }
+                @for s in Status::ALL {
+                    a href={ "/?tt=" (s.code()) } aria-current=[on(status == Some(*s))] { (s.label()) }
+                }
+                a href="/?tt=rac" aria-current=[on(trash)] { (icons::trash()) "Thùng rác" }
+            }
+            button.icon-btn type="submit" title="Tìm" aria-label="Tìm" { (icons::search()) }
         }
         @if rows.is_empty() {
             div.empty {
@@ -36,24 +76,48 @@ pub fn list(rows: &[Row], search: &str, status: Option<Status>, trash: bool) -> 
                 @else { p { "Chưa có báo giá nào. Bấm “Lập báo giá mới” để bắt đầu; trước đó nên cập nhật " a href="/bang-gia" { "bảng giá" } " theo giá nhập thực tế của xưởng." } }
             }
         } @else {
-            div.scroll { table.rows {
-                thead { tr { th { "Số" } th { "Ngày" } th { "Khách hàng" } th { "Công trình" } th.r { "Tổng cộng (đ)" } th.r.noibo { "Lãi" } th { "Trạng thái" } th {} } }
+            div.scroll role="region" aria-label="Danh sách báo giá" tabindex="0" { table.rows {
+                thead { tr {
+                    th scope="col" { "Số BG" }
+                    th scope="col" { "Ngày" }
+                    th scope="col" { "Khách hàng" }
+                    th scope="col" { "Công trình" }
+                    th.r scope="col" { "Tổng cộng (đ)" }
+                    th.r.von.noibo scope="col" { "Lãi" }
+                    th scope="col" { "Trạng thái" }
+                    th.r scope="col" { "Thao tác" }
+                } }
                 tbody { @for r in rows { tr {
                     td { a href={ "/bao-gia/" (r.id) } { b { (r.code) } } }
-                    td { (vn_date(r.date)) }
+                    td.mute { (vn_date(r.date)) }
                     td { @if r.customer.is_empty() { span.mute { "chưa nhập" } } @else { (r.customer) } }
                     td { (r.project) }
-                    td.r { (fmt_money(r.total)) }
-                    td.r.noibo { @match &r.margin { Some(m) => { (m.replace('.', ",")) "%" } None => span.mute title="Còn hạng mục chưa có giá vốn" { "—" } } }
+                    td.r { b { (fmt_money(r.total)) } }
+                    td.r.noibo {
+                        @match &r.margin {
+                            Some(m) => {
+                                @let low = m.starts_with('-') || m.parse::<f64>().is_ok_and(|v| v < 15.0);
+                                span class=(if low { "mpill lo" } else { "mpill" }) { (m.replace('.', ",")) "%" }
+                            }
+                            None => span.mute title="Còn hạng mục chưa có giá vốn" { "—" }
+                        }
+                    }
                     td { span.tag.(r.status.code()) { (r.status.label()) } }
                     td.r {
-                        @if trash { button.link data-act={ "restore:" (r.id) } { "Khôi phục" } }
-                        @else { button.link data-act={ "trash:" (r.id) } data-confirm={ "Chuyển báo giá " (r.code) " vào thùng rác?" } { "Xoá" } }
+                        div.row-acts {
+                            @if trash {
+                                button.icon-btn.sm data-act={ "restore:" (r.id) } title="Khôi phục" aria-label={ "Khôi phục " (r.code) } { (icons::restore()) }
+                            } @else {
+                                a.btn.icon-btn.sm href={ "/bao-gia/" (r.id) } title="Mở soạn báo giá" aria-label={ "Mở " (r.code) } { (icons::edit()) }
+                                a.btn.icon-btn.sm href={ "/bao-gia/" (r.id) "/in" } target="_blank" title="Xem & in PDF" aria-label={ "In PDF " (r.code) } { (icons::printer()) }
+                                a.btn.icon-btn.sm href={ "/bao-gia/" (r.id) "/excel" } title="Tải Excel" aria-label={ "Excel " (r.code) } { (icons::excel()) }
+                                button.icon-btn.sm.danger data-act={ "trash:" (r.id) } data-confirm={ "Chuyển báo giá " (r.code) " vào thùng rác?" } title="Chuyển vào thùng rác" aria-label={ "Xoá " (r.code) } { (icons::trash()) }
+                            }
+                        }
                     }
                 } } }
             } }
         }
-        p.foot { (cost_toggle()) }
     };
     page("Danh sách", Tab::Quotes, body)
 }
@@ -104,48 +168,62 @@ pub fn editor(x: &Ctx) -> Html {
             div.titled {
                 h1 { (q.code()) }
                 (select_bare("status", q.status.code(), "Trạng thái", Status::ALL.iter().map(|s| (s.code(), s.label()))))
+                @if q.design.is_some() {
+                    span.badge-3d title="Gắn với bản vẽ thiết kế 3D" { (icons::cube_sm()) "3D" }
+                }
             }
             div.actions {
-                a.btn.primary href={ "/bao-gia/" (q.id) "/in" } target="_blank" { "Xem & in PDF" }
-                a.btn href={ "/bao-gia/" (q.id) "/excel" } { "Tải Excel" }
-                @if let Some(d) = q.design { a.btn href={ "/thiet-ke/" (d) } { "Mở bản vẽ 3D" } }
-                (cost_toggle())
-                details.menu { summary aria-label="Thao tác khác" { "⋯" } div {
-                    a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { "Vật tư & cắt ván" }
-                    a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { "Bản vẽ sản xuất" }
-                    button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { "Tạo bản điều chỉnh" }
-                    button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { "Nhân bản báo giá" }
-                } }
+                @if let Some(d) = q.design {
+                    a.btn.icon-btn href={ "/thiet-ke/" (d) } title="Mở bản vẽ 3D" aria-label="Mở bản vẽ 3D" {
+                        (icons::cube_sm())
+                        @if x.design_stale.is_some() { span.dot aria-hidden="true" {} }
+                    }
+                }
+                a.btn.icon-btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } title="Vật tư & cắt ván" aria-label="Vật tư & cắt ván" { (icons::scissors()) }
+                a.btn.icon-btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } title="Bản vẽ sản xuất" aria-label="Bản vẽ sản xuất" { (icons::blueprint()) }
+                (cost_toggle_icon())
+                a.btn href={ "/bao-gia/" (q.id) "/excel" } title="Xuất bảng báo giá Excel cho khách" { (icons::excel()) "Tải Excel" }
+                a.btn.primary href={ "/bao-gia/" (q.id) "/in" } target="_blank" title="Xem bản in A4 & lưu PDF gửi khách" { (icons::printer()) "Xem & in PDF" }
+                details.menu {
+                    summary aria-label="Thao tác khác" title="Thao tác khác" { (icons::more()) }
+                    div {
+                        a.btn.noibo href={ "/bao-gia/" (q.id) "/san-xuat" } { (icons::scissors()) "Vật tư & cắt ván" }
+                        a.btn.noibo href={ "/bao-gia/" (q.id) "/ban-ve" } { (icons::blueprint()) "Bản vẽ sản xuất" }
+                        button data-act="revise" title="Giữ nguyên bản này, mở bản sửa mới cùng số" { (icons::file_plus()) "Tạo bản điều chỉnh" }
+                        button data-act="copy" title="Chép hạng mục sang một báo giá số mới" { (icons::copy()) "Nhân bản báo giá" }
+                    }
+                }
             }
         }
         @if locked {
-            div.note { "Báo giá đang khoá vì trạng thái là “" (q.status.label()) "”. Chuyển về “Đang soạn” để sửa, hoặc tạo “Bản điều chỉnh” để giữ lại bản đã gửi khách." }
+            div.note { (icons::lock()) span { "Báo giá đang khoá vì trạng thái là “" (q.status.label()) "”. Chuyển về “Đang soạn” để sửa, hoặc tạo “Bản điều chỉnh” để giữ lại bản đã gửi khách." } }
         }
-        @if let Some(n) = vat_notice(q, x.set) { div.note.warn { (n) } }
+        @if let Some(n) = vat_notice(q, x.set) { div.note.warn { (icons::alert()) span { (n) } } }
         @if !locked {
             @if let Some((did, ch)) = x.design_stale {
                 div.note {
-                    "Bản vẽ 3D đã thay đổi so với báo giá này (" b { (changes_summary(&ch)) } "). "
-                    button data-act="sync3d" data-confirm="Cập nhật báo giá theo bản vẽ 3D mới nhất? Các dòng và đơn giá đã sửa tay sẽ được giữ nguyên." { "Cập nhật từ bản vẽ 3D" }
-                    " "
-                    a.btn href={ "/thiet-ke/" (did) } { "Mở bản vẽ 3D" }
+                    (icons::sync())
+                    span { "Bản vẽ 3D đã thay đổi so với báo giá này (" b { (changes_summary(&ch)) } ")." }
+                    button.primary data-act="sync3d" data-confirm="Cập nhật báo giá theo bản vẽ 3D mới nhất? Các dòng và đơn giá đã sửa tay sẽ được giữ nguyên." { (icons::sync()) "Cập nhật từ bản vẽ 3D" }
+                    a.btn href={ "/thiet-ke/" (did) } { (icons::cube_sm()) "Mở bản vẽ 3D" }
                 }
             }
             @if mat_changed {
                 @let labels = diff.labels();
                 div.note.noibo {
-                    "Giá nhập đã thay đổi ở " b { (labels.len()) " mục" } " so với lúc lập báo giá này (" (labels.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if labels.len() > 3 { "…" } "). "
-                    button data-act="refresh" { "Cập nhật giá vốn" }
+                    (icons::alert())
+                    span { "Giá nhập đã thay đổi ở " b { (labels.len()) " mục" } " so với lúc lập báo giá này (" (labels.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if labels.len() > 3 { "…" } ")." }
+                    button data-act="refresh" { (icons::sync()) "Cập nhật giá vốn" }
                     @if rate_or_manual {
-                        " "
                         button data-act="refresh-all" data-confirm="Đồng bộ cả định mức nhân công, lợi nhuận theo nhóm, liên kết và giá vốn nhập tay từ Bảng giá?" { "Đồng bộ toàn bộ bảng giá" }
                     }
                 }
             } @else if rate_or_manual {
                 @let labels: Vec<String> = diff.labels().into_iter().chain(manual_changed.iter().cloned()).collect();
                 div.note.noibo {
-                    "Bảng giá xưởng đã thay đổi ở " b { (labels.len()) " mục" } " (" (labels.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if labels.len() > 3 { "…" } "). "
-                    button data-act="refresh-all" data-confirm="Đồng bộ định mức, lợi nhuận theo nhóm, liên kết và giá vốn nhập tay từ Bảng giá?" { "Đồng bộ toàn bộ bảng giá" }
+                    (icons::alert())
+                    span { "Bảng giá xưởng đã thay đổi ở " b { (labels.len()) " mục" } " (" (labels.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) @if labels.len() > 3 { "…" } ")." }
+                    button data-act="refresh-all" data-confirm="Đồng bộ định mức, lợi nhuận theo nhóm, liên kết và giá vốn nhập tay từ Bảng giá?" { (icons::sync()) "Đồng bộ toàn bộ bảng giá" }
                 }
             }
         }
@@ -153,11 +231,11 @@ pub fn editor(x: &Ctx) -> Html {
             div.layout {
                 div.work {
                     (customer_card(x))
-                    @for (n, s) in q.sections.iter().enumerate() { (section(x, n, s)) }
+                    (sections_sheet(x))
                     div.addsec {
                         span { "Thêm khu vực:" }
                         @for name in ["Phòng khách", "Phòng bếp", "Phòng ngủ Master", "Phòng ngủ", "Phòng làm việc", "Phòng vệ sinh", "Chi phí khác"] {
-                            button data-act={ "secadd:" (name) } { "+ " (name) }
+                            button data-act={ "secadd:" (name) } { (icons::plus()) (name) }
                         }
                     }
                     (terms_card(q, c))
@@ -171,24 +249,47 @@ pub fn editor(x: &Ctx) -> Html {
 
 fn customer_card(x: &Ctx) -> Html {
     let (q, u) = (x.q, &x.q.customer);
+    let extra_hint = if !u.address.is_empty() {
+        format!("Địa chỉ: {} · Hiệu lực {} ngày", u.address, q.valid_days)
+    } else {
+        format!("Hiệu lực {} ngày · Bấm để nhập địa chỉ, ngày, người lập, email, MST", q.valid_days)
+    };
     html! {
-        section.card.grid {
-            (input("customer.name", &u.name, "Khách hàng").class("w2").hint("Tên khách / công ty").list("dskhach").field())
-            (input("customer.phone", &u.phone, "Điện thoại").field())
-            (input("customer.address", &u.address, "Địa chỉ").class("w2").field())
-            (input("project", &q.project, "Công trình").class("w2").hint("VD: Căn hộ 12A08, Vinhomes…").field())
-            (date("date", q.date, "Ngày báo giá"))
-            (input("valid_days", &q.valid_days.to_string(), "Hiệu lực").num().suffix("ngày").field())
-            (input("sales", &q.sales, "Người lập").field())
-            (input("customer.email", &u.email, "Email").class("w2").field())
-            (input("customer.tax_code", &u.tax_code, "Mã số thuế").field())
-            datalist #dskhach { @for c in x.customers { option value=(c.name) { (c.phone) " " (c.address) } } }
+        section.cust-wrap {
+            div.cust-row {
+                div.cust-f.name-f {
+                    (icons::user())
+                    (input("customer.name", &u.name, "Khách hàng").hint("Tên khách / công ty").list("dskhach").bare())
+                }
+                div.cust-f {
+                    (icons::phone())
+                    (input("customer.phone", &u.phone, "Điện thoại").hint("Điện thoại").bare())
+                }
+                div.cust-f {
+                    (icons::building())
+                    (input("project", &q.project, "Công trình").hint("Công trình (VD: Vinhomes…)").bare())
+                }
+                span.cust-meta title="Ngày báo giá" { (icons::calendar()) (vn_date(q.date)) }
+                datalist #dskhach { @for c in x.customers { option value=(c.name) { (c.phone) " " (c.address) } } }
+            }
+            details.cust-extra-toggle {
+                summary { (icons::edit()) span { (extra_hint) } (icons::chevron_down()) }
+                div.cust-extra-body {
+                    div.grid {
+                        (input("customer.address", &u.address, "Địa chỉ").class("w2").field())
+                        (date("date", q.date, "Ngày báo giá"))
+                        (input("valid_days", &q.valid_days.to_string(), "Hiệu lực").num().suffix("ngày").field())
+                        (input("sales", &q.sales, "Người lập").field())
+                        (input("customer.email", &u.email, "Email").class("w2").field())
+                        (input("customer.tax_code", &u.tax_code, "Mã số thuế").field())
+                    }
+                }
+            }
         }
     }
 }
 
-fn section(x: &Ctx, n: usize, s: &Section) -> Html {
-    let sid = s.id;
+fn sections_sheet(x: &Ctx) -> Html {
     let mut groups: Vec<&str> = Vec::new();
     for p in &x.lib.products {
         if !groups.contains(&p.group.as_str()) {
@@ -196,31 +297,62 @@ fn section(x: &Ctx, n: usize, s: &Section) -> Html {
         }
     }
     html! {
-        section.card.sec id={ "sec" (sid) } {
-            div.sechead {
-                b.roman { (roman(n + 1)) }
-                (input(&format!("sec.{sid}.name"), &s.name, "Tên khu vực").bare())
-                b.secsum { (fmt_money(x.c.sections[&sid])) " đ" }
-                details.menu { summary aria-label="Thao tác với khu vực" { "⋯" } div {
-                    button data-act={ "secup:" (sid) } { "Chuyển lên" }
-                    button data-act={ "secdown:" (sid) } { "Chuyển xuống" }
-                    button data-act={ "secdup:" (sid) } { "Nhân bản khu vực" }
-                    button.danger data-act={ "secdel:" (sid) } data-confirm={ "Xoá khu vực “" (s.name) "” cùng " (s.items.len()) " hạng mục?" } { "Xoá khu vực" }
-                } }
-            }
-            @if !s.items.is_empty() {
-                div.item.head aria-hidden="true" {
-                    span { "#" } span { "Hạng mục" } span.r { "Dài" } span.r { "Sâu" } span.r { "Cao" } span.r { "SL" } span.r { "Khối lượng" } span.r.von.noibo { "Giá vốn" } span.r.bao { "Giá báo" } span.r { "Thành tiền" } span {}
+        div.sheet-wrap role="region" aria-label="Bảng tính hạng mục báo giá" tabindex="0" {
+            table.xl {
+                thead {
+                    tr {
+                        th.rn scope="col" { "#" }
+                        th scope="col" { "Hạng mục & Quy cách" }
+                        th.r.xl-dim scope="col" { "Dài" }
+                        th.r.xl-dim scope="col" { "Sâu" }
+                        th.r.xl-dim scope="col" { "Cao" }
+                        th.r.xl-sl scope="col" { "SL" }
+                        th.r.xl-kl scope="col" { "KL" }
+                        th.r.von.noibo.xl-von scope="col" { "Giá vốn" }
+                        th.r.bao.xl-bao scope="col" { "Giá báo" }
+                        th.r.xl-amt scope="col" { "Thành tiền" }
+                        th.r.xl-act scope="col" aria-label="Thao tác" {}
+                    }
                 }
-            }
-            @for (n, i) in s.items.iter().enumerate() { (item(x, sid, n, i)) }
-            div.additem {
-                select data-act-select={ "add:" (sid) ":" } aria-label="Thêm hạng mục" id={ "add" (sid) } {
-                    option value="" { "+ Thêm hạng mục…" }
-                    option value="trong" { "Dòng trống (tự nhập)" }
-                    @for g in groups { optgroup label=(g) { @for p in x.lib.products.iter().filter(|p| p.group == g) {
-                        option value=(p.id) { (p.name) @if p.price > 0 { " — " (fmt_money(p.price)) " đ/" (p.unit.short()) } }
-                    } } }
+                @for (n, s) in x.q.sections.iter().enumerate() {
+                    @let sid = s.id;
+                    tbody id={ "sec" (sid) } {
+                        tr.xl-sec {
+                            td colspan="7" {
+                                div.sec-bar {
+                                    b.roman { (roman(n + 1)) }
+                                    (input(&format!("sec.{sid}.name"), &s.name, "Tên khu vực").bare())
+                                    span.sec-cnt { "(" (s.items.len()) " mục)" }
+                                }
+                            }
+                            td.noibo {}
+                            td.r.mute.nho { "Cộng:" }
+                            td.r.sec-sum { (fmt_money(x.c.sections[&sid])) " đ" }
+                            td.xl-act {
+                                details.menu {
+                                    summary aria-label="Thao tác với khu vực" title="Thao tác khu vực" { (icons::more()) }
+                                    div {
+                                        button data-act={ "secup:" (sid) } { (icons::arrow_up()) "Chuyển lên" }
+                                        button data-act={ "secdown:" (sid) } { (icons::arrow_down()) "Chuyển xuống" }
+                                        button data-act={ "secdup:" (sid) } { (icons::copy()) "Nhân bản khu vực" }
+                                        button.danger data-act={ "secdel:" (sid) } data-confirm={ "Xoá khu vực “" (s.name) "” cùng " (s.items.len()) " hạng mục?" } { (icons::trash()) "Xoá khu vực" }
+                                    }
+                                }
+                            }
+                        }
+                        @for (idx, i) in s.items.iter().enumerate() { (item(x, sid, idx, i)) }
+                        tr.xl-add {
+                            td colspan="11" {
+                                select data-act-select={ "add:" (sid) ":" } aria-label={ "Thêm hạng mục vào " (s.name) } id={ "add" (sid) } {
+                                    option value="" { "+ Thêm hạng mục vào " (s.name) "…" }
+                                    option value="trong" { "Dòng trống (tự nhập)" }
+                                    @for g in &groups { optgroup label=(g) { @for p in x.lib.products.iter().filter(|p| p.group == *g) {
+                                        option value=(p.id) { (p.name) @if p.price > 0 { " — " (fmt_money(p.price)) " đ/" (p.unit.short()) } }
+                                    } } }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -243,43 +375,85 @@ fn item(x: &Ctx, sid: u32, n: usize, i: &Item) -> Html {
     let id = i.id;
     let open = x.open == Some(id);
     let k = |f: &str| format!("item.{id}.{f}");
-    let low = c.margin().is_some_and(|m| m < x.q.book.rates.min_margin_pct);
+    let min_m = x.q.book.rates.min_margin_pct;
+    let auto = i.price_mode == PriceMode::Cost;
+    let col0 = x.q.book.color(&i.colors[0]);
+    let col1 = x.q.book.color(&i.colors[1]);
     html! {
-        div.item.open[open] id={ "i" (id) } {
-            span.no { (n + 1) }
-            div.what {
-                (input(&k("name"), &i.name, "Tên hạng mục").hint("Tên hạng mục").bare())
-                textarea id=(k("desc")) data-k=(k("desc")) rows="2" aria-label="Quy cách, vật liệu" placeholder="Quy cách, vật liệu (in trên báo giá)" { (i.desc) }
+        tr.xl-row.open[open] id={ "i" (id) } {
+            td.rn { (n + 1) }
+            td {
+                div.xl-what {
+                    div.xl-what-top {
+                        (input(&k("name"), &i.name, "Tên hạng mục").hint("Tên hạng mục").bare())
+                        @if let Some(col) = col0 { (icons::color_dot(&col.hex, &col.display_name())) }
+                        @if let Some(col) = col1 {
+                            @if col0.is_none_or(|c0| c0.id != col.id) {
+                                (icons::color_dot(&col.hex, &col.display_name()))
+                            }
+                        }
+                    }
+                    textarea id=(k("desc")) data-k=(k("desc")) rows="1" aria-label="Quy cách, vật liệu" placeholder="Quy cách, vật liệu (in trên báo giá)" { (i.desc) }
+                }
             }
-            label.c { span.l { "Dài" } (input(&k("w"), &mm(i.w), "Dài (mm)").num().hint("mm").bare()) }
-            label.c { span.l { "Sâu" } (input(&k("d"), &mm(i.d), "Sâu (mm)").num().hint("mm").bare()) }
-            label.c { span.l { "Cao" } (input(&k("h"), &mm(i.h), "Cao (mm)").num().hint("mm").bare()) }
-            label.c { span.l { "SL" } (input(&k("count"), &i.count.to_string(), "Số lượng").num().bare()) }
-            div.c.r { span.l { "Khối lượng" } span { (qty_text(i, c, x.q)) } small { (i.unit.short()) @if i.qty.is_some() { ", đo thẳng" } } }
-            div.c.r.von.noibo { span.l { "Giá vốn" }
-                @match c.unit_cost() { Some(v) => { span { (fmt_money(v)) } @if let Some(m) = c.margin() { small.lo[low] { @if m.is_sign_negative() { "lỗ " (fmt_dec(-m)) } @else { "lãi " (fmt_dec(m)) } "%" } } }, None => span.mute { "—" } }
+            td.xl-dim { (input(&k("w"), &mm(i.w), "Dài (mm)").num().hint("mm").bare()) }
+            td.xl-dim { (input(&k("d"), &mm(i.d), "Sâu (mm)").num().hint("mm").bare()) }
+            td.xl-dim { (input(&k("h"), &mm(i.h), "Cao (mm)").num().hint("mm").bare()) }
+            td.xl-sl { (input(&k("count"), &i.count.to_string(), "Số lượng").num().bare()) }
+            td.r.pad.xl-kl {
+                span { (qty_text(i, c, x.q)) }
+                small { (i.unit.short()) @if i.qty.is_some() { " · đo" } }
             }
-            div.c.r.bao { span.l { "Giá báo" }
-                @let auto = i.price_mode == PriceMode::Cost;
-                (input(&k("unit_price"), &if auto { String::new() } else { mm(c.unit_price) }, "Giá báo một đơn vị").num().hint(&if auto && c.unit_price > 0 { fmt_money(c.unit_price) } else { "nhập giá".into() }).bare())
-                @if auto && c.unit_price > 0 { small.noibo { "tự tính" } }
+            td.r.pad.von.noibo.xl-von {
+                @match c.unit_cost() {
+                    Some(v) => {
+                        span.val { (fmt_money(v)) }
+                        @if let Some(m) = c.margin() {
+                            span class=(margin_pill_class(m, min_m)) {
+                                @if m.is_sign_negative() { "lỗ " (fmt_dec(-m)) } @else { (fmt_dec(m)) } "%"
+                            }
+                        }
+                    }
+                    None => span.mute { "—" }
+                }
             }
-            div.c.r { span.l { "Thành tiền" } b { (fmt_money(c.amount)) } }
-            div.tools {
-                button data-sel=(if open { String::new() } else { id.to_string() }) aria-expanded=(open) title="Cấu tạo, vật liệu, giá vốn" { @if open { "Đóng" } @else { "Chi tiết" } }
-                details.menu { summary aria-label="Thao tác với hạng mục" { "⋯" } div {
-                    button data-act={ "dup:" (id) } { "Nhân bản" }
-                    button data-act={ "up:" (id) } { "Chuyển lên" }
-                    button data-act={ "down:" (id) } { "Chuyển xuống" }
-                    @for s in x.q.sections.iter().filter(|s| s.id != sid) { button data-act={ "move:" (id) ":" (s.id) } { "Chuyển sang " (s.name) } }
-                    button data-act={ "template:" (id) } data-done="Đã lưu vào Bảng giá" { "Lưu thành sản phẩm mẫu" }
-                    button.danger data-act={ "del:" (id) } data-confirm={ "Xoá hạng mục “" (i.name) "”?" } { "Xoá" }
-                } }
+            td.r.bao.xl-bao {
+                div.xl-bao-box {
+                    (input(&k("unit_price"), &if auto { String::new() } else { mm(c.unit_price) }, "Giá báo một đơn vị").num().hint(&if auto && c.unit_price > 0 { fmt_money(c.unit_price) } else { "nhập giá".into() }).bare())
+                    @if auto && c.unit_price > 0 { span.auto-tag.noibo { "tự tính" } }
+                }
             }
-            @if !c.warnings.is_empty() {
-                ul.warns { @for w in &c.warnings { li.noibo[w.starts_with("Lãi") || w.starts_with("Đang lỗ")] { (w) } } }
+            td.r.amt.xl-amt { (fmt_money(c.amount)) }
+            td.xl-act {
+                div.tools {
+                    button.icon-btn.sm.on[open] data-sel=(if open { String::new() } else { id.to_string() }) aria-expanded=(open) title=(if open { "Đóng chi tiết" } else { "Cấu tạo, vật liệu, giá vốn" }) aria-label=(if open { "Đóng chi tiết" } else { "Mở chi tiết BOM" }) {
+                        @if open { (icons::x_mark()) } @else { (icons::sliders()) }
+                    }
+                    details.menu {
+                        summary aria-label="Thao tác với hạng mục" title="Thao tác hạng mục" { (icons::more()) }
+                        div {
+                            button data-act={ "dup:" (id) } { (icons::copy()) "Nhân bản" }
+                            button data-act={ "up:" (id) } { (icons::arrow_up()) "Chuyển lên" }
+                            button data-act={ "down:" (id) } { (icons::arrow_down()) "Chuyển xuống" }
+                            @for s in x.q.sections.iter().filter(|s| s.id != sid) { button data-act={ "move:" (id) ":" (s.id) } { (icons::arrow_down()) "Chuyển sang " (s.name) } }
+                            button data-act={ "template:" (id) } data-done="Đã lưu vào Bảng giá" { (icons::bookmark()) "Lưu thành sản phẩm mẫu" }
+                            button.danger data-act={ "del:" (id) } data-confirm={ "Xoá hạng mục “" (i.name) "”?" } { (icons::trash()) "Xoá" }
+                        }
+                    }
+                }
             }
-            @if open { (detail(x, i, c)) }
+        }
+        @if !c.warnings.is_empty() {
+            tr.xl-warn {
+                td colspan="11" {
+                    ul.warns { @for w in &c.warnings { li.noibo[w.starts_with("Lãi") || w.starts_with("Đang lỗ")] { (w) } } }
+                }
+            }
+        }
+        @if open {
+            tr.xl-detail id={ "ct" (id) } {
+                td colspan="11" { (detail(x, i, c)) }
+            }
         }
     }
 }
@@ -293,7 +467,7 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
     let ik = |f: &str| format!("item.{id}.{f}");
     let default_profit = b.profit_for(None, &i.group);
     html! {
-        div.detail id={ "ct" (id) } {
+        div.detail {
             div.col {
                 h3 { "Giá một " (i.unit.short()) }
                 div.gia3.noibo {
@@ -302,7 +476,7 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                     div.bao { span { "= Giá báo tự tính" } @match c.suggested { Some(v) => b { (fmt_money(v)) }, None => b { "—" } } }
                     @if i.price_mode == PriceMode::List {
                         div { span { "Đang báo khách" } b { (fmt_money(c.unit_price)) } }
-                        @if c.suggested.is_some_and(|s| s != c.unit_price) { button data-act={ "autoprice:" (id) } { "Dùng giá tự tính" } }
+                        @if c.suggested.is_some_and(|s| s != c.unit_price) { button data-act={ "autoprice:" (id) } { (icons::wand()) "Dùng giá tự tính" } }
                     } @else { p.mute { "Đang dùng giá tự tính. Muốn đặt giá khác, gõ vào ô Giá báo ở dòng trên." } }
                 }
                 div.grid2 {
@@ -314,7 +488,7 @@ fn detail(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                     (select(&ik("cost_mode"), i.cost_mode.code(), "Giá vốn lấy từ", "", CostMode::ALL.iter().map(|u| (u.code(), u.label()))))
                     @if i.cost_mode == CostMode::Manual { (input(&ik("manual_cost"), &fmt_money(i.manual_cost), "Giá vốn một đơn vị tính").num().suffix(&format!("đ/{}", i.unit.short())).field()) }
                 }
-                @if i.cost_mode == CostMode::Spec { button data-act={ "mkdesc:" (id) } { "Viết quy cách theo cấu tạo" } }
+                @if i.cost_mode == CostMode::Spec { button data-act={ "mkdesc:" (id) } { (icons::wand()) "Viết quy cách theo cấu tạo" } }
                 @if let Some(cost) = &c.cost { div.noibo { (cost_table_of(cost, c.exploded.as_ref())) } }
             }
             @if i.cost_mode == CostMode::Spec {
@@ -467,12 +641,12 @@ pub fn spec_editor(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Opti
                         td { (input(&pk("qty"), &p.qty.to_string(), "Số lượng").num().bare()) }
                         td { (input(&pk("edge_l"), &p.edge_l.to_string(), "Số cạnh dài dán nẹp (0–2)").num().bare()) }
                         td { (input(&pk("edge_w"), &p.edge_w.to_string(), "Số cạnh ngắn dán nẹp (0–2)").num().bare()) }
-                        td { button.link data-act={ (prefix) "partdel:" (id) ":" (n) } aria-label="Xoá chi tiết" { "✕" } }
+                        td { button.icon-btn.sm.danger data-act={ (prefix) "partdel:" (id) ":" (n) } aria-label="Xoá chi tiết" title="Xoá" { (icons::trash()) } }
                     }
                 } }
             } }
         }
-        button data-act={ (prefix) "partadd:" (id) } { "+ Thêm chi tiết ván" }
+        button data-act={ (prefix) "partadd:" (id) } { (icons::plus()) "Thêm chi tiết ván" }
         h4 { "Phụ kiện thêm" }
         div.extras {
             @for (n, e) in s.extras.iter().enumerate() {
@@ -480,7 +654,7 @@ pub fn spec_editor(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Opti
                     span { (b.hw(&e.hw).map_or("⚠ không còn trong bảng giá", |h| h.name.as_str())) }
                     (input(&format!("{prefix}hw.{id}.{n}"), &e.qty.to_string(), "Số lượng phụ kiện").num().bare())
                     small { (b.hw(&e.hw).map_or("", |h| h.unit.as_str())) }
-                    button.link data-act={ (prefix) "hwdel:" (id) ":" (n) } aria-label="Xoá phụ kiện" { "✕" }
+                    button.icon-btn.sm.danger data-act={ (prefix) "hwdel:" (id) ":" (n) } aria-label="Xoá phụ kiện" title="Xoá" { (icons::trash()) }
                 }
             }
             select data-act-select={ (prefix) "hwadd:" (id) ":" } aria-label="Thêm phụ kiện" id={ (prefix) "hwadd" (id) } {
@@ -543,18 +717,18 @@ fn summary(x: &Ctx) -> Html {
     html! {
         aside.sum {
             section.card {
-                h2 { "Tổng hợp" }
+                h2 { (icons::quote()) "Tổng hợp" }
                 dl {
                     dt { "Cộng hạng mục" } dd { (fmt_money(c.subtotal)) }
-                    dt { label for="discount" { "Giảm giá" } } dd { (input("discount", &disc, "Giảm giá").num().hint("5% hoặc 2.000.000").bare()) }
+                    dt { label for="discount" { "Giảm giá" } } dd { (input("discount", &disc, "Giảm giá").num().hint("5% hoặc 2tr").bare()) }
                     @if c.discount > 0 { dt {} dd { "−" (fmt_money(c.discount)) } dt { "Sau giảm giá" } dd { (fmt_money(c.before_vat)) } }
                     dt { (select_bare("vat", &cur, "Thuế GTGT", vats.iter().map(|(a, b)| (a.as_str(), b.as_str())))) } dd { @if q.vat.is_some() { (fmt_money(c.vat)) } @else { "—" } }
                 }
                 div.total { span { "Tổng cộng" } b { (fmt_money(c.total)) " đ" } }
                 p.words { (money_in_words(c.total)) }
             }
-            section.card.noibo {
-                h2 { "Xưởng lãi bao nhiêu" }
+            section.card.profit-card.noibo {
+                h2 { (icons::trending()) "Xưởng lãi bao nhiêu" }
                 dl {
                     dt { "Giá báo (chưa thuế)" } dd { (fmt_money(c.before_vat)) }
                     dt.von { "Giá vốn" } dd.von { "−" (fmt_money(c.cost)) }
@@ -564,7 +738,7 @@ fn summary(x: &Ctx) -> Html {
                 }
                 @if let Some((est, buy)) = x.sheet_compare {
                     @if buy > 0 {
-                        p.nho {
+                        div.sheet-cmp {
                             "Tiền ván dự tính: " b { (fmt_money(est)) " đ" } " · Mua nguyên tấm: " b { (fmt_money(buy)) " đ" } ". "
                             @if buy > est {
                                 span.lo { "Chênh +" (fmt_money(buy - est)) " đ do mua chẵn tấm (" a href={ "/bao-gia/" (q.id) "/san-xuat" } { "xem sơ đồ cắt" } ")." }
@@ -574,8 +748,8 @@ fn summary(x: &Ctx) -> Html {
                         }
                     }
                 }
-                p.mute { "Khách không thấy phần này trên bản in và Excel." }
-                @if c.without_cost > 0 { p.lo { (c.without_cost) " hạng mục chưa có giá vốn nên chưa kết luận được lãi." } }
+                p.mute.nho { "Khách không thấy phần này trên bản in và Excel." }
+                @if c.without_cost > 0 { p.lo.nho { (c.without_cost) " hạng mục chưa có giá vốn nên chưa kết luận được lãi." } }
                 details {
                     summary { "Thiết lập riêng cho báo giá này" }
                     details { summary { "Lợi nhuận" } (profit_form(r)) }
@@ -678,10 +852,10 @@ pub fn payments_form(list: &[Payment], amounts: Option<&[i64]>) -> Html {
                     (input(&format!("pay.{n}.label"), &p.label, "Nội dung đợt").bare())
                     span.box { (input(&format!("pay.{n}.pct"), &fmt_dec(p.pct), "Tỷ lệ").num().bare()) i { "%" } }
                     @if let Some(a) = amounts { span.r { (fmt_money(a[n])) } }
-                    button.link data-act={ "paydel:" (n) } aria-label="Xoá đợt" { "✕" }
+                    button.icon-btn.sm.danger data-act={ "paydel:" (n) } aria-label="Xoá đợt" title="Xoá" { (icons::trash()) }
                 }
             }
-            button data-act="payadd" { "+ Thêm đợt" }
+            button data-act="payadd" { (icons::plus()) "Thêm đợt" }
             @if !list.is_empty() && sum != Decimal::ONE_HUNDRED { p.lo { "Tổng các đợt đang là " (fmt_dec(sum)) "%, cần đúng 100%." } }
         }
     }
@@ -690,7 +864,7 @@ pub fn payments_form(list: &[Payment], amounts: Option<&[i64]>) -> Html {
 fn terms_card(q: &Quote, c: &QuoteCalc) -> Html {
     html! {
         section.card {
-            h2 { "Thanh toán và điều khoản" }
+            h2 { (icons::check_circle()) "Thanh toán và điều khoản" }
             (payments_form(&q.payments, Some(&c.payments)))
             (area("terms", &q.terms, "Điều khoản, ghi chú (mỗi dòng một ý)", 5, ""))
         }

@@ -1,7 +1,7 @@
 //! Bản vẽ sản xuất: hình lắp ráp tách rời, bản khoan từng tấm và tem dán. Mọi hình là SVG
 //! dựng ngay trên máy chủ, đơn vị là mm trên giấy A4 ngang.
 
-use super::ui::*;
+use super::{icons, ui::*};
 use crate::{calc::*, form::{MillKind, bounds}, joinery::*, model::*, production::*};
 use maud::{Html, html};
 use std::fmt::Write;
@@ -49,13 +49,15 @@ pub fn page_of(q: &Quote, p: &Production, only: &Only) -> Html {
     let cuts = p.units.iter().filter(|u| u.drilled.blanks.iter().any(|b| !b.holes.is_empty() || !b.slots.is_empty())).count();
     frame(q, "Bản vẽ sản xuất", html! {
         div.bar.noprint {
-            div.titled { h1 { "Bản vẽ sản xuất · " (q.code()) } }
+            div.titled {
+                a.btn.icon-btn href=(base) title=(if q.id == 0 { "Quay lại thiết kế" } else { "Quay lại báo giá" }) aria-label="Quay lại" { (icons::arrow_left()) }
+                h1 { "Bản vẽ sản xuất · " (q.code()) }
+            }
             div.actions {
-                a.btn href=(base) { @if q.id == 0 { "← Quay lại thiết kế" } @else { "← Quay lại báo giá" } }
-                a.btn href={ (base) (if q.id == 0 { "/vat-tu" } else { "/san-xuat" }) } { "Vật tư & cắt ván" }
-                a.btn href={ (base) "/tem" (query) } { "Tem dán tấm" }
-                a.btn href={ (base) (if q.id == 0 { "/vat-tu" } else { "/san-xuat" }) "/excel" } { "Tải Excel" }
-                button.primary data-print="1" { "In" }
+                a.btn href={ (base) (if q.id == 0 { "/vat-tu" } else { "/san-xuat" }) } { (icons::scissors()) "Vật tư & cắt ván" }
+                a.btn href={ (base) "/tem" (query) } { (icons::tag()) "Tem dán tấm" }
+                a.btn href={ (base) (if q.id == 0 { "/vat-tu" } else { "/san-xuat" }) "/excel" } { (icons::excel()) "Tải Excel" }
+                button.primary data-print="1" { (icons::printer()) "In" }
             }
         }
         @if units.is_empty() {

@@ -1,5 +1,6 @@
-//! Khung trang và các ô nhập dùng chung.
+//! Khung trang Icon-first (thanh rail dọc 56px + thanh trạng thái Excel) và các ô nhập dùng chung.
 
+use super::icons;
 use crate::{calc::Cost, money::fmt_money};
 use maud::{DOCTYPE, Html, html};
 
@@ -19,6 +20,7 @@ pub fn page(title: &str, tab: Tab, body: Html) -> Html {
 /// `module`: trang có giao diện vẽ riêng nạp thêm một mô-đun JavaScript.
 pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Html {
     let on = |t| if t == tab { Some("page") } else { None };
+    let has_shell = tab != Tab::None;
     html! {
         (DOCTYPE)
         html lang="vi" {
@@ -32,20 +34,46 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
                 script src="/static/app.js" defer {}
                 @if let Some(m) = module { link rel="stylesheet" href="/static/design.css"; script type="module" src=(m) {} }
             }
-            body {
-                @if tab != Tab::None {
-                    header.top {
-                        a.brand href="/" { img src="/static/favicon.svg" alt="" width="30" height="30"; span { "Báo giá" } }
-                        nav aria-label="Chính" {
-                            a href="/" aria-current=[on(Tab::Quotes)] { "Báo giá" }
-                            a href="/thiet-ke" aria-current=[on(Tab::Design)] { "Thiết kế 3D" }
-                            a href="/bang-gia" aria-current=[on(Tab::Library)] { "Bảng giá" }
-                            a href="/cai-dat" aria-current=[on(Tab::Settings)] { "Cài đặt" }
+            body.has-rail[has_shell] {
+                @if has_shell {
+                    a.skip-link.visually-hidden href="#app" { "Chuyển tới nội dung chính" }
+                    header.rail.top {
+                        a.brand href="/" title="Báo giá Châu Giang" aria-label="Báo giá Châu Giang" {
+                            img src="/static/favicon.svg" alt="" width="30" height="30";
                         }
-                        span #saved role="status" {}
+                        nav aria-label="Chính" {
+                            a href="/" aria-current=[on(Tab::Quotes)] title="Báo giá" data-tip="Báo giá" {
+                                (icons::quote()) span.nav-t { "Báo giá" }
+                            }
+                            a href="/thiet-ke" aria-current=[on(Tab::Design)] title="Thiết kế 3D" data-tip="Thiết kế 3D" {
+                                (icons::cube()) span.nav-t { "3D" }
+                            }
+                            a href="/bang-gia" aria-current=[on(Tab::Library)] title="Bảng giá" data-tip="Bảng giá" {
+                                (icons::pricebook()) span.nav-t { "Bảng giá" }
+                            }
+                            a href="/cai-dat" aria-current=[on(Tab::Settings)] title="Cài đặt" data-tip="Cài đặt" {
+                                (icons::settings()) span.nav-t { "Cài đặt" }
+                            }
+                        }
+                        div.rail-foot {
+                            (cost_toggle_icon())
+                        }
                     }
                 }
-                main #app { (body) }
+                main #app tabindex="-1" { (body) }
+                @if has_shell {
+                    footer.statusbar.noprint {
+                        span.sb-left {
+                            b { "Châu Giang" }
+                            span.sb-sep { "·" }
+                            span.sb-hint { "↑↓ chuyển dòng · Enter xác nhận · Tab sang cột · Chuột phải mở menu" }
+                        }
+                        span.sb-right {
+                            span #upd-slot {}
+                            span #saved role="status" {}
+                        }
+                    }
+                }
                 div #toast role="alert" hidden {}
             }
         }
@@ -89,7 +117,7 @@ impl<'a> Input<'a> {
         self.list = Some(c);
         self
     }
-    /// Chỉ ô nhập, nhãn để cho trình đọc màn hình (dùng trong bảng).
+    /// Chỉ ô nhập, nhãn để cho trình đọc màn hình (dùng trong bảng tính).
     pub fn bare(self) -> Html {
         html! {
             input.num[self.num] id=(self.k) data-k=(self.k) value=(self.v) placeholder=(self.hint) aria-label=(self.label)
@@ -148,9 +176,14 @@ pub fn mm(v: i64) -> String {
     if v == 0 { String::new() } else { fmt_money(v) }
 }
 
-/// Nút che giá vốn và lãi khi ngồi cạnh khách.
-pub fn cost_toggle() -> Html {
-    html! { button data-toggle="an-gia-von" title="Dùng khi ngồi cạnh khách" { span.khi-hien { "Ẩn giá vốn" } span.khi-an { "Hiện giá vốn" } } }
+/// Nút icon-only che giá vốn và lãi (dùng trên thanh rail và thanh công cụ).
+pub fn cost_toggle_icon() -> Html {
+    html! {
+        button.icon-btn.cost-btn data-toggle="an-gia-von" title="Ẩn / hiện giá vốn khi ngồi cạnh khách" aria-label="Ẩn hoặc hiện giá vốn" data-tip="Ẩn/hiện giá vốn" {
+            span.khi-hien { (icons::eye()) }
+            span.khi-an { (icons::eye_off()) }
+        }
+    }
 }
 
 /// Giá vốn → lợi nhuận → giá báo tự tính, cho một đơn vị.

@@ -1,10 +1,11 @@
 //! Máy chủ web cục bộ: định tuyến, bảo vệ truy cập, xử lý thao tác.
 
 mod design;
+mod drawings;
 mod editor;
+mod icons;
 mod library;
 mod print;
-mod drawings;
 mod production;
 mod settings;
 mod ui;

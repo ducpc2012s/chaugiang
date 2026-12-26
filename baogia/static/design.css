@@ -1,6 +1,6 @@
 /* Trang thiết kế 3D: chiếm trọn màn hình, bản vẽ là chính, công cụ gọn quanh mép. */
-.tk-page { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; background: var(--paper); }
-.tk-page .top { display: none; }
+.tk-page { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; background: var(--paper); padding: 0 !important; }
+.tk-page .top, .tk-page .statusbar { display: none; }
 .tk-page main { flex: 1; min-height: 0; max-width: none; width: 100%; padding: 0; }
 #tk { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / 76px minmax(0, 1fr); position: relative; --lib: 76px; --pan: 0px; }
 #tk[data-ready] { grid-template-columns: var(--lib) minmax(0, 1fr) var(--pan); }
