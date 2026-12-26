@@ -1,7 +1,7 @@
 //! Các thao tác sửa báo giá / bảng giá. Giao diện chỉ gửi "ô nào, giá trị gì";
 //! mọi kiểm tra và tính toán đều nằm ở đây và trong `calc`.
 
-use crate::{cabin::{Cabin, Zone}, calc::{self, LIFT}, form::Cut, model::*, money::*, style::*};
+use crate::{cabin::{Cabin, Zone}, calc, form::Cut, model::*, money::*, style::*};
 use rust_decimal::Decimal;
 
 type Res<T = ()> = Result<T, String>;
@@ -160,6 +160,34 @@ pub fn set_quote(q: &mut Quote, k: &str, v: &str) -> Res {
                     find_item(q, id)?.unit_price = p;
                 }
             }
+            if *f == "color0" || *f == "color1" {
+                let book = q.book.clone();
+                if !v.is_empty() && !book.has_color(v) {
+                    return Err("Mã màu ván không có trong bảng giá".into());
+                }
+                let idx = usize::from(*f == "color1");
+                let i = find_item(q, id)?;
+                i.colors[idx] = v.to_string();
+                // Nếu mã màu hãng gắn sẵn loại ván/nẹp mặc định thì tự đổi theo để giá và bảng cắt luôn khớp.
+                if let Some(col) = book.color(v) {
+                    if !col.board.is_empty() && book.board(&col.board).is_some() {
+                        if idx == 0 {
+                            i.spec.front = col.board.clone();
+                            i.spec.front_edge = book.edge_for_board(&i.spec.front, v, &i.spec.front_edge);
+                        } else {
+                            i.spec.carcass = col.board.clone();
+                            i.spec.edge = book.edge_for_board(&i.spec.carcass, v, &i.spec.edge);
+                        }
+                    } else if !col.edge.is_empty() && book.edge(&col.edge).is_some() {
+                        if idx == 0 {
+                            i.spec.front_edge = col.edge.clone();
+                        } else {
+                            i.spec.edge = col.edge.clone();
+                        }
+                    }
+                }
+                return Ok(());
+            }
             set_item(find_item(q, id)?, f, v)?
         }
         ["spec", id, f] => {
@@ -218,29 +246,48 @@ fn known_board(book: &PriceBook, v: &str) -> Res<String> {
     if v.is_empty() || book.board(v).is_some() { Ok(v.into()) } else { Err("Loại ván không có trong bảng giá".into()) }
 }
 
+fn known_edge(book: &PriceBook, v: &str) -> Res<String> {
+    if v.is_empty() || book.edge(v).is_some() { Ok(v.into()) } else { Err("Loại nẹp không có trong bảng giá".into()) }
+}
+
+fn known_hw(book: &PriceBook, v: &str) -> Res<String> {
+    if v.is_empty() || book.hw(v).is_some() { Ok(v.into()) } else { Err("Phụ kiện không có trong bảng giá".into()) }
+}
+
 /// Bộ bản lề cánh gập đôi trong bảng giá mẫu.
 pub const CORNER_HINGE: &str = "bl-goc";
 
 fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
-    let edge = || if v.is_empty() || book.edge(v).is_some() { Ok(v.to_string()) } else { Err("Loại nẹp không có trong bảng giá".to_string()) };
-    let hw = || if v.is_empty() || book.hw(v).is_some() { Ok(v.to_string()) } else { Err("Phụ kiện không có trong bảng giá".to_string()) };
     match f {
         "shape" => {
             s.shape = Shape::from_code(v)?;
             // Tủ góc cần bản lề góc; bản lề thường không mở được cánh gập.
-            if s.shape == Shape::Corner && book.hw(CORNER_HINGE).is_some() {
-                s.hinge = CORNER_HINGE.into();
+            let ch = if s.plan == CornerPlan::Cut { &book.bindings.diag_hinge } else { &book.bindings.corner_hinge };
+            if s.shape == Shape::Corner && !ch.is_empty() && book.hw(ch).is_some() {
+                s.hinge = ch.clone();
             }
         }
-        "carcass" => s.carcass = known_board(book, v)?,
-        "front" => s.front = known_board(book, v)?,
+        "carcass" => {
+            let old_def = book.board(&s.carcass).map(|b| b.default_edge.as_str()).unwrap_or("");
+            s.carcass = known_board(book, v)?;
+            if s.edge.is_empty() || (!old_def.is_empty() && s.edge == old_def) {
+                s.edge = book.edge_for_board(&s.carcass, "", &s.edge);
+            }
+        }
+        "front" => {
+            let old_def = book.board(&s.front).map(|b| b.default_edge.as_str()).unwrap_or("");
+            s.front = known_board(book, v)?;
+            if s.front_edge.is_empty() || (!old_def.is_empty() && s.front_edge == old_def) {
+                s.front_edge = book.edge_for_board(&s.front, "", &s.front_edge);
+            }
+        }
         "back" => s.back = known_board(book, v)?,
-        "edge" => s.edge = edge()?,
-        "front_edge" => s.front_edge = edge()?,
-        "hinge" => s.hinge = hw()?,
-        "slide" => s.slide = hw()?,
-        "handle" => s.handle = hw()?,
-        "leg" => s.leg = hw()?,
+        "edge" => s.edge = known_edge(book, v)?,
+        "front_edge" => s.front_edge = known_edge(book, v)?,
+        "hinge" => s.hinge = known_hw(book, v)?,
+        "slide" => s.slide = known_hw(book, v)?,
+        "handle" => s.handle = known_hw(book, v)?,
+        "leg" => s.leg = known_hw(book, v)?,
         "modules" => s.modules = parse_int(v, 0, 60)?,
         "drawer_modules" => s.drawer_modules = parse_int(v, 0, 60)?,
         "drawers_per_module" => s.drawers_per_module = parse_int(v, 1, 12)?,
@@ -258,14 +305,15 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
                 s.track = first(HwKind::Track);
             }
         }
-        "slider" => s.slider = hw()?,
-        "track" => s.track = hw()?,
+        "slider" => s.slider = known_hw(book, v)?,
+        "track" => s.track = known_hw(book, v)?,
         "arm" => s.arm = mm(v)?,
         "plinth" => s.plinth = parse_int(v, 0, 500)?,
         "upper_h" => s.upper_h = mm(v)?,
         "end_panels" => s.end_panels = parse_int(v, 0, 10)?,
         "top_rails" => s.top_rails = flag(v),
         "band_all" => s.band_all = flag(v),
+        "wall_mount" => s.wall_mount = flag(v),
         // Chọn cho cả tủ thì bỏ kiểu riêng của từng ô, từng cánh, giống trang thiết kế.
         "style" => {
             s.style = DoorStyle::from_code(v)?;
@@ -283,7 +331,19 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
                 z.leaves.iter_mut().for_each(|l| l.pull = None);
             }
         }
-        "plan" => s.plan = CornerPlan::from_code(v)?,
+        "plan" => {
+            s.plan = CornerPlan::from_code(v)?;
+            if s.shape == Shape::Corner {
+                let (want, prev) = if s.plan == CornerPlan::Cut {
+                    (&book.bindings.diag_hinge, &book.bindings.corner_hinge)
+                } else {
+                    (&book.bindings.corner_hinge, &book.bindings.diag_hinge)
+                };
+                if (s.hinge.is_empty() || s.hinge == *prev) && !want.is_empty() && book.hw(want).is_some() {
+                    s.hinge = want.clone();
+                }
+            }
+        }
         "recess" => s.recess = parse_int(v, 0, 300)?,
         _ => return Err(unknown(f)),
     }
@@ -319,63 +379,199 @@ pub fn check_spec(s: &Spec) -> Res {
 
 pub fn item_from(p: &Product, id: u32) -> Item {
     Item {
-        id, name: p.name.clone(), desc: p.desc.clone(), w: p.w, d: p.d, h: p.h, count: 1, unit: p.unit, min_qty: p.min_qty,
-        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(), qty: None, colors: Default::default(), src: vec![], base: None,
+        id,
+        name: p.name.clone(),
+        desc: p.desc.clone(),
+        w: p.w,
+        d: p.d,
+        h: p.h,
+        count: 1,
+        unit: p.unit,
+        min_qty: p.min_qty,
+        price_mode: p.price_mode,
+        unit_price: p.price,
+        cost_mode: p.cost_mode,
+        manual_cost: p.manual_cost,
+        profit_pct: p.profit_pct,
+        spec: p.spec.clone(),
+        qty: None,
+        colors: Default::default(),
+        src: vec![],
+        base: None,
+        product_id: p.id.clone(),
+        group: p.group.clone(),
     }
 }
 
-/// Mô tả vật liệu sinh từ cấu tạo, để quy cách in ra luôn khớp với thứ đã tính tiền.
+/// Mô tả vật liệu sinh từ cấu tạo (không kèm mã màu), dùng cho bảng mẫu hoặc nút "Sinh quy cách".
 pub fn describe(s: &Spec, book: &PriceBook) -> String {
+    describe_with_colors(s, &[String::new(), String::new()], book)
+}
+
+/// Mô tả vật tư cấu thành đầy đủ (ván, mã màu hãng, kiểu cánh, vật liệu chèn, nẹp, phụ kiện thực tế).
+pub fn describe_with_colors(s: &Spec, colors: &[String; 2], book: &PriceBook) -> String {
     let b = |id: &str| book.board(id).map(|b| b.name.clone());
     let h = |id: &str| book.hw(id).map(|b| b.name.clone());
     let mut out: Vec<String> = Vec::new();
+    let mut push_unique = |val: String| {
+        if !val.is_empty() && !out.contains(&val) {
+            out.push(val);
+        }
+    };
+    let color_note = |board_id: &str, cid: &str| -> String {
+        let glass = book.board(board_id).is_some_and(Board::is_glass_like);
+        if glass {
+            return String::new();
+        }
+        book.color_label(cid)
+            .map(|c| format!(" ({})", if c.contains('·') { c } else { c.to_lowercase() }))
+            .unwrap_or_default()
+    };
+    let looks: Vec<(DoorStyle, Pull)> = s.looks();
     match s.shape {
         Shape::Box | Shape::Corner => {
-            out.extend(b(&s.carcass).map(|n| format!("Thùng: {n}")));
-            let looks: Vec<(DoorStyle, Pull)> = s.looks();
+            if let Some(n) = b(&s.carcass) {
+                push_unique(format!("Thùng: {n}{}", color_note(&s.carcass, &colors[1])));
+            }
             let kinds: Vec<String> = DoorStyle::ALL.iter().filter(|k| **k != DoorStyle::Flat && looks.iter().any(|l| l.0 == **k)).map(|k| k.label().to_lowercase()).collect();
             let kinds = if kinds.is_empty() { String::new() } else { format!(" ({})", kinds.join(", ")) };
-            out.extend(b(&s.front).map(|n| format!("{}{kinds}: {n}", if s.slides() { "Cánh lùa" } else { "Cánh" })));
-            out.extend(s.other_fronts().into_iter().filter_map(&b).map(|n| format!("Ô riêng: {n}")));
-            out.extend(b(&s.back).map(|n| format!("Hậu: {n}")));
+            if let Some(n) = b(&s.front) {
+                push_unique(format!("{}{kinds}: {n}{}", if s.slides() { "Cánh lùa" } else { "Cánh" }, color_note(&s.front, &colors[0])));
+            }
+            for of in s.other_fronts() {
+                if let Some(n) = b(of) {
+                    push_unique(format!("Ô riêng: {n}"));
+                }
+            }
+            for k in DoorStyle::ALL.iter().filter(|k| looks.iter().any(|l| l.0 == **k)) {
+                if let Some((ins_id, _)) = book.bindings.insert_for(*k)
+                    && let Some(n) = b(ins_id)
+                {
+                    push_unique(n);
+                }
+            }
+            if let Some(n) = b(&s.back) {
+                push_unique(format!("Hậu: {n}"));
+            }
         }
-        Shape::Flat | Shape::Bed | Shape::Desk => out.extend(b(&s.front)),
+        Shape::Flat | Shape::Bed | Shape::Desk => {
+            if let Some(n) = b(&s.front) {
+                push_unique(format!("{n}{}", color_note(&s.front, &colors[0])));
+            }
+        }
         Shape::Free => {
             let mut names: Vec<String> = s.parts.iter().filter_map(|p| b(&p.board)).collect();
             names.sort();
             names.dedup();
-            out.extend(names);
+            for n in names {
+                push_unique(n);
+            }
         }
     }
-    let edge = if s.front.is_empty() || s.shape == Shape::Free { &s.edge } else { &s.front_edge };
-    out.extend(book.edge(edge).map(|e| e.name.clone()));
+    // Nẹp dán cạnh: ghi đủ cả nẹp thùng và nẹp cánh nếu hai loại khác nhau.
+    let front_edge = book.edge(&s.front_edge).map(|e| e.name.clone());
+    let carcass_edge = book.edge(&s.edge).map(|e| e.name.clone());
+    if s.is_cabinet() && !s.front.is_empty() && !book.board(&s.front).is_some_and(|b| b.by_area) && s.front_edge != s.edge {
+        if let Some(e) = carcass_edge {
+            push_unique(format!("Nẹp thùng: {e}"));
+        }
+        if let Some(e) = front_edge {
+            push_unique(format!("Nẹp cánh: {e}"));
+        }
+    } else if let Some(e) = if s.front.is_empty() || s.shape == Shape::Free { carcass_edge } else { front_edge.or(carcass_edge) } {
+        push_unique(e);
+    }
     if s.is_cabinet() {
         if !s.front.is_empty() {
             if s.slides() {
-                out.extend(h(&s.slider));
-                out.extend(h(&s.track));
-            } else {
-                out.extend(h(&s.hinge));
+                if let Some(n) = h(&s.slider) { push_unique(n); }
+                if let Some(n) = h(&s.track) { push_unique(n); }
+            } else if let Some(n) = h(&s.hinge) {
+                push_unique(n);
             }
             // Tay nắm ghi theo đúng kiểu đang dùng.
-            let looks = s.looks();
             for k in Pull::ALL.iter().filter(|k| looks.iter().any(|l| l.1 == **k)) {
-                out.extend(match k.hardware() {
+                let label = match book.bindings.pull_hw(*k) {
                     _ if *k == Pull::Bar => h(&s.handle),
                     Some((id, _)) => h(id).or_else(|| h(&s.handle)),
-                    None => Some(k.label().to_string()),
-                });
+                    None if *k != Pull::None => Some(k.label().to_string()),
+                    None => None,
+                };
+                if let Some(n) = label {
+                    push_unique(n);
+                }
             }
         }
-        if s.has_lift() {
-            out.extend(h(LIFT));
+        if s.has_lift() && let Some(n) = h(&book.bindings.lift) {
+            push_unique(n);
         }
-        if s.shape == Shape::Box && s.has_drawers() {
-            out.extend(h(&s.slide));
+        if s.shape == Shape::Box && s.has_drawers() && let Some(n) = h(&s.slide) {
+            push_unique(n);
+        }
+        if !s.leg.is_empty() && let Some(n) = h(&s.leg) {
+            push_unique(n);
+        }
+        if s.wall_mount && let Some(n) = h(&book.bindings.wall_bracket) {
+            push_unique(n);
+        }
+        if s.zones().any(|z| z.led) && let Some(n) = h(&book.bindings.led) {
+            push_unique(n);
+        }
+        if s.zones().any(|z| z.rod) && let Some(n) = h(&book.bindings.rod) {
+            push_unique(n);
+        }
+        if s.zones().any(|z| z.rack == Rack::Stems) && let Some(n) = h(&book.bindings.stem_rack) {
+            push_unique(n);
+        }
+        if s.zones().any(|z| matches!(z.rack, Rack::Cells | Rack::Cross)) {
+            push_unique("Ô kệ để chai rượu".into());
+        }
+        if s.recess > 0 {
+            push_unique(format!("Nẹp viền âm tường {} mm", s.recess));
         }
     }
-    out.extend(s.extras.iter().filter(|e| e.qty > 0).filter_map(|e| h(&e.hw)));
+    for e in s.extras.iter().filter(|e| e.qty > 0) {
+        if let Some(n) = h(&e.hw) {
+            push_unique(n);
+        }
+    }
     out.join("; ")
+}
+
+/// Đồng bộ bản chụp giá của báo giá từ Bảng giá hiện hành.
+/// Nếu `all == true`, đồng bộ luôn định mức nhân công/hao hụt, lợi nhuận nhóm, quy cách liên kết và giá vốn nhập tay của hạng mục gắn với mẫu.
+pub fn sync_quote_from_library(q: &mut Quote, lib: &Library, all: bool) {
+    if all {
+        q.book.refresh_all(&lib.book);
+        for s in &mut q.sections {
+            for i in &mut s.items {
+                if i.cost_mode == CostMode::Manual
+                    && !i.product_id.is_empty()
+                    && let Some(p) = lib.products.iter().find(|p| p.id == i.product_id && p.cost_mode == CostMode::Manual)
+                {
+                    i.manual_cost = p.manual_cost;
+                }
+            }
+        }
+    } else {
+        q.book.refresh_materials(&lib.book);
+    }
+}
+
+/// Kiểm tra có hạng mục thuê ngoài nào trong báo giá có `manual_cost` khác với Bảng giá hiện hành không.
+pub fn changed_manual_items(q: &Quote, lib: &Library) -> Vec<String> {
+    let mut out = Vec::new();
+    for i in q.items() {
+        if i.cost_mode == CostMode::Manual
+            && !i.product_id.is_empty()
+            && let Some(p) = lib.products.iter().find(|p| p.id == i.product_id && p.cost_mode == CostMode::Manual)
+            && p.manual_cost != i.manual_cost
+            && !out.contains(&p.name)
+        {
+            out.push(p.name.clone());
+        }
+    }
+    out
 }
 
 fn shift<T>(list: &mut [T], at: usize, up: bool) {
@@ -406,6 +602,7 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
                 "trong" => Item {
                     id, name: String::new(), desc: String::new(), w: 0, d: 0, h: 0, count: 1, unit: Unit::Cai, min_qty: Decimal::ZERO,
                     price_mode: PriceMode::List, unit_price: 0, cost_mode: CostMode::None, manual_cost: 0, profit_pct: None, spec: Spec::default(), qty: None, colors: Default::default(), src: vec![], base: None,
+                    product_id: String::new(), group: String::new(),
                 },
                 pid => item_from(lib.products.iter().find(|p| p.id == pid).ok_or("Sản phẩm không còn trong bảng giá")?, id),
             };
@@ -488,14 +685,19 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
         }
         ["autoprice", id] => set_item(find_item(q, id)?, "unit_price", "")?,
         ["mkdesc", id] => {
-            let d = describe(&find_item(q, id)?.spec.clone(), &q.book);
+            let (spec, colors) = {
+                let it = find_item(q, id)?;
+                (it.spec.clone(), it.colors.clone())
+            };
+            let d = describe_with_colors(&spec, &colors, &q.book);
             find_item(q, id)?.desc = d;
         }
         ["cabreset", id] => {
             let s = &mut find_item(q, id)?.spec;
             (s.cabins, s.ends) = (vec![], Default::default());
         }
-        ["refresh"] => q.book.refresh(&lib.book),
+        ["refresh"] => sync_quote_from_library(q, lib, false),
+        ["refresh-all"] => sync_quote_from_library(q, lib, true),
         ["template", id] => {
             let i = find_item(q, id)?.clone();
             if i.name.is_empty() {
@@ -523,6 +725,7 @@ pub fn keep_product(lib: &mut Library, i: Item, group: &str, elev: i64) -> Res<P
         // Góc khuất, nẹp bù là của công trình này, không thuộc về mẫu.
         spec: Spec { ends: Default::default(), ..i.spec },
         elev: old.map_or(elev, |n| lib.products[n].elev),
+        profit_pct: i.profit_pct,
     };
     match old {
         Some(n) => lib.products[n] = p.clone(),
@@ -538,6 +741,15 @@ fn fresh_id(prefix: &str, taken: impl Fn(&str) -> bool) -> String {
     (now..).map(|n| format!("{prefix}{n:x}")).find(|id| !taken(id)).unwrap()
 }
 
+fn parse_hex(v: &str) -> Res<String> {
+    let s = v.trim();
+    if s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(s.to_lowercase())
+    } else {
+        Err("Mã màu HEX phải có dạng #rrggbb, ví dụ #d4bc96".into())
+    }
+}
+
 /// Ghi một ô trong bảng giá.
 pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
     let gone = || "Dòng này không còn tồn tại, hãy tải lại trang".to_string();
@@ -546,7 +758,57 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
         ["rate", f] => set_rate(&mut l.book.rates, f, v)?,
         ["join", f] => set_join(&mut l.book.join, f, v)?,
         ["craft", f] => set_craft(&mut l.book.craft, f, v)?,
+        ["gprof", group] => {
+            let group = text(group, 120);
+            if group.is_empty() {
+                return Err("Nhóm sản phẩm không hợp lệ".into());
+            }
+            if v.trim().is_empty() {
+                l.book.group_profits.remove(&group);
+            } else {
+                let max = if l.book.rates.profit_mode == ProfitMode::Margin { 90 } else { 500 };
+                l.book.group_profits.insert(group, parse_dec(v, max)?);
+            }
+        }
+        ["bind", f] => {
+            let known_prod = |id: &str| -> Res<String> {
+                if id.is_empty() || l.products.iter().any(|p| p.id == id) { Ok(id.into()) } else { Err("Sản phẩm không có trong bảng giá".into()) }
+            };
+            match *f {
+                "paint_board" => l.book.bindings.paint_board = known_board(&l.book, v)?,
+                "glass_insert" => l.book.bindings.glass_insert = known_board(&l.book, v)?,
+                "rattan_insert" => l.book.bindings.rattan_insert = known_board(&l.book, v)?,
+                "mirror_insert" => l.book.bindings.mirror_insert = known_board(&l.book, v)?,
+                "led" => l.book.bindings.led = known_hw(&l.book, v)?,
+                "rod" => l.book.bindings.rod = known_hw(&l.book, v)?,
+                "lift" => l.book.bindings.lift = known_hw(&l.book, v)?,
+                "wall_bracket" => l.book.bindings.wall_bracket = known_hw(&l.book, v)?,
+                "stem_rack" => l.book.bindings.stem_rack = known_hw(&l.book, v)?,
+                "corner_hinge" => l.book.bindings.corner_hinge = known_hw(&l.book, v)?,
+                "diag_hinge" => l.book.bindings.diag_hinge = known_hw(&l.book, v)?,
+                "pull_knob" => l.book.bindings.pull_knob = known_hw(&l.book, v)?,
+                "pull_long" => l.book.bindings.pull_long = known_hw(&l.book, v)?,
+                "pull_cup" => l.book.bindings.pull_cup = known_hw(&l.book, v)?,
+                "pull_lip" => l.book.bindings.pull_lip = known_hw(&l.book, v)?,
+                "pull_gola" => l.book.bindings.pull_gola = known_hw(&l.book, v)?,
+                "pull_push" => l.book.bindings.pull_push = known_hw(&l.book, v)?,
+                "stone_product" => l.book.bindings.stone_product = known_prod(v)?,
+                "wood_floor_product" => l.book.bindings.wood_floor_product = known_prod(v)?,
+                "tile_floor_product" => l.book.bindings.tile_floor_product = known_prod(v)?,
+                "skirt_product" => l.book.bindings.skirt_product = known_prod(v)?,
+                "ceiling_product" => l.book.bindings.ceiling_product = known_prod(v)?,
+                "tray_product" => l.book.bindings.tray_product = known_prod(v)?,
+                "led_ceil_product" => l.book.bindings.led_ceil_product = known_prod(v)?,
+                "paint_product" => l.book.bindings.paint_product = known_prod(v)?,
+                _ => return Err(unknown(k)),
+            }
+        }
         ["board", id, f] => {
+            if *f == "default_edge" {
+                let e = known_edge(&l.book, v)?;
+                l.book.boards.iter_mut().find(|b| b.id == *id).ok_or_else(gone)?.default_edge = e;
+                return Ok(());
+            }
             let b = l.book.boards.iter_mut().find(|b| b.id == *id).ok_or_else(gone)?;
             match *f {
                 "name" => b.name = name()?,
@@ -556,6 +818,43 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
                 "price" => b.price = parse_money(v)?,
                 "grain" => b.grain = flag(v),
                 "by_area" => b.by_area = flag(v),
+                "surface" => b.surface = if v.is_empty() { None } else { Some(BoardSurface::from_code(v)?) },
+                _ => return Err(unknown(k)),
+            }
+        }
+        ["color", id, f] => {
+            let book_snap = l.book.clone();
+            let c = l.book.colors.iter_mut().find(|c| c.id == *id).ok_or_else(gone)?;
+            match *f {
+                "sku" => c.sku = text(v, 60),
+                "name" => c.name = name()?,
+                "brand" => c.brand = text(v, 80),
+                "group" => c.group = name()?,
+                "hex" => c.hex = parse_hex(v)?,
+                "pattern" => {
+                    let allowed = ["", "go", "goth", "da", "tra", "maicat", "betong", "vai", "kl"];
+                    if !allowed.contains(&v) {
+                        return Err(format!("Kiểu vân không hợp lệ: {v}"));
+                    }
+                    c.pattern = v.into();
+                }
+                "board" => {
+                    c.board = known_board(&book_snap, v)?;
+                    if !c.board.is_empty() && c.edge.is_empty() {
+                        c.edge = book_snap.edge_for_board(&c.board, "", "");
+                    }
+                }
+                "edge" => c.edge = known_edge(&book_snap, v)?,
+                "price" => c.price = parse_money(v)?,
+                "edge_price" => c.edge_price = parse_money(v)?,
+                "grain" => {
+                    c.grain = match v {
+                        "" | "auto" => None,
+                        "1" => Some(true),
+                        "0" => Some(false),
+                        _ => return Err(unknown(k)),
+                    };
+                }
                 _ => return Err(unknown(k)),
             }
         }
@@ -585,6 +884,9 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
                 "group" => p.group = name()?,
                 "desc" => p.desc = text(v, 2_000),
                 "unit" => p.unit = Unit::from_code(v)?,
+                "w" => p.w = mm(v)?,
+                "d" => p.d = mm(v)?,
+                "h" => p.h = mm(v)?,
                 // Gõ số là giá cố định; để trống là tự tính từ giá vốn và lợi nhuận.
                 "price" => {
                     p.price = parse_money(v)?;
@@ -594,10 +896,49 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
                     p.manual_cost = parse_money(v)?;
                     p.cost_mode = if p.manual_cost == 0 { CostMode::None } else { CostMode::Manual };
                 }
+                "cost_mode" => {
+                    p.cost_mode = CostMode::from_code(v)?;
+                    if p.cost_mode == CostMode::Spec
+                        && p.spec.carcass.is_empty()
+                        && let Some(b) = l.book.boards.first()
+                    {
+                        p.spec.carcass = b.id.clone();
+                        p.spec.front = b.id.clone();
+                        p.spec.edge = l.book.edge_for_board(&b.id, "", "pvc1");
+                        p.spec.front_edge = p.spec.edge.clone();
+                    }
+                }
+                "profit_pct" => p.profit_pct = if v.trim().is_empty() { None } else { Some(parse_dec(v, 500)?) },
                 "min_qty" => p.min_qty = parse_dec(v, 100)?,
                 "elev" => p.elev = parse_int(v, 0, 5_000)?,
                 _ => return Err(unknown(k)),
             }
+        }
+        ["prodspec", id, f] => {
+            let book = l.book.clone();
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            set_spec(&mut p.spec, &book, f, v)?;
+        }
+        ["prodpart", id, n, f] => {
+            let book = l.book.clone();
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            let n = idx(n, p.spec.parts.len())?;
+            let part = &mut p.spec.parts[n];
+            match *f {
+                "name" => part.name = text(v, 120),
+                "board" => part.board = known_board(&book, v)?,
+                "l" => part.l = mm(v)?,
+                "w" => part.w = mm(v)?,
+                "qty" => part.qty = parse_int(v, 0, 500)?,
+                "edge_l" => part.edge_l = parse_int(v, 0, 2)?,
+                "edge_w" => part.edge_w = parse_int(v, 0, 2)?,
+                _ => return Err(unknown(k)),
+            }
+        }
+        ["prodhw", id, n] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            let n = idx(n, p.spec.extras.len())?;
+            p.spec.extras[n].qty = parse_int(v, 0, 1_000)?;
         }
         _ => return Err(unknown(k)),
     }
@@ -605,10 +946,34 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
 }
 
 pub fn act_library(l: &mut Library, a: &str) -> Res {
+    let gone = || "Dòng này không còn tồn tại, hãy tải lại trang".to_string();
     match a.split(':').collect::<Vec<_>>().as_slice() {
         ["add", "board"] => {
             let id = fresh_id("van", |id| l.book.board(id).is_some());
-            l.book.boards.push(Board { id, name: "Ván mới".into(), thickness: 17, sheet_l: 2440, sheet_w: 1220, price: 0, grain: true, by_area: false });
+            l.book.boards.push(Board {
+                id, name: "Ván mới".into(), thickness: 17, sheet_l: 2440, sheet_w: 1220, price: 0, grain: true, by_area: false,
+                default_edge: l.book.edges.first().map(|e| e.id.clone()).unwrap_or_default(),
+                surface: Some(BoardSurface::Melamine),
+            });
+        }
+        ["add", "color"] => {
+            let id = fresh_id("mau", |id| l.book.color(id).is_some());
+            let board = l.book.boards.iter().find(|b| !b.by_area && b.thickness >= 15).map(|b| b.id.clone()).unwrap_or_default();
+            let edge = l.book.edge_for_board(&board, "", "");
+            l.book.colors.insert(0, BoardColor {
+                id,
+                sku: "MS mới".into(),
+                name: "Mã màu ván mới".into(),
+                brand: "An Cường".into(),
+                group: "Mã màu hãng".into(),
+                hex: "#d4bc96".into(),
+                pattern: "go".into(),
+                board,
+                edge,
+                price: 0,
+                edge_price: 0,
+                grain: None,
+            });
         }
         ["add", "edge"] => {
             let id = fresh_id("nep", |id| l.book.edge(id).is_some());
@@ -622,13 +987,30 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             let id = fresh_id("sp", |id| l.products.iter().any(|p| p.id == id));
             l.products.push(Product {
                 id, group: "Mẫu của xưởng".into(), name: "Sản phẩm mới".into(), desc: String::new(), unit: Unit::Cai, price: 0, min_qty: Decimal::ZERO,
-                w: 0, d: 0, h: 0, price_mode: PriceMode::List, cost_mode: CostMode::None, manual_cost: 0, spec: Spec::default(), elev: 0,
+                w: 0, d: 0, h: 0, price_mode: PriceMode::List, cost_mode: CostMode::None, manual_cost: 0, spec: Spec::default(), elev: 0, profit_pct: None,
             });
         }
+        ["del", "color", id] => {
+            l.book.colors.retain(|c| c.id != *id);
+        }
         ["del", kind, id] => {
-            let users: Vec<&str> = l.products.iter().filter(|p| p.cost_mode == CostMode::Spec && p.spec.uses(id)).map(|p| p.name.as_str()).collect();
-            if *kind != "prod" && !users.is_empty() {
-                return Err(format!("Đang được dùng trong sản phẩm mẫu: {}", users.join(", ")));
+            if *kind != "prod" {
+                let users: Vec<&str> = l.products.iter().filter(|p| p.cost_mode == CostMode::Spec && p.spec.uses_in(id, &l.book)).map(|p| p.name.as_str()).collect();
+                if !users.is_empty() {
+                    return Err(format!("Đang được dùng trong sản phẩm mẫu: {}", users.join(", ")));
+                }
+                if (*kind == "board" && l.book.bindings.uses_board(id)) || (*kind == "hwd" && l.book.bindings.uses_hw(id)) {
+                    return Err("Đang được gắn trong mục “Vật tư mặc định”; hãy đổi sang vật tư khác trước khi xoá".into());
+                }
+                if *kind == "board" || *kind == "edge" {
+                    let cols: Vec<String> = l.book.colors.iter()
+                        .filter(|c| (*kind == "board" && c.board == *id) || (*kind == "edge" && c.edge == *id))
+                        .map(BoardColor::short_label)
+                        .collect();
+                    if !cols.is_empty() {
+                        return Err(format!("Đang được dùng trong mã màu ván: {}", cols.join(", ")));
+                    }
+                }
             }
             match *kind {
                 "board" => l.book.boards.retain(|b| b.id != *id),
@@ -639,8 +1021,52 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             }
         }
         ["auto", id] => {
-            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or("Dòng này không còn tồn tại, hãy tải lại trang")?;
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
             (p.price_mode, p.price) = (PriceMode::Cost, 0);
+        }
+        ["prodpartadd", id] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            let board = if p.spec.front.is_empty() { p.spec.carcass.clone() } else { p.spec.front.clone() };
+            p.spec.parts.push(CustomPart { name: "Chi tiết".into(), board, l: 0, w: 0, qty: 1, edge_l: 2, edge_w: 2 });
+        }
+        ["prodpartdel", id, n] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            let n = idx(n, p.spec.parts.len())?;
+            p.spec.parts.remove(n);
+        }
+        ["prodhwadd", id, hw] => {
+            if l.book.hw(hw).is_none() {
+                return Err("Phụ kiện không có trong bảng giá".into());
+            }
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            match p.spec.extras.iter_mut().find(|e| e.hw == *hw) {
+                Some(e) => e.qty += 1,
+                None => p.spec.extras.push(ExtraHw { hw: (*hw).to_string(), qty: 1 }),
+            }
+        }
+        ["prodhwdel", id, n] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            let n = idx(n, p.spec.extras.len())?;
+            p.spec.extras.remove(n);
+        }
+        ["prodcabreset", id] => {
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            (p.spec.cabins, p.spec.ends) = (vec![], Default::default());
+        }
+        ["prodmkdesc", "all"] => {
+            let book = l.book.clone();
+            for p in &mut l.products {
+                if p.cost_mode == CostMode::Spec {
+                    p.desc = describe(&p.spec, &book);
+                }
+            }
+        }
+        ["prodmkdesc", id] => {
+            let book = l.book.clone();
+            let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
+            if p.cost_mode == CostMode::Spec {
+                p.desc = describe(&p.spec, &book);
+            }
         }
         ["bulk", kind, v] => {
             let v = v.trim();
@@ -657,6 +1083,10 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             let adj = |x: i64, step: i64| (to_vnd(Decimal::from(x) * f / Decimal::from(step)) * step).min(MAX_MONEY);
             match *kind {
                 "board" => l.book.boards.iter_mut().for_each(|b| b.price = adj(b.price, 100)),
+                "color" => l.book.colors.iter_mut().for_each(|c| {
+                    if c.price > 0 { c.price = adj(c.price, 100); }
+                    if c.edge_price > 0 { c.edge_price = adj(c.edge_price, 1); }
+                }),
                 "edge" => l.book.edges.iter_mut().for_each(|b| b.price = adj(b.price, 1)),
                 "hwd" => l.book.hardware.iter_mut().for_each(|b| b.price = adj(b.price, 100)),
                 "prod" => l.products.iter_mut().for_each(|b| b.price = adj(b.price, 1_000)),
@@ -669,13 +1099,34 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
 }
 
 impl Spec {
-    /// Cấu tạo này có dùng vật tư `id` không.
-    pub fn uses(&self, id: &str) -> bool {
-        [&self.carcass, &self.front, &self.back, &self.edge, &self.front_edge, &self.hinge, &self.slide, &self.handle, &self.leg, &self.slider, &self.track].iter().any(|x| *x == id)
+    /// Cấu tạo này có dùng vật tư `id` không (gồm cả vật tư ngầm theo kiểu cánh, tay nắm, LED, suốt treo, bát treo).
+    pub fn uses_in(&self, id: &str, book: &PriceBook) -> bool {
+        if [&self.carcass, &self.front, &self.back, &self.edge, &self.front_edge, &self.hinge, &self.slide, &self.handle, &self.leg, &self.slider, &self.track].iter().any(|x| *x == id)
             || self.parts.iter().any(|p| p.board == id)
             || self.extras.iter().any(|e| e.hw == id)
             || self.zones().any(|z| z.front == id)
-            || (id == LIFT && self.has_lift())
+        {
+            return true;
+        }
+        let b = &book.bindings;
+        if (id == b.lift && self.has_lift())
+            || (id == b.wall_bracket && self.wall_mount && self.is_cabinet())
+            || (id == b.led && self.zones().any(|z| z.led))
+            || (id == b.rod && self.zones().any(|z| z.rod))
+            || (id == b.stem_rack && self.zones().any(|z| z.rack == Rack::Stems))
+        {
+            return true;
+        }
+        let looks = self.looks();
+        looks.iter().any(|(st, pl)| {
+            b.insert_for(*st).is_some_and(|(ins, _)| ins == id)
+                || b.pull_hw(*pl).is_some_and(|(hw, _)| hw == id)
+        })
+    }
+
+    /// Cấu tạo này có dùng vật tư `id` không (theo ánh xạ mặc định).
+    pub fn uses(&self, id: &str) -> bool {
+        self.uses_in(id, &PriceBook::default())
     }
 }
 

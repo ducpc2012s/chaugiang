@@ -7,7 +7,8 @@ use rust_decimal_macros::dec;
 fn item(p: &Product) -> Item {
     Item {
         id: 1, name: p.name.clone(), desc: String::new(), w: p.w, d: p.d, h: p.h, count: 1, unit: p.unit, min_qty: p.min_qty,
-        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: None, spec: p.spec.clone(), qty: None, colors: Default::default(), src: vec![], base: None,
+        price_mode: p.price_mode, unit_price: p.price, cost_mode: p.cost_mode, manual_cost: p.manual_cost, profit_pct: p.profit_pct, spec: p.spec.clone(), qty: None, colors: Default::default(), src: vec![], base: None,
+        product_id: p.id.clone(), group: p.group.clone(),
     }
 }
 

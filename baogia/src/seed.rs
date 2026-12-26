@@ -9,31 +9,73 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 
 #[allow(clippy::too_many_arguments)]
-fn board(id: &str, name: &str, thickness: i64, price: i64, grain: bool, by_area: bool) -> Board {
-    Board { id: id.into(), name: name.into(), thickness, sheet_l: 2440, sheet_w: 1220, price, grain, by_area }
+fn board(id: &str, name: &str, thickness: i64, price: i64, grain: bool, by_area: bool, default_edge: &str, surface: BoardSurface) -> Board {
+    Board {
+        id: id.into(),
+        name: name.into(),
+        thickness,
+        sheet_l: 2440,
+        sheet_w: 1220,
+        price,
+        grain,
+        by_area,
+        default_edge: default_edge.into(),
+        surface: Some(surface),
+    }
 }
 
 fn hw(id: &str, name: &str, kind: HwKind, unit: &str, price: i64) -> Hardware {
     Hardware { id: id.into(), name: name.into(), kind, unit: unit.into(), price }
 }
 
+/// Danh mục màu khởi tạo: gồm 47 màu chuẩn xưởng + các mã màu hãng mẫu để xưởng sửa/thêm giá riêng.
+pub fn default_colors() -> Vec<BoardColor> {
+    let mut out: Vec<BoardColor> = vec![
+        BoardColor { id: "ac-388ev".into(), sku: "MS 388 EV".into(), name: "Sồi tự nhiên".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#c8a06c".into(), pattern: "go".into(), board: "mdf17v".into(), edge: "pvc1".into(), price: 740_000, edge_price: 3_000, grain: Some(true) },
+        BoardColor { id: "ac-440rl".into(), sku: "MS 440 RL".into(), name: "Óc chó đậm".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#5a3c2b".into(), pattern: "go".into(), board: "mdf17v".into(), edge: "pvc1".into(), price: 760_000, edge_price: 3_000, grain: Some(true) },
+        BoardColor { id: "ac-101sh".into(), sku: "MS 101 SH".into(), name: "Trắng sứ".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#f5f4f0".into(), pattern: String::new(), board: "mdf17t".into(), edge: "pvc1".into(), price: 640_000, edge_price: 2_500, grain: Some(false) },
+        BoardColor { id: "ac-parc01".into(), sku: "PARC 01".into(), name: "Acrylic trắng bóng".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#f7f7f5".into(), pattern: String::new(), board: "acr18".into(), edge: "acr".into(), price: 2_050_000, edge_price: 9_500, grain: Some(false) },
+        BoardColor { id: "ac-lk4451".into(), sku: "LK 4451 A".into(), name: "Laminate sồi sáng".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#cfa978".into(), pattern: "goth".into(), board: "lam18".into(), edge: "lam".into(), price: 1_380_000, edge_price: 6_500, grain: Some(true) },
+        BoardColor { id: "ml-202sh".into(), sku: "ML 202".into(), name: "Trắng ấm".into(), brand: "Minh Long".into(), group: "Mã màu hãng".into(), hex: "#ece6da".into(), pattern: String::new(), board: "mdf17t".into(), edge: "pvc1".into(), price: 610_000, edge_price: 2_500, grain: Some(false) },
+    ];
+    for &(id, name, hex, pattern, group) in crate::scene::FINISHES {
+        let wood = matches!(pattern, "go" | "goth");
+        out.push(BoardColor {
+            id: id.into(),
+            sku: String::new(),
+            name: name.into(),
+            brand: String::new(),
+            group: group.into(),
+            hex: hex.into(),
+            pattern: pattern.into(),
+            board: String::new(),
+            edge: String::new(),
+            price: 0,
+            edge_price: 0,
+            grain: if wood { Some(true) } else { None },
+        });
+    }
+    out
+}
+
 pub fn library() -> Library {
     let edge = |id: &str, name: &str, price| Edge { id: id.into(), name: name.into(), price, thick: 10 };
+    use BoardSurface as S;
     let book = PriceBook {
         boards: vec![
-            board("mdf17t", "MDF chống ẩm 17mm phủ Melamine trơn/trắng", 17, 600_000, false, false),
-            board("mdf17v", "MDF chống ẩm 17mm phủ Melamine vân gỗ", 17, 680_000, true, false),
-            board("mfc18", "MFC chống ẩm 18mm phủ Melamine", 18, 520_000, true, false),
-            board("ply17", "Plywood 17mm phủ Melamine", 17, 950_000, true, false),
-            board("lam18", "MDF chống ẩm 18mm phủ Laminate", 18, 1_250_000, true, false),
-            board("acr18", "MDF chống ẩm 18mm phủ Acrylic bóng gương", 18, 1_900_000, false, false),
-            board("mdf9", "MDF chống ẩm 9mm phủ Melamine (hậu, đáy ngăn kéo)", 9, 430_000, false, false),
-            board("son18", "MDF chống ẩm 18mm sơn bệt 2K hai mặt", 18, 1_650_000, false, false),
-            board("ven18", "MDF chống ẩm 18mm phủ Veneer sồi, sơn PU", 18, 1_750_000, true, false),
-            board("kinh", "Cánh kính cường lực khung nhôm (đặt theo m²)", 20, 1_900_000, false, true),
-            board("kinh5", "Kính cường lực 5mm mài cạnh (lắp cánh khung)", 5, 420_000, false, true),
-            board("may", "Mây đan mắt cáo, nẹp giữ (lắp cánh khung)", 5, 380_000, false, true),
-            board("guong", "Gương 5mm dán cánh", 5, 480_000, false, true),
+            board("mdf17t", "MDF chống ẩm 17mm phủ Melamine trơn/trắng", 17, 600_000, false, false, "pvc1", S::Melamine),
+            board("mdf17v", "MDF chống ẩm 17mm phủ Melamine vân gỗ", 17, 680_000, true, false, "pvc1", S::Melamine),
+            board("mfc18", "MFC chống ẩm 18mm phủ Melamine", 18, 520_000, true, false, "pvc1", S::Melamine),
+            board("ply17", "Plywood 17mm phủ Melamine", 17, 950_000, true, false, "pvc1", S::Melamine),
+            board("lam18", "MDF chống ẩm 18mm phủ Laminate", 18, 1_250_000, true, false, "lam", S::Laminate),
+            board("acr18", "MDF chống ẩm 18mm phủ Acrylic bóng gương", 18, 1_900_000, false, false, "acr", S::Acrylic),
+            board("mdf9", "MDF chống ẩm 9mm phủ Melamine (hậu, đáy ngăn kéo)", 9, 430_000, false, false, "pvc1", S::Melamine),
+            board("son18", "MDF chống ẩm 18mm sơn bệt 2K hai mặt", 18, 1_650_000, false, false, "pvc1", S::Paint),
+            board("ven18", "MDF chống ẩm 18mm phủ Veneer sồi, sơn PU", 18, 1_750_000, true, false, "pvc1", S::Veneer),
+            board("kinh", "Cánh kính cường lực khung nhôm (đặt theo m²)", 20, 1_900_000, false, true, "", S::Glass),
+            board("kinh5", "Kính cường lực 5mm mài cạnh (lắp cánh khung)", 5, 420_000, false, true, "", S::Glass),
+            board("may", "Mây đan mắt cáo, nẹp giữ (lắp cánh khung)", 5, 380_000, false, true, "", S::Rattan),
+            board("guong", "Gương 5mm dán cánh", 5, 480_000, false, true, "", S::Glass),
         ],
         edges: vec![
             edge("pvc1", "Nẹp PVC 1mm", 2_500),
@@ -76,6 +118,9 @@ pub fn library() -> Library {
         rates: Rates { aux_per_m2: AUX_LEFT, ..Rates::default() },
         join: Joinery { count: true, ..Joinery::default() },
         craft: Craft::default(),
+        colors: default_colors(),
+        bindings: MaterialBindings::default(),
+        group_profits: Default::default(),
     };
 
     let base = Spec {
@@ -93,8 +138,8 @@ pub fn library() -> Library {
     let extra = |hw: &str, qty| ExtraHw { hw: hw.into(), qty };
 
     let lower = Spec { drawer_modules: 1, top_rails: true, plinth: 100, leg: "chan".into(), ..base.clone() };
-    let upper = Spec { extras: vec![extra("bat-treo", 4)], ..base.clone() };
-    let wardrobe = Spec { shelves: 2, plinth: 80, inner_drawers: 2, extras: vec![extra("treo-ao", 2)], ..base.clone() };
+    let upper = Spec { wall_mount: true, ..base.clone() };
+    let wardrobe = Spec { shelves: 2, plinth: 80, inner_drawers: 2, ..base.clone() };
     let shelf = Spec { front: String::new(), shelves: 5, plinth: 60, ..base.clone() };
     let tv = Spec { drawer_modules: 1, drawers_per_module: 1, open_modules: 1, shelves: 0, ..base.clone() };
     let shoe = Spec { shelves: 5, plinth: 80, ..base.clone() };
@@ -111,6 +156,7 @@ pub fn library() -> Library {
             manual_cost: 0,
             spec: spec.cloned().unwrap_or_default(),
             elev: 0,
+            profit_pct: None,
         });
     };
     const MEL: &str = "Thùng và cánh MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm; phụ kiện giảm chấn";
@@ -135,7 +181,7 @@ pub fn library() -> Library {
     let glass = |s: &Spec| Spec { front: "kinh".into(), front_edge: "pvc1".into(), ..s.clone() };
     let tall = Spec { shelves: 5, plinth: 100, ..base.clone() };
     let chest = |drawers| Spec { modules: 1, drawer_modules: 1, drawers_per_module: drawers, ..base.clone() };
-    let vanity = Spec { shelves: 0, top_rails: true, extras: vec![], ..base.clone() };
+    let vanity = Spec { shelves: 0, top_rails: true, wall_mount: true, extras: vec![], ..base.clone() };
     add("tu-kho", bep, "Tủ đồ khô / tủ đứng bếp", MEL, Unit::Cai, 0, z, (600, 600, 2200), Some(&tall));
     add("dao-bep", bep, "Đảo bếp", MEL, Unit::Cai, 0, z, (1800, 800, 810), Some(&Spec { end_panels: 2, ..lower.clone() }));
     add("bep-kt", bep, "Tủ bếp kịch trần", MEL, Unit::Md, 0, dec!(1), (3000, 350, 400), Some(&Spec { shelves: 0, ..upper.clone() }));
@@ -146,10 +192,10 @@ pub fn library() -> Library {
     add("tu-keo", ngu, "Tủ ngăn kéo", MEL, Unit::Cai, 0, z, (900, 450, 850), Some(&chest(4)));
     add("ban-phan", ngu, "Bàn trang điểm nhỏ", "MDF chống ẩm 17mm phủ Melamine, mặt dày 34mm", Unit::Cai, 0, z, (900, 420, 750), Some(&desk));
     add("tu-kinh", khach, "Tủ trưng bày cánh kính", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh kính cường lực khung nhôm; hậu MDF 9mm", Unit::Cai, 0, z, (900, 350, 2100), Some(&glass(&Spec { shelves: 4, plinth: 60, ..base.clone() })));
-    add("ke-treo", khach, "Kệ treo tường", "MDF chống ẩm 17mm phủ Melamine; dán cạnh PVC 1mm", Unit::Cai, 0, z, (1000, 250, 300), Some(&Spec { modules: 1, shelves: 0, back: String::new(), band_all: true, ..shelf.clone() }));
+    add("ke-treo", khach, "Kệ treo tường", "MDF chống ẩm 17mm phủ Melamine; dán cạnh PVC 1mm", Unit::Cai, 0, z, (1000, 250, 300), Some(&Spec { modules: 1, shelves: 0, back: String::new(), band_all: true, plinth: 0, wall_mount: true, ..shelf.clone() }));
     add("tu-ho-so", khach, "Tủ sách / hồ sơ có cánh", MEL, Unit::Cai, 0, z, (800, 400, 2000), Some(&Spec { shelves: 4, plinth: 60, ..base.clone() }));
     add("tu-lavabo", "Vệ sinh", "Tủ lavabo treo", MEL, Unit::Cai, 0, z, (800, 480, 500), Some(&vanity));
-    add("tu-guong", "Vệ sinh", "Tủ treo phòng vệ sinh", MEL, Unit::Cai, 0, z, (700, 160, 700), Some(&Spec { shelves: 2, ..base.clone() }));
+    add("tu-guong", "Vệ sinh", "Tủ treo phòng vệ sinh", MEL, Unit::Cai, 0, z, (700, 160, 700), Some(&Spec { shelves: 2, wall_mount: true, ..base.clone() }));
     let sliding = |s: &Spec| Spec { sliding: 2, slider: "lua-pt".into(), track: "ray-lua".into(), ..s.clone() };
     add("tu-ao-lua", ngu, "Tủ quần áo cánh lùa", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&sliding(&wardrobe)));
     let corner = |s: &Spec, arm| Spec { shape: Shape::Corner, arm, drawer_modules: 0, inner_drawers: 0, hinge: crate::edit::CORNER_HINGE.into(), ..s.clone() };
@@ -235,6 +281,7 @@ pub fn library() -> Library {
     add("tab-soi", ngu, "Tab đầu giường soi rãnh", SON, Unit::Cai, 0, z, (450, 400, 450), Some(&paint(&chest(2), K::Lines, P::Bay)));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
+    add("san-gach", ht, "Gạch lát nền", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("len-chan", ht, "Len chân tường", "", Unit::Md, 0, z, (0, 0, 0), None);
     add("tran", ht, "Trần thạch cao", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("tran-gc", ht, "Trần thạch cao giật cấp", "Khối lượng khai triển: mặt trần, thành đứng và phần viền đua khe hắt", Unit::M2Plan, 0, z, (0, 0, 0), None);
@@ -287,6 +334,9 @@ const V6_PRODUCTS: [&str; 27] = [
     "bep-cheo-tren", "tu-goc-kinh", "ke-goc-bo", "ke-goc-vat", "tu-ao-bo", "bep-bo", "ruou-noi", "ruou-am", "ruou-quay", "ruou-vom", "ke-am", "ke-tv-lam", "tu-giay-lasach", "tab-soi", "vach-lam",
 ];
 
+/// Mẫu thêm ở bản 7 (gạch lát nền để tách riêng với sàn gỗ khi chọn nền gạch trong 3D).
+const V7_PRODUCTS: [&str; 1] = ["san-gach"];
+
 /// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
 const AUX_LEFT: i64 = 6_000;
 
@@ -304,9 +354,9 @@ pub fn upgrade(l: &mut Library, from: i64) {
     // Công tắc tính ốc, chốt vào giá vốn để tắt: tiền của xưởng đang dùng không tự đổi.
     if from < 5 {
         use crate::joinery::{CAM, DOWEL, PIN, SCREW};
-        for h in new.book.hardware.into_iter().filter(|h| [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str())) {
+        for h in new.book.hardware.iter().filter(|h| [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str())) {
             if l.book.hw(&h.id).is_none() {
-                l.book.hardware.push(h);
+                l.book.hardware.push(h.clone());
             }
         }
     }
@@ -316,14 +366,34 @@ pub fn upgrade(l: &mut Library, from: i64) {
                 l.book.boards.push(b.clone());
             }
         }
-        for h in library().book.hardware.into_iter().filter(|h| V6_HW.contains(&h.id.as_str())) {
+        for h in new.book.hardware.iter().filter(|h| V6_HW.contains(&h.id.as_str())) {
             if l.book.hw(&h.id).is_none() {
-                l.book.hardware.push(h);
+                l.book.hardware.push(h.clone());
             }
         }
     }
+    if from < 7 {
+        for b in &mut l.book.boards {
+            if let Some(ref_b) = new.book.board(&b.id) {
+                if b.default_edge.is_empty() {
+                    b.default_edge = ref_b.default_edge.clone();
+                }
+                if b.surface.is_none() {
+                    b.surface = ref_b.surface;
+                }
+            }
+        }
+        if l.book.colors.is_empty() {
+            l.book.colors = default_colors();
+        }
+    }
     for p in new.products {
-        if from >= 2 && !(from < 6 && V6_PRODUCTS.contains(&p.id.as_str())) && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str())) && !(from < 4 && V4_PRODUCTS.contains(&p.id.as_str())) {
+        if from >= 2
+            && !(from < 7 && V7_PRODUCTS.contains(&p.id.as_str()))
+            && !(from < 6 && V6_PRODUCTS.contains(&p.id.as_str()))
+            && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str()))
+            && !(from < 4 && V4_PRODUCTS.contains(&p.id.as_str()))
+        {
             continue;
         }
         match l.products.iter_mut().find(|q| q.id == p.id) {
@@ -342,7 +412,7 @@ pub fn upgrade(l: &mut Library, from: i64) {
                 let s = &p.spec;
                 let known = p.cost_mode != CostMode::Spec
                     || ([&s.carcass, &s.front, &s.back].into_iter().chain(s.zones().map(|z| &z.front)).all(|b| b.is_empty() || l.book.board(b).is_some())
-                        && (!s.has_lift() || l.book.hw(crate::calc::LIFT).is_some())
+                        && (!s.has_lift() || l.book.hw(&l.book.bindings.lift).is_some())
                         && [&s.edge, &s.front_edge].iter().all(|e| l.book.edge(e).is_some())
                         && [&s.hinge, &s.slide, &s.handle, &s.leg, &s.slider, &s.track].iter().all(|h| h.is_empty() || l.book.hw(h).is_some())
                         && s.extras.iter().all(|e| l.book.hw(&e.hw).is_some()));

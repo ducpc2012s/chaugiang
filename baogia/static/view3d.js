@@ -59,8 +59,8 @@ const FABRIC = /sofa|ghe|don|tham|goi/;
 export class Materials {
   constructor(finishes, floors) { this.f = new Map(finishes.map(f => [f[0], f])); this.fl = new Map(floors.map(f => [f[0], f])); }
   finish(code, kind) {
-    const f = this.f.get(code) || this.f.get('trang');
-    return memo(`f:${f[0]}:${kind}`, () => {
+    const f = this.f.get(code) || this.f.get('trang') || [...this.f.values()][0];
+    return memo(`f:${f[0]}:${f[2]}:${f[3]}:${kind}`, () => {
       const rough = { gloss: 0.1, fabric: 0.95, matte: 0.56 }[kind], K = props(f[3]);
       if (K) {
         const c = texture(f[3], f[2], f[0]), o = { map: tex(c, ...K.size), roughness: kind === 'gloss' ? 0.12 : kind === 'fabric' ? 0.95 : K.rough, metalness: K.metal || 0 };

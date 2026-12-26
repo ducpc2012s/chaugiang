@@ -56,6 +56,8 @@ export const isWood = kind => kind === 'go' || kind === 'goth';
 const chips = new Map();
 /** Ảnh nhỏ của một màu để làm nút chọn; màu trơn trả null. */
 export function chip([code, , hex, kind]) {
-  if (!KINDS[kind]) return null; if (!chips.has(code)) { const full = texture(kind, hex, code, isWood(kind) ? 0.22 : 0.16), c = document.createElement('canvas'); c.width = c.height = 60; const g = c.getContext('2d'); if (kind === 'vai') g.drawImage(texture(kind, hex, code, 0.5), 0, 0, 60, 60, 0, 0, 60, 60); else g.drawImage(full, 0, 0, Math.min(full.width, isWood(kind) ? 80 : full.width), Math.min(full.height, isWood(kind) ? 90 : full.height), 0, 0, 60, 60); chips.set(code, c.toDataURL()); }
-  return chips.get(code);
+  if (!KINDS[kind]) return null;
+  const k = `${code}:${hex}:${kind}`;
+  if (!chips.has(k)) { const full = texture(kind, hex, code, isWood(kind) ? 0.22 : 0.16), c = document.createElement('canvas'); c.width = c.height = 60; const g = c.getContext('2d'); if (kind === 'vai') g.drawImage(texture(kind, hex, code, 0.5), 0, 0, 60, 60, 0, 0, 60, 60); else g.drawImage(full, 0, 0, Math.min(full.width, isWood(kind) ? 80 : full.width), Math.min(full.height, isWood(kind) ? 90 : full.height), 0, 0, 60, 60); chips.set(k, c.toDataURL()); }
+  return chips.get(k);
 }

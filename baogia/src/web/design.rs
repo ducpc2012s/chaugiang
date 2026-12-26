@@ -160,26 +160,63 @@ pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> 
 pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
     let s = app.store();
     let (d, rev) = load(&s, id)?;
-    let (lib, set) = (s.library()?, s.settings()?);
+    let (lib, set, library_rev) = (s.library()?, s.settings()?, s.library_rev()?);
+    let stone_default = lib.book.bindings.stone_product.as_str();
     let products: Vec<Value> = lib.products.iter()
-        .filter(|p| p.w > 0 && p.h > 0 && p.id != STONE)
+        .filter(|p| p.w > 0 && p.h > 0 && p.id != STONE && p.id != stone_default)
         .map(|p| card(p, &lib))
         .collect();
     let decor: Vec<Value> = scene::DECOR.iter().map(|e| json!({ "item": e, "prims": scene::decor_prims(e.kind, (e.size[0], e.size[1], e.size[2])) })).collect();
     let named = |v: Vec<(&str, &str)>| -> Vec<Value> { v.into_iter().map(|(id, name)| json!([id, name])).collect() };
     let hw = |k: HwKind| named(lib.book.hardware.iter().filter(|h| h.kind == k).map(|h| (h.id.as_str(), h.name.as_str())).collect());
+    let finishes: Vec<Value> = if lib.book.colors.is_empty() {
+        scene::FINISHES.iter().map(|f| json!(f)).collect()
+    } else {
+        lib.book.colors.iter().map(|c| json!([c.id, c.short_label(), c.hex, c.pattern, c.group])).collect()
+    };
+    let color_meta: serde_json::Map<String, Value> = lib.book.colors.iter().map(|c| {
+        (c.id.clone(), json!({
+            "sku": c.sku, "brand": c.brand, "name": c.name, "display": c.display_name(),
+            "board": c.board, "edge": c.edge, "price": c.price, "edge_price": c.edge_price, "grain": c.grain,
+        }))
+    }).collect();
+    let board_meta: serde_json::Map<String, Value> = lib.book.boards.iter().map(|b| {
+        (b.id.clone(), json!({
+            "default_edge": b.default_edge, "surface": b.surface_kind().code(),
+            "coated": b.coated_cannot_mill(), "gloss": b.is_gloss(), "glass": b.is_glass_like(),
+            "grain": b.grain, "price": b.price, "thickness": b.thickness, "by_area": b.by_area,
+        }))
+    }).collect();
+    let extras: Vec<Value> = lib.book.hardware.iter().map(|h| json!([h.id, h.name, h.unit, h.price, h.kind.code()])).collect();
+    let stone_products: Vec<Value> = lib.products.iter()
+        .filter(|p| p.id == stone_default || p.id == STONE || (p.cost_mode != CostMode::Spec && p.unit == Unit::Md && (p.name.to_lowercase().contains("đá") || p.group.to_lowercase().contains("đá"))))
+        .map(|p| json!([p.id, p.name, p.price]))
+        .collect();
+    let b = &lib.book.bindings;
+    let bound_finishes = [
+        b.wood_floor_product.as_str(), b.tile_floor_product.as_str(), b.skirt_product.as_str(),
+        b.ceiling_product.as_str(), b.tray_product.as_str(), b.led_ceil_product.as_str(), b.paint_product.as_str(),
+    ];
+    let finish_products: Vec<Value> = lib.products.iter()
+        .filter(|p| p.group == "Hoàn thiện phòng" || bound_finishes.contains(&p.id.as_str()))
+        .map(|p| json!([p.id, p.name, p.unit.code(), p.price]))
+        .collect();
     Ok(Json(json!({
-        "design": d, "rev": rev, "info": full_info(&s, &d, &lib, &set)?,
-        "products": products, "decor": decor, "finishes": scene::FINISHES, "floors": scene::FLOORS,
+        "design": d, "rev": rev, "library_rev": library_rev, "info": full_info(&s, &d, &lib, &set)?,
+        "products": products, "decor": decor, "finishes": finishes, "colorMeta": color_meta, "floors": scene::FLOORS,
         "boards": named(lib.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
+        "boardMeta": board_meta,
         "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),
         "edges": named(lib.book.edges.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
-        "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
+        "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle),
+        "legs": hw(HwKind::Leg), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
+        "extras": extras, "bindings": lib.book.bindings,
+        "stoneProducts": stone_products, "finishProducts": finish_products,
         "thick": lib.book.boards.iter().map(|b| (b.id.clone(), json!(b.thickness))).collect::<serde_json::Map<_, _>>(),
         "styles": DoorStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "pulls": Pull::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
         "racks": Rack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "cuts": CutKind::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
         "milled": DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>(),
-        "cornerHinge": crate::edit::CORNER_HINGE,
+        "cornerHinge": lib.book.bindings.corner_hinge, "diagHinge": lib.book.bindings.diag_hinge,
         "company": set.company.name,
     })))
 }
@@ -192,7 +229,12 @@ fn full_info(s: &Store, d: &Design, lib: &Library, set: &Settings) -> Res<Value>
         Some(q) => {
             let mut next = q.clone();
             let stale = apply(d, lib, &mut next).map_or(true, |c| c.any());
-            json!({ "id": q.id, "code": q.code(), "total": fmt_money(calc_quote(&q).total), "locked": q.status != Status::Draft, "status": q.status.label(), "stale": stale })
+            let price_stale = q.book.diff_against(&lib.book).any() || !crate::edit::changed_manual_items(&q, lib).is_empty();
+            let qc = calc_quote(&q);
+            json!({
+                "id": q.id, "code": q.code(), "subtotal": fmt_money(qc.subtotal), "total": fmt_money(qc.total),
+                "locked": q.status != Status::Draft, "status": q.status.label(), "stale": stale, "price_stale": price_stale,
+            })
         }
     };
     Ok(v)
@@ -210,11 +252,12 @@ pub async fn save(State(app): S, Path(id): Path<i64>, Json(b): Json<Save>) -> Re
     if rev != b.rev {
         return Ok((StatusCode::CONFLICT, "Thiết kế này vừa được sửa ở máy hoặc cửa sổ khác. Tải lại trang để xem bản mới nhất.").into_response());
     }
-    let mut d = Design { id, ..b.design };
-    crate::design::check(&mut d)?;
-    let rev = if d == old { rev } else { s.put_design(&d)? };
     let (lib, set) = (s.library()?, s.settings()?);
-    Ok(Json(json!({ "rev": rev, "info": full_info(&s, &d, &lib, &set)? })).into_response())
+    let mut d = Design { id, ..b.design };
+    crate::design::check_with_book(&mut d, &lib.book)?;
+    let rev = if d == old { rev } else { s.put_design(&d)? };
+    let library_rev = s.library_rev()?;
+    Ok(Json(json!({ "rev": rev, "library_rev": library_rev, "info": full_info(&s, &d, &lib, &set)? })).into_response())
 }
 
 /// Yêu cầu dựng hình một vật.
@@ -244,6 +287,36 @@ pub async fn shapes(State(app): S, Json(list): Json<Vec<Shape3>>) -> Res<Json<Va
 
 pub async fn close_survey(Json(steps): Json<Vec<Step>>) -> Res<Json<Closed>> {
     Ok(Json(close(&steps)?))
+}
+
+/// Xem trước các thay đổi sẽ áp vào báo giá khi đồng bộ từ bản vẽ 3D.
+pub async fn sync_preview(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
+    let s = app.store();
+    let (d, _) = load(&s, id)?;
+    let lib = s.library()?;
+    let Some(q) = s.quote_of_design(id)? else {
+        return Ok(Json(Value::Null));
+    };
+    let p = diff_apply(&d, &lib, &q)?;
+    let delta = p.after_subtotal - p.before_subtotal;
+    let delta_text = if delta > 0 {
+        format!("+{}", fmt_money(delta))
+    } else if delta < 0 {
+        format!("−{}", fmt_money(-delta))
+    } else {
+        "0".into()
+    };
+    Ok(Json(json!({
+        "quote_code": q.code(),
+        "quote_status": q.status.label(),
+        "locked": p.locked,
+        "added": p.added,
+        "updated": p.updated,
+        "removed": p.removed,
+        "before_subtotal": fmt_money(p.before_subtotal),
+        "after_subtotal": fmt_money(p.after_subtotal),
+        "delta": delta_text,
+    })))
 }
 
 /// Tạo báo giá từ thiết kế, hoặc cập nhật báo giá đã có. Báo giá đã khoá thì mở bản điều chỉnh.

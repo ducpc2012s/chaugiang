@@ -12,7 +12,7 @@ mod updates;
 pub use editor::roman;
 pub use updates::watch;
 
-use crate::{calc::calc_quote, edit, joinery::{CAM, DOWEL, PIN, SCREW}, model::*, store::Store, update::Updater, xlsx};
+use crate::{calc::calc_quote, edit, model::*, store::Store, update::Updater, xlsx};
 use axum::{
     Form, Router,
     body::Bytes,
@@ -114,6 +114,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/thiet-ke/mau", post(design::keep))
         .route("/thiet-ke/{id}", get(design::editor).put(design::save).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/thiet-ke/{id}/du-lieu", get(design::data))
+        .route("/thiet-ke/{id}/xem-dong-bo", get(design::sync_preview))
         .route("/thiet-ke/{id}/bao-gia", post(design::to_quote))
         .route("/thiet-ke/{id}/vat-tu", get(design::materials))
         .route("/thiet-ke/{id}/vat-tu/excel", get(design::materials_xlsx))
@@ -288,16 +289,41 @@ fn load(s: &Store, id: i64) -> Res<Quote> {
     s.load(id)?.ok_or(Err::NotFound)
 }
 
+/// Hợp nhất các vật tư, mã màu, phụ kiện liên kết mới từ bảng giá vào bản chụp của báo giá mà không ghi đè giá cũ.
+fn prepare_quote_book(q: &mut Quote, lib: &Library) {
+    q.book.merge_missing(&lib.book);
+}
+
 fn quote_view(s: &Store, q: &Quote, open: Option<u32>) -> Res<Html> {
     let (lib, set, customers) = (s.library()?, s.settings()?, s.customers()?);
-    Ok(editor::editor(&editor::Ctx { q, c: &calc_quote(q), lib: &lib, set: &set, customers: &customers, open }))
+    let c = calc_quote(q);
+    let design_stale = if q.status == Status::Draft
+        && let Some(did) = q.design
+        && let Some((d, _)) = s.design(did)?
+    {
+        let mut next = q.clone();
+        crate::design::apply(&d, &lib, &mut next).ok().filter(crate::design::Changes::any).map(|ch| (did, ch))
+    } else {
+        None
+    };
+    let pieces: i64 = q
+        .items()
+        .map(|i| c.items[&i.id].exploded.as_ref().map_or(0, |x| x.parts.iter().map(|p| p.qty).sum::<i64>() * i.count))
+        .sum();
+    let sheet_compare = if pieces > 0 && pieces <= 500 {
+        Some(crate::production::plan(q, &c).board_cost_compare(&q.book.rates))
+    } else {
+        None
+    };
+    Ok(editor::editor(&editor::Ctx { q, c: &c, lib: &lib, set: &set, customers: &customers, open, design_stale, sheet_compare }))
 }
 
 async fn quote_page(State(app): S, Path(id): Path<i64>, Query(s): Query<Sel>) -> Res<Html> {
     let store = app.store();
     let mut q = load(&store, id)?;
+    let lib = store.library()?;
     // Để vật tư mới thêm vào bảng giá cũng chọn được trong báo giá cũ.
-    q.book.merge_missing(&store.library()?.book);
+    prepare_quote_book(&mut q, &lib);
     quote_view(&store, &q, s.sel)
 }
 
@@ -311,15 +337,21 @@ async fn quote_edit(State(app): S, Path(id): Path<i64>, Query(s): Query<Sel>, Fo
         ("act", "copy") => return Ok(goto(format!("/bao-gia/{}", store.duplicate(&q)?))),
         ("set", "status") => q.status = Status::from_code(&e.v)?,
         _ if q.status != Status::Draft => return Err(Err::User(format!("Báo giá đang khoá vì “{}”. Chuyển về “Đang soạn” để sửa.", q.status.label()))),
+        ("act", "sync3d") => {
+            let did = q.design.ok_or_else(|| Err::User("Báo giá này không gắn với bản vẽ 3D nào.".into()))?;
+            let (d, _) = store.design(did)?.ok_or_else(|| Err::User("Không tìm thấy bản vẽ 3D đi kèm.".into()))?;
+            prepare_quote_book(&mut q, &lib);
+            crate::design::apply(&d, &lib, &mut q)?;
+        }
         ("set", k) => {
-            q.book.merge_missing(&lib.book);
+            prepare_quote_book(&mut q, &lib);
             edit::set_quote(&mut q, k, &e.v)?;
             if k == "customer.name" {
                 fill_customer(&store, &mut q)?;
             }
         }
         ("act", a) => {
-            q.book.merge_missing(&lib.book);
+            prepare_quote_book(&mut q, &lib);
             let before = lib.clone();
             open = edit::act_quote(&mut q, &mut lib, a)?.or(open);
             if lib != before {
@@ -353,7 +385,8 @@ fn fill_customer(s: &Store, q: &mut Quote) -> Res<()> {
 
 async fn quote_print(State(app): S, Path(id): Path<i64>) -> Res<Html> {
     let store = app.store();
-    let q = load(&store, id)?;
+    let mut q = load(&store, id)?;
+    prepare_quote_book(&mut q, &store.library()?);
     Ok(print::quote(&q, &calc_quote(&q), &store.settings()?))
 }
 
@@ -368,7 +401,8 @@ const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.
 
 async fn quote_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
     let store = app.store();
-    let q = load(&store, id)?;
+    let mut q = load(&store, id)?;
+    prepare_quote_book(&mut q, &store.library()?);
     Ok(download(&format!("Bao-gia-{}.xlsx", q.code()), XLSX, xlsx::quote(&q, &calc_quote(&q), &store.settings()?)?))
 }
 
@@ -377,12 +411,7 @@ async fn plan(app: &App, id: i64) -> Res<(Quote, crate::production::Production)>
     let q = {
         let s = app.store();
         let mut q = load(&s, id)?;
-        // Báo giá lập từ bản cũ chưa biết ốc, chốt: mượn tên và giá trong bảng giá để ghi danh sách mua, không lưu lại.
-        for h in s.library()?.book.hardware {
-            if [CAM, DOWEL, SCREW, PIN].contains(&h.id.as_str()) && q.book.hw(&h.id).is_none() {
-                q.book.hardware.push(h);
-            }
-        }
+        prepare_quote_book(&mut q, &s.library()?);
         q
     };
     tokio::task::spawn_blocking(move || {
@@ -427,25 +456,62 @@ pub struct Group {
     pub sel: String,
 }
 
+fn count_stale_drafts(store: &Store, lib: &Library) -> Res<usize> {
+    let drafts = store.draft_quotes()?;
+    Ok(drafts
+        .iter()
+        .filter(|q| q.book.diff_against(&lib.book).any() || !edit::changed_manual_items(q, lib).is_empty())
+        .count())
+}
+
 async fn library_page(State(app): S, Query(g): Query<Group>) -> Res<Html> {
-    Ok(library::library(&app.store().library()?, tab(&g.nhom), &g))
+    let store = app.store();
+    let l = store.library()?;
+    let stale = count_stale_drafts(&store, &l)?;
+    Ok(library::library(&l, tab(&g.nhom), &g, stale))
 }
 
 fn tab(s: &str) -> &str {
-    if ["van", "nep", "phu-kien", "dinh-muc", "kieu-canh", "loi-nhuan", "lien-ket"].contains(&s) { s } else { "san-pham" }
+    if ["van", "mau-van", "nep", "phu-kien", "dinh-muc", "kieu-canh", "anh-xa", "loi-nhuan", "lien-ket"].contains(&s) { s } else { "san-pham" }
 }
 
 async fn library_edit(State(app): S, Query(mut g): Query<Group>, Form(e): Form<Edit>) -> Res {
     let store = app.store();
     let mut l = store.library()?;
-    if e.op == "act" { edit::act_library(&mut l, &e.k)? } else { edit::set_library(&mut l, &e.k, &e.v)? }
-    store.save_library(&l)?;
+    match (e.op.as_str(), e.k.as_str()) {
+        ("act", "sync-drafts:materials" | "sync-drafts:all") => {
+            let all = e.k.ends_with(":all");
+            for mut q in store.draft_quotes()? {
+                if q.status != Status::Draft {
+                    continue;
+                }
+                let need = if all {
+                    q.book.diff_against(&l.book).any() || !edit::changed_manual_items(&q, &l).is_empty()
+                } else {
+                    q.book.diff_against(&l.book).has_material_changes()
+                };
+                if need {
+                    edit::sync_quote_from_library(&mut q, &l, all);
+                    store.save(&q)?;
+                }
+            }
+        }
+        ("act", k) => {
+            edit::act_library(&mut l, k)?;
+            store.save_library(&l)?;
+        }
+        _ => {
+            edit::set_library(&mut l, &e.k, &e.v)?;
+            store.save_library(&l)?;
+        }
+    }
     // Sản phẩm mới mở sẵn để điền tên, giá.
     let new = l.products.last().filter(|_| e.op == "act" && e.k == "add:prod").map(|p| p.id.clone());
     if let Some(id) = &new {
         g.sel = id.clone();
     }
-    let page = library::library(&l, tab(&g.nhom), &g);
+    let stale = count_stale_drafts(&store, &l)?;
+    let page = library::library(&l, tab(&g.nhom), &g, stale);
     Ok(match new {
         Some(id) => ([("x-sel", id)], page).into_response(),
         None => page.into_response(),

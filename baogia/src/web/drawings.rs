@@ -135,7 +135,11 @@ fn unit(q: &Quote, u: &Cabinet) -> Html {
 }
 
 fn board_title(q: &Quote, u: &Cabinet, b: &Blank) -> String {
-    q.book.board(&b.board).map_or("⚠ chưa chọn ván".into(), |v| title(&v.name, if v.by_area { None } else { u.colors[if b.front { 0 } else { 1 }] }))
+    q.book.board(&b.board).map_or("⚠ chưa chọn ván".into(), |v| {
+        let cid = &u.color_ids[if b.front { 0 } else { 1 }];
+        let show_color = !v.by_area && !q.book.color(cid).is_some_and(|col| !col.board.is_empty() && col.board != v.id);
+        title(&v.name, if show_color { u.colors[if b.front { 0 } else { 1 }].as_deref() } else { None })
+    })
 }
 
 fn bands(q: &Quote, b: &Blank) -> String {
@@ -230,7 +234,7 @@ fn card(q: &Quote, u: &Cabinet, k: usize) -> Html {
             p { "Thành phẩm " b { (b.size[0]) " × " (b.size[1]) " × " (b.size[2]) } " · cắt " b { (mm10(b.cut[0])) " × " (mm10(b.cut[1])) } " · nẹp: " (bands(q, b)) }
             @if !bad.is_empty() { p.lo { "Cần sửa trước khi khoan: " (bad.join("; ")) } }
             div.tamin {
-                (Html::from_already_escaped(drill_svg(b, &rows, q.book.board(&b.board).is_some_and(|b| b.grain))))
+                (Html::from_already_escaped(drill_svg(b, &rows, q.book.effective_board_grain(&b.board, &u.color_ids[if b.front { 0 } else { 1 }]))))
                 table.lo-khoan { thead { tr { th {} th { "Lỗ" } th.r { "Φ" } th.r { "Sâu" } th { "X từ trái" } th { "Y từ dưới" } } }
                     tbody {
                         @for (n, r) in rows.iter().enumerate() { tr {

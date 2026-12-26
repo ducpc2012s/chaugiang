@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS designs(
   rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, body TEXT NOT NULL);
 ";
 /// Tăng khi thư viện sản phẩm mẫu có thêm mẫu mới cần bổ sung vào dữ liệu cũ.
-const LIBRARY_VERSION: i64 = 6;
+const LIBRARY_VERSION: i64 = 7;
 const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin";
 
 /// Bỏ dấu tiếng Việt để "chi hoa" tìm được "Chị Hoà".
@@ -119,8 +119,26 @@ impl Store {
     pub fn library(&self) -> Result<Library> {
         self.get("library")?.context("thiếu bảng giá")
     }
+    pub fn library_rev(&self) -> Result<i64> {
+        Ok(self.get::<i64>("library_rev")?.unwrap_or(1))
+    }
     pub fn save_library(&self, l: &Library) -> Result<()> {
-        self.put("library", l)
+        self.put("library", l)?;
+        let rev = self.library_rev().unwrap_or(0) + 1;
+        self.put("library_rev", &rev)
+    }
+    /// Tất cả báo giá đang soạn (chưa khoá, chưa xoá), dùng để đồng bộ giá hàng loạt từ Bảng giá.
+    pub fn draft_quotes(&self) -> Result<Vec<Quote>> {
+        let mut st = self.db.prepare("SELECT id, body FROM quotes WHERE deleted=0 AND status='nhap' ORDER BY id DESC")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, body) = row?;
+            if let Ok(q) = serde_json::from_str::<Quote>(&body) {
+                out.push(Quote { id, ..q });
+            }
+        }
+        Ok(out)
     }
     pub fn settings(&self) -> Result<Settings> {
         self.get("settings")?.context("thiếu cài đặt")

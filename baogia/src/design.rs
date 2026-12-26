@@ -69,7 +69,24 @@ pub struct Room {
     pub openings: Vec<Opening>,
     /// Hạng mục hoàn thiện đưa vào báo giá.
     pub finish: Finish,
+    /// Sản phẩm cụ thể cho từng hạng mục hoàn thiện phòng; rỗng = dùng mặc định theo `MaterialBindings` và loại sàn.
+    #[serde(default)]
+    pub finish_ids: FinishIds,
     pub ceil: Ceil,
+}
+
+/// Sản phẩm hoàn thiện gắn riêng cho một phòng (rỗng = tự chọn theo bảng giá & vật liệu sàn).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FinishIds {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub floor: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub skirt: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ceiling: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub paint: String,
 }
 
 /// Trần giật cấp: viền quanh tường hạ xuống `drop`, rộng `border`. `drop` = 0 là trần phẳng.
@@ -125,13 +142,13 @@ fn size(v: i64, what: &str) -> Result<(), String> {
 }
 
 impl Opening {
-    fn check(&mut self) -> Result<(), String> {
+    fn check(&mut self, book: &PriceBook) -> Result<(), String> {
         size(self.w, "Bề rộng cửa")?;
         size(self.h, "Chiều cao cửa")?;
         if self.leaves > 8 {
             return Err("Cửa có tối đa 8 cánh".into());
         }
-        if scene::finish_name(&self.color).is_none() {
+        if !book.has_color(&self.color) {
             self.color.clear();
         }
         Ok(())
@@ -161,6 +178,9 @@ pub struct Object {
     pub spec: Option<Spec>,
     /// Có mặt đá phía trên.
     pub stone: bool,
+    /// Mã sản phẩm mặt đá cụ thể; rỗng = dùng `MaterialBindings::stone_product`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stone_id: String,
     /// Khách tự lo, không đưa vào báo giá.
     pub skip: bool,
     /// Tủ vuông góc đang ghép ở đầu trái, đầu phải; 0 = không ghép. Giao diện tự cập nhật khi dời tủ.
@@ -777,6 +797,11 @@ pub fn room_size(rooms: &[Room], free: &[FreeWall], r: usize) -> RoomSize {
 
 /// Kiểm tra bản thiết kế giao diện gửi lên trước khi lưu.
 pub fn check(d: &mut Design) -> Res {
+    check_with_book(d, &PriceBook::default())
+}
+
+/// Kiểm tra bản thiết kế với danh mục màu ván hãng trong `book`.
+pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
     let clean = |s: &mut String, max: usize| *s = s.trim().chars().filter(|c| *c == '\n' || !c.is_control()).take(max).collect();
     clean(&mut d.name, 200);
     clean(&mut d.note, 5_000);
@@ -794,6 +819,9 @@ pub fn check(d: &mut Design) -> Res {
     };
     for r in &mut d.rooms {
         clean(&mut r.name, 100);
+        for s in [&mut r.finish_ids.floor, &mut r.finish_ids.skirt, &mut r.finish_ids.ceiling, &mut r.finish_ids.paint] {
+            clean(s, 60);
+        }
         if r.pts.len() < 3 || r.pts.len() > 80 {
             return Err(format!("Phòng “{}” cần từ 3 đến 80 góc", r.name));
         }
@@ -813,7 +841,7 @@ pub fn check(d: &mut Design) -> Res {
         }
         paint(&mut r.wall);
         for i in 0..r.openings.len() {
-            r.openings[i].check()?;
+            r.openings[i].check(book)?;
             let o = &r.openings[i];
             if r.arc_of(o.wall) != 0 {
                 return Err(format!("Phòng “{}”: chưa đặt được cửa trên tường cong", r.name));
@@ -839,7 +867,7 @@ pub fn check(d: &mut Design) -> Res {
         }
         paint(&mut w.wall);
         for o in &mut w.openings {
-            o.check()?;
+            o.check(book)?;
             if o.wall != 0 || o.at < -MAX_MM || o.at > MAX_MM * 2 || !(0..=MAX_MM).contains(&o.sill) {
                 return Err("Cửa trên tường tự do đặt sai vị trí".into());
             }
@@ -847,6 +875,7 @@ pub fn check(d: &mut Design) -> Res {
     }
     for o in &mut d.objects {
         clean(&mut o.name, 200);
+        clean(&mut o.stone_id, 60);
         if ![o.x, o.y, o.rot].iter().all(|v| v.is_finite() && v.abs() <= MAX_POS) || !(0..=MAX_MM).contains(&o.z) {
             return Err(format!("“{}” đặt sai vị trí", o.label()));
         }
@@ -858,6 +887,12 @@ pub fn check(d: &mut Design) -> Res {
         if o.kind == PRODUCT {
             if o.product.is_none() {
                 return Err("Sản phẩm thiếu dữ liệu mẫu, hãy tải lại trang".into());
+            }
+            if !o.color.is_empty() && !book.has_color(&o.color) {
+                o.color.clear();
+            }
+            if !o.color2.is_empty() && !book.has_color(&o.color2) {
+                o.color2.clear();
             }
             if let Some(s) = &o.spec {
                 edit::check_spec(s)?;
@@ -984,40 +1019,71 @@ fn self_crossing(p: &[[i64; 2]]) -> bool {
 
 // ---------------------------------------------------------------- Hạng mục
 
-/// Vật liệu hoặc chi tiết khác sản phẩm mẫu thì đơn giá niêm yết không còn đúng.
-fn same_materials(a: &Spec, b: &Spec) -> bool {
-    (a.shape, &a.carcass, &a.front, &a.back, &a.edge, &a.front_edge) == (b.shape, &b.carcass, &b.front, &b.back, &b.edge, &b.front_edge)
-        && (&a.hinge, &a.slide, &a.handle, &a.leg, &a.parts, &a.extras) == (&b.hinge, &b.slide, &b.handle, &b.leg, &b.parts, &b.extras)
-        // Cánh lùa và cánh mở là hai loại tủ khác giá.
-        && a.other_fronts() == b.other_fronts() && a.has_lift() == b.has_lift() && a.custom() == b.custom()
-        && a.slides() == b.slides() && (!a.slides() || (&a.slider, &a.track) == (&b.slider, &b.track))
+/// Sản phẩm đặt trong 3D có còn khớp nguyên mẫu trong Bảng giá để dùng đơn giá niêm yết hay không.
+/// Chỉ giữ `PriceMode::List` khi cấu tạo `Spec`, mã màu (không dùng mã giá riêng) và các chiều
+/// không đo của đơn vị tính (`d, h` với `md`; `d` và ngưỡng kịch trần 2400 với `m²`) giữ nguyên như mẫu.
+fn matches_template(o: &Object, i: &Item, p: &Product, book: &PriceBook) -> bool {
+    if i.spec != p.spec {
+        return false;
+    }
+    if i.colors.iter().any(|c| book.color(c).is_some_and(BoardColor::has_custom_price)) {
+        return false;
+    }
+    match p.unit {
+        Unit::Md => o.d == p.d && o.h == p.h,
+        Unit::M2 => o.d == p.d && (o.h > 2400) == (p.h > 2400),
+        Unit::M2Plan => o.h == p.h,
+        Unit::Cai | Unit::Bo | Unit::Goi => (o.w, o.d, o.h) == (p.w, p.d, p.h),
+    }
 }
 
 /// Hạng mục báo giá của một sản phẩm đã đặt. Đơn giá lấy theo bảng giá hiện hành.
 pub fn item_of(o: &Object, lib: &Library) -> Option<Item> {
     let snap = o.product.as_deref()?;
     let p = lib.products.iter().find(|p| p.id == snap.id).unwrap_or(snap);
-    let spec = o.spec.clone().unwrap_or_else(|| p.spec.clone());
+    let mut spec = o.spec.clone().unwrap_or_else(|| p.spec.clone());
+    if p.cost_mode == CostMode::Spec && o.spec.is_none() {
+        if let Some(col) = lib.book.color(&o.color)
+            && !col.board.is_empty()
+            && lib.book.board(&col.board).is_some()
+            && !spec.front.is_empty()
+            && !lib.book.board(&spec.front).is_some_and(|b| b.by_area)
+        {
+            spec.front = col.board.clone();
+            spec.front_edge = lib.book.edge_for_board(&col.board, &col.id, &spec.front_edge);
+        }
+        if let Some(col) = lib.book.color(&o.color2)
+            && !col.board.is_empty()
+            && lib.book.board(&col.board).is_some()
+            && !spec.carcass.is_empty()
+            && !lib.book.board(&spec.carcass).is_some_and(|b| b.by_area)
+        {
+            spec.carcass = col.board.clone();
+            spec.edge = lib.book.edge_for_board(&col.board, &col.id, &spec.edge);
+        }
+    }
     let mut i = Item { w: o.w, d: o.d, h: o.h, spec, name: o.label(), ..edit::item_from(p, 0) };
     if p.cost_mode == CostMode::Spec {
-        let other = !same_materials(&i.spec, &p.spec);
-        // Bán theo cái mà đổi cỡ, hoặc đổi vật liệu: đơn giá niêm yết không còn đúng, tính từ giá vốn.
-        if other || (!p.unit.is_measured() && ((o.w, o.d, o.h) != (p.w, p.d, p.h) || i.spec.cabins != p.spec.cabins)) {
+        let code = |c: &String| if lib.book.has_color(c) { c.clone() } else { String::new() };
+        i.colors = [code(&o.color), code(&o.color2)];
+        let spec_changed = i.spec != p.spec;
+        // Bất kỳ tuỳ biến nào về cấu tạo, kích thước ngoài chiều đo, hoặc mã màu có giá riêng đều tự chuyển sang giá vốn + lợi nhuận.
+        if !matches_template(o, &i, p, &lib.book) {
             i.price_mode = PriceMode::Cost;
         }
-        if other {
-            i.desc = edit::describe(&i.spec, &lib.book);
-        }
-        let glass = lib.book.board(&i.spec.front).is_some_and(|b| b.by_area);
-        let front = scene::finish_name(&o.color).filter(|_| !i.spec.front.is_empty() && !glass);
-        let colors: Vec<String> = match i.spec.shape {
-            Shape::Box | Shape::Corner => [front.map(|c| format!("cánh {}", c.to_lowercase())), scene::finish_name(&o.color2).map(|c| format!("thùng {}", c.to_lowercase()))].into_iter().flatten().collect(),
-            _ => front.map(|c| c.to_lowercase()).into_iter().collect(),
-        };
-        let code = |c: &String| if scene::finish_name(c).is_some() { c.clone() } else { String::new() };
-        i.colors = [code(&o.color), code(&o.color2)];
-        if !colors.is_empty() {
-            i.desc = format!("{}{}Màu: {}", i.desc, if i.desc.is_empty() { "" } else { ". " }, colors.join(", "));
+        if spec_changed {
+            i.desc = edit::describe_with_colors(&i.spec, &i.colors, &lib.book);
+        } else {
+            let glass = lib.book.board(&i.spec.front).is_some_and(|b| b.by_area);
+            let label = |c: &str| lib.book.color_label(c).map(|s| if s.contains('·') { s } else { s.to_lowercase() });
+            let front = label(&i.colors[0]).filter(|_| !i.spec.front.is_empty() && !glass);
+            let colors: Vec<String> = match i.spec.shape {
+                Shape::Box | Shape::Corner => [front.map(|c| format!("cánh {c}")), label(&i.colors[1]).map(|c| format!("thùng {c}"))].into_iter().flatten().collect(),
+                _ => front.into_iter().collect(),
+            };
+            if !colors.is_empty() {
+                i.desc = format!("{}{}Màu: {}", i.desc, if i.desc.is_empty() { "" } else { ". " }, colors.join(", "));
+            }
         }
     }
     Some(i)
@@ -1032,17 +1098,30 @@ pub struct RoomItems {
 
 pub const STONE: &str = "mat-da";
 
+fn stone_pid(o: &Object, book: &PriceBook) -> String {
+    if !o.stone_id.is_empty() { o.stone_id.clone() } else { book.bindings.stone_product.clone() }
+}
+
 /// Hạng mục hoàn thiện của một phòng: (mã ô chọn, sản phẩm trong bảng giá, khối lượng).
-fn finishing(d: &Design, n: usize) -> Vec<(&'static str, &'static str, Decimal)> {
+fn finishing(d: &Design, n: usize, book: &PriceBook) -> Vec<(&'static str, String, Decimal)> {
     let (r, s) = (&d.rooms[n], room_size(&d.rooms, &d.walls, n));
-    let f = &r.finish;
+    let (f, ids, b) = (&r.finish, &r.finish_ids, &book.bindings);
     let step = r.tray().is_some();
+    let pick = |own: &str, fallback: &str| if own.is_empty() { fallback.to_string() } else { own.to_string() };
+    let floor_default = if r.floor.starts_with("gach-") { &b.tile_floor_product } else { &b.wood_floor_product };
     [
-        (f.floor, "floor", "san-go", s.area), (f.skirt, "skirt", "len-chan", s.skirt),
+        (f.floor, "floor", pick(&ids.floor, floor_default), s.area),
+        (f.skirt, "skirt", pick(&ids.skirt, &b.skirt_product), s.skirt),
         // Mã riêng cho trần giật cấp để đổi kiểu trần thì dòng cũ bị thay, không giữ đơn giá cũ.
-        (f.ceiling && !step, "ceiling", "tran", s.ceiling), (f.ceiling && step, "tray", "tran-gc", s.ceiling), (f.ceiling && step, "led", "led-tran", s.led),
-        (f.paint, "paint", "son-tuong", s.wall),
-    ].into_iter().filter(|x| x.0 && !x.3.is_zero()).map(|(_, key, pid, qty)| (key, pid, qty)).collect()
+        (f.ceiling && !step, "ceiling", pick(&ids.ceiling, &b.ceiling_product), s.ceiling),
+        (f.ceiling && step, "tray", pick(&ids.ceiling, &b.tray_product), s.ceiling),
+        (f.ceiling && step, "led", b.led_ceil_product.clone(), s.led),
+        (f.paint, "paint", pick(&ids.paint, &b.paint_product), s.wall),
+    ]
+    .into_iter()
+    .filter(|x| x.0 && !x.2.is_empty() && !x.3.is_zero())
+    .map(|(_, key, pid, qty)| (key, pid, qty))
+    .collect()
 }
 
 /// Phòng nhỏ nhất chứa vật, để đồ đặt trong phòng con không tính cho phòng bao ngoài.
@@ -1071,7 +1150,7 @@ fn niche_wall(d: &Design, r: &Room, o: &Object) -> Option<f64> {
 pub fn items(d: &Design, lib: &Library) -> Vec<RoomItems> {
     let mut out: Vec<RoomItems> = d.rooms.iter().map(|r| RoomItems { room: Some(r.id), name: r.name.clone(), items: vec![] }).collect();
     out.push(RoomItems { room: None, name: "Chưa xếp phòng".into(), items: vec![] });
-    let mut stone: BTreeMap<usize, (i64, Vec<String>)> = BTreeMap::new();
+    let mut stone: BTreeMap<(usize, String), (i64, Vec<String>)> = BTreeMap::new();
     for o in d.objects.iter().filter(|o| o.kind == PRODUCT && !o.skip) {
         let Some(new) = item_of(o, lib) else { continue };
         let at = room_of(d, o).unwrap_or(d.rooms.len());
@@ -1085,22 +1164,25 @@ pub fn items(d: &Design, lib: &Library) -> Vec<RoomItems> {
             None => list.push(Item { src: vec![src], ..new }),
         }
         if o.stone {
-            let e = stone.entry(at).or_default();
-            // Tủ góc: hai cạnh tường, phần góc chung chỉ tính một lần.
-            e.0 += o.arm().map_or(o.w, |a| o.w + o.d - a);
-            e.1.push(format!("s{}", o.id));
+            let pid = stone_pid(o, &lib.book);
+            if !pid.is_empty() {
+                let e = stone.entry((at, pid)).or_default();
+                // Tủ góc: hai cạnh tường, phần góc chung chỉ tính một lần.
+                e.0 += o.arm().map_or(o.w, |a| o.w + o.d - a);
+                e.1.push(format!("s{}", o.id));
+            }
         }
     }
     let direct = |pid: &str, qty: Decimal, src: Vec<String>| {
         let p = lib.products.iter().find(|p| p.id == pid)?;
         Some(Item { w: 0, d: 0, h: 0, qty: Some(qty), src, ..edit::item_from(p, 0) })
     };
-    for (at, (w, src)) in stone {
-        out[at].items.extend(direct(STONE, Decimal::from(w) / Decimal::ONE_THOUSAND, src));
+    for ((at, pid), (w, src)) in stone {
+        out[at].items.extend(direct(&pid, Decimal::from(w) / Decimal::ONE_THOUSAND, src));
     }
     for (n, r) in d.rooms.iter().enumerate() {
-        for (key, pid, qty) in finishing(d, n) {
-            out[n].items.extend(direct(pid, qty, vec![format!("r{}.{key}", r.id)]));
+        for (key, pid, qty) in finishing(d, n, &lib.book) {
+            out[n].items.extend(direct(&pid, qty, vec![format!("r{}.{key}", r.id)]));
         }
     }
     out.retain(|r| !r.items.is_empty());
@@ -1122,10 +1204,64 @@ impl Changes {
     }
 }
 
+/// Xem trước thay đổi khi đồng bộ từ bản vẽ 3D sang báo giá.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct SyncPreview {
+    pub added: Vec<String>,
+    pub updated: Vec<String>,
+    pub removed: Vec<String>,
+    pub before_subtotal: i64,
+    pub after_subtotal: i64,
+    pub locked: bool,
+}
+
+/// Gộp cấu tạo 3 chiều theo từng trường: chỉ ghi đè những trường mà bản vẽ 3D đã đổi kể từ lần đồng bộ trước,
+/// giữ lại chi tiết ván hoặc phụ kiện thêm mà người dùng tự chỉnh trong Báo giá.
+fn merge_spec(cur: &mut Spec, base: &Spec, new: &Spec) {
+    macro_rules! follow {
+        ($($f:ident),+) => { $(if new.$f != base.$f { cur.$f = new.$f.clone(); })+ };
+    }
+    follow!(
+        shape, carcass, front, back, edge, front_edge,
+        modules, drawer_modules, drawers_per_module, open_modules, inner_drawers,
+        shelves, doors_per_module, top_rails, band_all, plinth, upper_h, end_panels,
+        hinge, slide, handle, leg, sliding, slider, track, arm,
+        cabins, ends, parts, extras, style, pull, leaves, cuts, plan, recess, wall_mount
+    );
+}
+
+#[derive(Default)]
+struct SyncLog {
+    added: Vec<String>,
+    updated: Vec<String>,
+    removed: Vec<String>,
+}
+
 /// Đưa thiết kế vào báo giá. Dòng nhập tay giữ nguyên; dòng sinh từ thiết kế chỉ
-/// đổi những ô mà THIẾT KẾ đã đổi kể từ lần trước, nên tên, quy cách, đơn giá đã
-/// sửa tay trên báo giá không bị ghi đè.
+/// đổi những ô mà THIẾT KẾ đã đổi kể từ lần trước, nên tên, quy cách, đơn giá,
+/// phụ kiện thêm đã sửa tay trên báo giá không bị ghi đè.
 pub fn apply(d: &Design, lib: &Library, q: &mut Quote) -> Res<Changes> {
+    apply_inner(d, lib, q, None)
+}
+
+/// Tính trước các dòng sẽ thêm/sửa/bỏ và chênh lệch tổng tiền trước thuế khi đồng bộ 3D → Báo giá.
+pub fn diff_apply(d: &Design, lib: &Library, q: &Quote) -> Res<SyncPreview> {
+    let before_subtotal = calc_quote(q).subtotal;
+    let mut next = q.clone();
+    let mut log = SyncLog::default();
+    apply_inner(d, lib, &mut next, Some(&mut log))?;
+    let after_subtotal = calc_quote(&next).subtotal;
+    Ok(SyncPreview {
+        added: log.added,
+        updated: log.updated,
+        removed: log.removed,
+        before_subtotal,
+        after_subtotal,
+        locked: q.status != Status::Draft,
+    })
+}
+
+fn apply_inner(d: &Design, lib: &Library, q: &mut Quote, mut log: Option<&mut SyncLog>) -> Res<Changes> {
     let mut done = Changes::default();
     let fresh = q.items().next().is_none();
     q.book.merge_missing(&lib.book);
@@ -1160,10 +1296,14 @@ pub fn apply(d: &Design, lib: &Library, q: &mut Quote) -> Res<Changes> {
                     let base = cur.base.as_deref().cloned().unwrap_or_else(|| clean.clone());
                     macro_rules! follow { ($($f:ident),+) => { $(if clean.$f != base.$f { m.$f = clean.$f.clone(); })+ } }
                     // Đơn giá niêm yết không theo bảng giá mới: báo giá giữ giá lúc lập.
-                    follow!(name, desc, w, d, h, count, unit, price_mode, cost_mode, spec, qty, colors);
+                    follow!(name, desc, w, d, h, count, unit, price_mode, cost_mode, qty, colors, product_id, group);
+                    merge_spec(&mut m.spec, &base.spec, &clean.spec);
                     (m.src, m.base) = (new.src.clone(), Some(Box::new(clean)));
                     if (Item { src: vec![], base: None, ..m.clone() }) != (Item { src: vec![], base: None, ..cur }) || s != sec {
                         done.updated += 1;
+                        if let Some(l) = log.as_deref_mut() {
+                            l.updated.push(m.name.clone());
+                        }
                     }
                     let id = m.id;
                     if s == sec {
@@ -1176,6 +1316,9 @@ pub fn apply(d: &Design, lib: &Library, q: &mut Quote) -> Res<Changes> {
                 }
                 None => {
                     let id = q.new_id();
+                    if let Some(l) = log.as_deref_mut() {
+                        l.added.push(new.name.clone());
+                    }
                     q.sections[sec].items.push(Item { id, base: Some(Box::new(clean)), ..new });
                     done.added += 1;
                     id
@@ -1185,6 +1328,13 @@ pub fn apply(d: &Design, lib: &Library, q: &mut Quote) -> Res<Changes> {
         }
     }
     for s in &mut q.sections {
+        if let Some(l) = log.as_deref_mut() {
+            for i in &s.items {
+                if !i.src.is_empty() && !kept.contains(&i.id) {
+                    l.removed.push(i.name.clone());
+                }
+            }
+        }
         let n = s.items.len();
         s.items.retain(|i| i.src.is_empty() || kept.contains(&i.id));
         done.removed += n - s.items.len();
@@ -1360,10 +1510,36 @@ pub fn info(d: &Design, lib: &Library, set: &Settings) -> Value {
             let own: Vec<u32> = i.src.iter().filter_map(|x| x.strip_prefix('o')?.parse().ok()).collect();
             // Lời nhắc về lãi chỉ hiện ở phần nội bộ.
             let (inner, notes): (Vec<_>, Vec<_>) = k.warnings.iter().cloned().partition(|w| w.starts_with("Lãi") || w.starts_with("Đang lỗ"));
+            let bom = k.cost.as_ref().map(|cost| {
+                let mut groups: Vec<(&'static str, i64)> = Vec::new();
+                for l in &cost.lines {
+                    match groups.iter_mut().find(|g| g.0 == l.group) {
+                        Some(g) => g.1 += l.amount,
+                        None => groups.push((l.group, l.amount)),
+                    }
+                }
+                if cost.overhead > 0 {
+                    groups.push(("Chi phí chung", cost.overhead));
+                }
+                let blines: Vec<Value> = cost.lines.iter().map(|l| json!({
+                    "group": l.group, "label": l.label, "detail": l.detail, "amount": fmt_money(l.amount),
+                })).collect();
+                let parts: i64 = k.exploded.as_ref().map_or(0, |x| x.parts.iter().map(|p| p.qty).sum());
+                json!({
+                    "total": fmt_money(cost.total),
+                    "overhead": fmt_money(cost.overhead),
+                    "groups": groups.into_iter().map(|(g, v)| json!([g, fmt_money(v)])).collect::<Vec<_>>(),
+                    "lines": blines,
+                    "parts": parts,
+                })
+            });
             let row = json!({
                 "name": i.name, "count": i.count, "unit": i.unit.short(), "ids": own, "notes": notes, "inner": inner,
                 "qty": if i.unit.is_measured() { fmt_fixed(k.qty, dp) } else { fmt_dec(k.qty) },
                 "price": fmt_money(k.unit_price), "amount": fmt_money(k.amount), "from_cost": i.price_mode == PriceMode::Cost,
+                "unit_cost": k.unit_cost().map(fmt_money), "cost_total": k.cost_total.map(fmt_money),
+                "missing_cost": i.cost_mode != CostMode::None && k.cost_total.is_none(),
+                "bom": bom,
                 "margin": k.margin().map(fmt_dec), "low": k.margin().is_some_and(|m| m < q.book.rates.min_margin_pct),
             });
             for id in own {
@@ -1381,17 +1557,28 @@ pub fn info(d: &Design, lib: &Library, set: &Settings) -> Value {
         (r.id.to_string(), json!({ "area": f(s.area), "perimeter": f(s.perimeter), "wall": f(s.wall), "skirt": f(s.skirt), "ceiling": f(s.ceiling), "led": f(s.led) }))
     }).collect();
     let has = |id: &str| lib.products.iter().any(|p| p.id == id);
-    let missing_stone = d.objects.iter().any(|o| o.stone && !o.skip) && !has(STONE);
-    let missing: std::collections::BTreeSet<&str> = (0..d.rooms.len()).flat_map(|n| finishing(d, n)).map(|f| f.1).filter(|id| !has(id)).collect();
+    let missing_stones: std::collections::BTreeSet<String> = d.objects.iter()
+        .filter(|o| o.kind == PRODUCT && o.stone && !o.skip)
+        .map(|o| stone_pid(o, &lib.book))
+        .filter(|id| !id.is_empty() && !has(id))
+        .collect();
+    let missing: std::collections::BTreeSet<String> = (0..d.rooms.len()).flat_map(|n| finishing(d, n, &lib.book)).map(|f| f.1).filter(|id| !has(id)).collect();
     let mut warns = warnings(d);
-    if missing_stone {
-        warns.push(Warning { ids: vec![], text: "Bảng giá không còn mục “Mặt đá bếp” nên mặt đá chưa được tính tiền".into() });
+    let seed_prods = if missing_stones.is_empty() && missing.is_empty() { Vec::new() } else { crate::seed::library().products };
+    for id in missing_stones {
+        let name = seed_prods.iter().find(|p| p.id == id).map_or_else(|| "Mặt đá bếp".into(), |p| p.name.clone());
+        warns.push(Warning { ids: vec![], text: format!("Bảng giá không còn mục “{name}” nên mặt đá chưa được tính tiền") });
     }
     for id in missing {
-        let name = crate::seed::library().products.into_iter().find(|p| p.id == id).map_or(id.into(), |p| p.name);
+        let name = seed_prods.iter().find(|p| p.id == id).map_or_else(|| id.clone(), |p| p.name.clone());
         warns.push(Warning { ids: vec![], text: format!("Bảng giá không còn mục “{name}” nên phần này chưa vào báo giá") });
     }
-    json!({ "rooms": rooms, "objects": objects, "lines": lines, "subtotal": fmt_money(c.subtotal), "area": fmt_fixed(area, 2), "warnings": warns, "margin": c.margin().map(fmt_dec) })
+    json!({
+        "rooms": rooms, "objects": objects, "lines": lines,
+        "subtotal": fmt_money(c.subtotal), "cost": fmt_money(c.cost), "without_cost": c.without_cost,
+        "profit": c.profit().map(fmt_money), "area": fmt_fixed(area, 2),
+        "warnings": warns, "margin": c.margin().map(fmt_dec),
+    })
 }
 
 // ---------------------------------------------------------------- Căn hộ mẫu
@@ -1406,7 +1593,7 @@ pub fn sample(lib: &Library) -> Design {
         d.rooms.push(Room {
             id: rid, name: name.into(), pts: vec![[x, y], [x + w, y], [x + w, y + l], [x, y + l]], h: 2700, wt: vec![], arc: vec![], thick: 100, floor: floor.into(), wall: wall.into(),
             openings: doors.iter().map(|&(kind, wall, at, w, h, sill)| Opening { id: next(), kind, wall, at, w, h, sill, flip: false, out: false, leaves: 0, color: String::new() }).collect(),
-            finish: Finish::default(), ceil: Ceil::default(),
+            finish: Finish::default(), finish_ids: FinishIds::default(), ceil: Ceil::default(),
         });
     };
     use OpeningKind::*;

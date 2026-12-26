@@ -168,6 +168,18 @@ Shape {
     Free = "tudo", "Tự khai báo chi tiết";
 });
 
+choices!(/// Kiểu bề mặt ván, quyết định khả năng phay CNC, độ bóng 3D và kiểm tra tương thích.
+BoardSurface {
+    Melamine = "melamine", "Phủ Melamine";
+    Laminate = "laminate", "Phủ Laminate";
+    Acrylic = "acrylic", "Phủ Acrylic bóng";
+    Paint = "son", "Sơn / phủ PVC (phay được)";
+    Veneer = "veneer", "Phủ Veneer";
+    Glass = "kinh", "Kính / Gương";
+    Rattan = "may", "Mây đan / vật liệu chèn";
+    Other = "khac", "Khác";
+});
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Board {
     pub id: String,
@@ -181,6 +193,218 @@ pub struct Board {
     pub grain: bool,
     /// Đặt gia công theo m² (kính khung nhôm…): không hao hụt, không dán cạnh, không cắt tấm.
     pub by_area: bool,
+    /// Nẹp dán cạnh mặc định đi kèm loại ván này; rỗng = giữ nẹp đang chọn.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_edge: String,
+    /// Kiểu bề mặt; `None` = suy tự động từ tên cho dữ liệu cũ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<BoardSurface>,
+}
+
+impl Board {
+    pub fn surface_kind(&self) -> BoardSurface {
+        if let Some(s) = self.surface {
+            return s;
+        }
+        let n = self.name.to_lowercase();
+        if n.contains("acrylic") {
+            BoardSurface::Acrylic
+        } else if n.contains("laminate") {
+            BoardSurface::Laminate
+        } else if n.contains("melamine") {
+            BoardSurface::Melamine
+        } else if n.contains("veneer") {
+            BoardSurface::Veneer
+        } else if n.contains("sơn") || n.contains("pvc") {
+            BoardSurface::Paint
+        } else if n.contains("kính") || n.contains("gương") {
+            BoardSurface::Glass
+        } else if n.contains("mây") {
+            BoardSurface::Rattan
+        } else {
+            BoardSurface::Other
+        }
+    }
+    /// Ván đã phủ sẵn bề mặt cứng (Melamine/Laminate/Acrylic): phay ăn vào mặt sẽ lộ lõi.
+    pub fn coated_cannot_mill(&self) -> bool {
+        matches!(self.surface_kind(), BoardSurface::Melamine | BoardSurface::Laminate | BoardSurface::Acrylic)
+    }
+    pub fn is_gloss(&self) -> bool {
+        self.surface_kind() == BoardSurface::Acrylic || self.name.to_lowercase().contains("bóng")
+    }
+    pub fn is_glass_like(&self) -> bool {
+        self.by_area || matches!(self.surface_kind(), BoardSurface::Glass | BoardSurface::Rattan)
+    }
+}
+
+/// Mã màu ván hãng (VD: An Cường MS 388 EV, Minh Long...) quản lý trực tiếp trong Bảng giá.
+/// Có thể gắn loại ván/nẹp mặc định và giá nhập riêng (đ/tấm hoặc đ/m²).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardColor {
+    pub id: String,
+    /// Mã hiệu của hãng (VD: "MS 388 EV", "MS 101 SH"). Rỗng = màu chuẩn xưởng.
+    pub sku: String,
+    /// Tên màu hiển thị.
+    pub name: String,
+    /// Hãng / bộ sưu tập (VD: "An Cường", "Minh Long", "Ba Thanh").
+    pub brand: String,
+    /// Nhóm hiển thị trên bảng màu ("Vân gỗ", "Màu trơn", "Đá, bê tông", "Vải, kim loại").
+    pub group: String,
+    /// Màu nền HEX để hiển thị 3D.
+    pub hex: String,
+    /// Kiểu vân 3D ("", "go", "goth", "da", "tra", "maicat", "betong", "vai", "kl").
+    pub pattern: String,
+    /// Loại ván mặc định khi chọn mã màu này; rỗng = dùng chung cho mọi loại ván.
+    pub board: String,
+    /// Loại nẹp mặc định; rỗng = theo nẹp mặc định của loại ván.
+    pub edge: String,
+    /// Giá nhập riêng của mã màu này (đ/tấm hoặc đ/m²); 0 = dùng giá của loại ván gốc.
+    pub price: i64,
+    /// Giá nhập riêng của nẹp đồng màu (đ/m); 0 = dùng giá nẹp gốc.
+    pub edge_price: i64,
+    /// Có vân định hướng khi cắt; `None` = suy theo kiểu vân hoặc loại ván.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grain: Option<bool>,
+}
+
+impl Default for BoardColor {
+    fn default() -> Self {
+        BoardColor {
+            id: String::new(),
+            sku: String::new(),
+            name: String::new(),
+            brand: String::new(),
+            group: "Màu trơn".into(),
+            hex: "#f3f1ec".into(),
+            pattern: String::new(),
+            board: String::new(),
+            edge: String::new(),
+            price: 0,
+            edge_price: 0,
+            grain: None,
+        }
+    }
+}
+
+impl BoardColor {
+    /// Nhãn đầy đủ gồm hãng và mã màu (nếu có) để in quy cách, bảng cắt, tem QR.
+    pub fn display_name(&self) -> String {
+        match (self.brand.is_empty(), self.sku.is_empty()) {
+            (true, true) => self.name.clone(),
+            (true, false) => format!("{} · {}", self.sku, self.name),
+            (false, true) => format!("{} · {}", self.brand, self.name),
+            (false, false) => format!("{} {} · {}", self.brand, self.sku, self.name),
+        }
+    }
+    /// Nhãn ngắn gọn cho giao diện chọn màu.
+    pub fn short_label(&self) -> String {
+        if self.sku.is_empty() { self.name.clone() } else { format!("{} · {}", self.sku, self.name) }
+    }
+    pub fn is_wood_pattern(&self) -> bool {
+        matches!(self.pattern.as_str(), "go" | "goth")
+    }
+    pub fn has_custom_price(&self) -> bool {
+        self.price > 0 || self.edge_price > 0
+    }
+}
+
+/// Ánh xạ các vai trò vật tư hệ thống tới mã trong Bảng giá (thay cho mã cố định rải rác).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaterialBindings {
+    pub paint_board: String,
+    pub glass_insert: String,
+    pub rattan_insert: String,
+    pub mirror_insert: String,
+    pub led: String,
+    pub rod: String,
+    pub lift: String,
+    pub wall_bracket: String,
+    pub stem_rack: String,
+    pub corner_hinge: String,
+    pub diag_hinge: String,
+    pub pull_knob: String,
+    pub pull_long: String,
+    pub pull_cup: String,
+    pub pull_lip: String,
+    pub pull_gola: String,
+    pub pull_push: String,
+    pub stone_product: String,
+    pub wood_floor_product: String,
+    pub tile_floor_product: String,
+    pub skirt_product: String,
+    pub ceiling_product: String,
+    pub tray_product: String,
+    pub led_ceil_product: String,
+    pub paint_product: String,
+}
+
+impl Default for MaterialBindings {
+    fn default() -> Self {
+        let s = str::to_string;
+        MaterialBindings {
+            paint_board: s("son18"),
+            glass_insert: s("kinh5"),
+            rattan_insert: s("may"),
+            mirror_insert: s("guong"),
+            led: s("led"),
+            rod: s("treo-ao"),
+            lift: s("tay-nang"),
+            wall_bracket: s("bat-treo"),
+            stem_rack: s("treo-ly"),
+            corner_hinge: s("bl-goc"),
+            diag_hinge: s("bl-45"),
+            pull_knob: s("tn-num"),
+            pull_long: s("tn-dai"),
+            pull_cup: s("tn-am"),
+            pull_lip: s("tn-mep"),
+            pull_gola: s("tn-gola"),
+            pull_push: s("nut-nhan"),
+            stone_product: s("mat-da"),
+            wood_floor_product: s("san-go"),
+            tile_floor_product: s("san-gach"),
+            skirt_product: s("len-chan"),
+            ceiling_product: s("tran"),
+            tray_product: s("tran-gc"),
+            led_ceil_product: s("led-tran"),
+            paint_product: s("son-tuong"),
+        }
+    }
+}
+
+impl MaterialBindings {
+    pub fn insert_for(&self, style: DoorStyle) -> Option<(&str, &'static str)> {
+        match style {
+            DoorStyle::Glass | DoorStyle::Arch => Some((&self.glass_insert, "Kính cánh")),
+            DoorStyle::Rattan => Some((&self.rattan_insert, "Mây đan cánh")),
+            DoorStyle::Mirror => Some((&self.mirror_insert, "Gương cánh")),
+            _ => None,
+        }
+    }
+    pub fn pull_hw(&self, pull: Pull) -> Option<(&str, bool)> {
+        match pull {
+            Pull::Knob => Some((&self.pull_knob, false)),
+            Pull::Long => Some((&self.pull_long, false)),
+            Pull::Cup => Some((&self.pull_cup, false)),
+            Pull::Lip => Some((&self.pull_lip, true)),
+            Pull::Gola => Some((&self.pull_gola, true)),
+            Pull::Push => Some((&self.pull_push, false)),
+            _ => None,
+        }
+    }
+    pub fn uses_board(&self, id: &str) -> bool {
+        [&self.paint_board, &self.glass_insert, &self.rattan_insert, &self.mirror_insert].iter().any(|x| *x == id)
+    }
+    pub fn uses_hw(&self, id: &str) -> bool {
+        [
+            &self.led, &self.rod, &self.lift, &self.wall_bracket, &self.stem_rack,
+            &self.corner_hinge, &self.diag_hinge, &self.pull_knob, &self.pull_long,
+            &self.pull_cup, &self.pull_lip, &self.pull_gola, &self.pull_push,
+        ]
+        .iter()
+        .any(|x| *x == id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,6 +495,44 @@ impl Craft {
     }
 }
 
+/// Sai khác giữa bản chụp `PriceBook` của báo giá và Bảng giá hiện hành.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PriceDiff {
+    pub materials: Vec<String>,
+    pub craft: bool,
+    pub rates: bool,
+    pub group_profits: bool,
+    pub join: bool,
+}
+
+impl PriceDiff {
+    pub fn any(&self) -> bool {
+        !self.materials.is_empty() || self.craft || self.rates || self.group_profits || self.join
+    }
+    pub fn has_material_changes(&self) -> bool {
+        !self.materials.is_empty() || self.craft
+    }
+    pub fn has_rate_changes(&self) -> bool {
+        self.rates || self.group_profits || self.join
+    }
+    pub fn labels(&self) -> Vec<String> {
+        let mut out = self.materials.clone();
+        if self.craft {
+            out.push("Kiểu cánh & phay CNC".into());
+        }
+        if self.rates {
+            out.push("Nhân công, hao hụt & lợi nhuận".into());
+        }
+        if self.group_profits {
+            out.push("Lợi nhuận theo nhóm sản phẩm".into());
+        }
+        if self.join {
+            out.push("Quy cách liên kết".into());
+        }
+        out
+    }
+}
+
 /// Giá vật tư và định mức. Mỗi báo giá giữ một bản chụp riêng để giá thị
 /// trường thay đổi không làm sai lệch báo giá đã lập.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -283,6 +545,15 @@ pub struct PriceBook {
     pub join: Joinery,
     #[serde(default)]
     pub craft: Craft,
+    /// Danh mục mã màu ván hãng kèm giá riêng.
+    #[serde(default)]
+    pub colors: Vec<BoardColor>,
+    /// Ánh xạ vật tư hệ thống (thay cho mã gán cứng).
+    #[serde(default)]
+    pub bindings: MaterialBindings,
+    /// % lợi nhuận mục tiêu theo nhóm sản phẩm (VD: "Thuê ngoài & dịch vụ" → 15%).
+    #[serde(default)]
+    pub group_profits: std::collections::BTreeMap<String, Decimal>,
 }
 
 impl PriceBook {
@@ -295,8 +566,102 @@ impl PriceBook {
     pub fn hw(&self, id: &str) -> Option<&Hardware> {
         self.hardware.iter().find(|b| b.id == id)
     }
+    pub fn color(&self, id: &str) -> Option<&BoardColor> {
+        if id.is_empty() {
+            return None;
+        }
+        self.colors.iter().find(|c| c.id == id)
+    }
 
-    /// Thêm vật tư mới có trong `lib`; giá của vật tư đã có được giữ nguyên.
+    /// Tên hiển thị của mã màu (ưu tiên danh mục màu hãng trong Bảng giá, dự phòng bảng 47 màu gốc).
+    pub fn color_label(&self, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return None;
+        }
+        self.color(id)
+            .map(BoardColor::display_name)
+            .or_else(|| crate::scene::finish_name(id).map(str::to_string))
+    }
+
+    /// Kiểm tra mã màu có tồn tại (trong bảng màu của xưởng hoặc bảng màu chuẩn).
+    pub fn has_color(&self, id: &str) -> bool {
+        self.color(id).is_some() || crate::scene::finish_name(id).is_some()
+    }
+
+    /// Mã màu `color_id` có áp dụng giá riêng cho loại ván `b` hay không.
+    pub fn color_applies_to_board<'a>(&'a self, b: &Board, color_id: &str) -> Option<&'a BoardColor> {
+        if b.by_area || color_id.is_empty() {
+            return None;
+        }
+        let c = self.color(color_id)?;
+        // Nếu mã màu gắn đích danh loại ván này → áp dụng; nếu không gắn ván riêng → chỉ áp dụng cho ván chính (≥ 15 mm), không đè lên hậu 9 mm.
+        if c.board == b.id || (c.board.is_empty() && b.thickness >= 15) {
+            Some(c)
+        } else {
+            None
+        }
+    }
+
+    /// Giá nhập thực tế của loại ván `board_id` khi dùng mã màu `color_id` (đ/tấm hoặc đ/m²).
+    pub fn effective_board_price(&self, board_id: &str, color_id: &str) -> i64 {
+        let Some(b) = self.board(board_id) else { return 0 };
+        if let Some(c) = self.color_applies_to_board(b, color_id).filter(|c| c.price > 0) {
+            c.price
+        } else {
+            b.price
+        }
+    }
+
+    /// Chiều vân thực tế khi cắt tấm `board_id` theo mã màu `color_id`.
+    pub fn effective_board_grain(&self, board_id: &str, color_id: &str) -> bool {
+        let Some(b) = self.board(board_id) else { return false };
+        if let Some(c) = self.color_applies_to_board(b, color_id) {
+            if let Some(g) = c.grain {
+                return g;
+            }
+            if c.is_wood_pattern() {
+                return true;
+            }
+        }
+        b.grain
+    }
+
+    /// Giá nhập thực tế của nẹp `edge_id` khi đi cùng mã màu `color_id` (đ/m).
+    pub fn effective_edge_price(&self, edge_id: &str, color_id: &str) -> i64 {
+        let Some(e) = self.edge(edge_id) else { return 0 };
+        if let Some(c) = self.color(color_id).filter(|c| c.edge_price > 0 && (c.edge.is_empty() || c.edge == edge_id)) {
+            c.edge_price
+        } else {
+            e.price
+        }
+    }
+
+    /// Nẹp phù hợp nhất cho loại ván `board_id` (và mã màu `color_id` nếu có); không có thì giữ `fallback`.
+    pub fn edge_for_board(&self, board_id: &str, color_id: &str, fallback: &str) -> String {
+        if let Some(c) = self.color(color_id)
+            && !c.edge.is_empty()
+            && (c.board.is_empty() || c.board == board_id)
+            && self.edge(&c.edge).is_some()
+        {
+            return c.edge.clone();
+        }
+        if let Some(b) = self.board(board_id)
+            && !b.default_edge.is_empty()
+            && self.edge(&b.default_edge).is_some()
+        {
+            return b.default_edge.clone();
+        }
+        fallback.to_string()
+    }
+
+    /// % lợi nhuận mục tiêu cho một hạng mục: ưu tiên riêng hạng mục → nhóm sản phẩm → chung toàn xưởng.
+    pub fn profit_for(&self, item_pct: Option<Decimal>, group: &str) -> Decimal {
+        item_pct
+            .or_else(|| (!group.is_empty()).then(|| self.group_profits.get(group).copied()).flatten())
+            .unwrap_or(self.rates.profit_pct)
+    }
+
+    /// Thêm vật tư / mã màu mới có trong `lib`; giá của vật tư đã có được giữ nguyên.
     pub fn merge_missing(&mut self, lib: &PriceBook) {
         for b in &lib.boards {
             if self.board(&b.id).is_none() {
@@ -313,21 +678,47 @@ impl PriceBook {
                 self.hardware.push(h.clone());
             }
         }
+        for c in &lib.colors {
+            if self.color(&c.id).is_none() {
+                self.colors.push(c.clone());
+            }
+        }
     }
 
-    /// Tên các vật tư có trong cả hai bảng nhưng khác giá/quy cách.
-    pub fn changed_against(&self, lib: &PriceBook) -> Vec<String> {
+    /// Chi tiết sai khác giữa bản chụp này và Bảng giá `lib`.
+    pub fn diff_against(&self, lib: &PriceBook) -> PriceDiff {
         let b = self.boards.iter().filter(|b| lib.board(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
+        let c = self.colors.iter().filter(|c| lib.color(&c.id).is_some_and(|n| n != *c)).map(|c| format!("Màu {}", c.short_label()));
         let e = self.edges.iter().filter(|b| lib.edge(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
         let h = self.hardware.iter().filter(|b| lib.hw(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
-        b.chain(e).chain(h).collect()
+        PriceDiff {
+            materials: b.chain(c).chain(e).chain(h).collect(),
+            craft: self.craft != lib.craft,
+            rates: self.rates != lib.rates,
+            group_profits: self.group_profits != lib.group_profits,
+            join: self.join != lib.join,
+        }
     }
 
-    /// Lấy giá mới từ `lib` cho mọi vật tư; định mức riêng của báo giá giữ nguyên.
+    /// Tên các mục có trong cả hai bảng nhưng khác giá/quy cách.
+    pub fn changed_against(&self, lib: &PriceBook) -> Vec<String> {
+        self.diff_against(lib).labels()
+    }
+
+    /// Lấy giá mới từ `lib` cho mọi vật tư, mã màu và gia công; định mức riêng của báo giá giữ nguyên.
     pub fn refresh(&mut self, lib: &PriceBook) {
+        self.refresh_materials(lib);
+    }
+
+    pub fn refresh_materials(&mut self, lib: &PriceBook) {
         for b in &mut self.boards {
             if let Some(n) = lib.board(&b.id) {
                 *b = n.clone();
+            }
+        }
+        for c in &mut self.colors {
+            if let Some(n) = lib.color(&c.id) {
+                *c = n.clone();
             }
         }
         for e in &mut self.edges {
@@ -341,7 +732,16 @@ impl PriceBook {
             }
         }
         self.craft = lib.craft.clone();
+        self.bindings = lib.bindings.clone();
         self.merge_missing(lib);
+    }
+
+    /// Đồng bộ toàn bộ: vật tư, mã màu, gia công, định mức nhân công/hao hụt, lợi nhuận nhóm và quy cách liên kết.
+    pub fn refresh_all(&mut self, lib: &PriceBook) {
+        self.refresh_materials(lib);
+        self.rates = lib.rates.clone();
+        self.group_profits = lib.group_profits.clone();
+        self.join = lib.join.clone();
     }
 }
 
@@ -416,6 +816,13 @@ pub struct Spec {
     pub plan: CornerPlan,
     /// Tủ âm tường: bề rộng nẹp viền che khe quanh tủ; 0 = tủ đặt nổi.
     pub recess: i64,
+    /// Tủ treo tường: tự đếm bát treo theo số thùng thực tế (1 bộ/thùng).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wall_mount: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 impl Default for Spec {
@@ -430,6 +837,7 @@ impl Default for Spec {
             sliding: 0, slider: s(), track: s(), arm: 0, cabins: vec![], ends: [End::default(); 2],
             parts: vec![], extras: vec![],
             style: DoorStyle::Flat, pull: Pull::Bar, leaves: vec![], cuts: vec![], plan: CornerPlan::Ell, recess: 0,
+            wall_mount: false,
         }
     }
 }
@@ -469,6 +877,9 @@ pub struct Product {
     /// Cao độ đáy khi đặt vào thiết kế 3D (tủ treo), mm.
     #[serde(default)]
     pub elev: i64,
+    /// % lợi nhuận riêng của mẫu; `None` = theo nhóm sản phẩm hoặc mặc định xưởng.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profit_pct: Option<Decimal>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -497,13 +908,13 @@ pub struct Item {
     pub cost_mode: CostMode,
     /// Giá vốn nhập tay cho một đơn vị tính (1 md, 1 m², 1 cái…).
     pub manual_cost: i64,
-    /// % lợi nhuận riêng; `None` = theo báo giá.
+    /// % lợi nhuận riêng; `None` = theo nhóm sản phẩm hoặc báo giá.
     pub profit_pct: Option<Decimal>,
     pub spec: Spec,
     /// Khối lượng đo thẳng (sàn, trần, tổng md mặt đá…); có thì không tính từ Dài/Sâu/Cao.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qty: Option<Decimal>,
-    /// Mã màu [cánh / mặt ngoài, thùng] chọn trong thiết kế 3D, để ván khác màu không bị cắt chung tấm.
+    /// Mã màu [cánh / mặt ngoài, thùng] chọn trong thiết kế 3D hoặc báo giá, để ván khác màu có giá riêng và cắt riêng tấm.
     #[serde(default, skip_serializing_if = "no_color")]
     pub colors: [String; 2],
     /// Các vật trong thiết kế 3D sinh ra dòng này; rỗng = dòng nhập tay.
@@ -512,6 +923,12 @@ pub struct Item {
     /// Dòng này lúc cập nhật từ thiết kế lần trước, để biết chỗ nào đã sửa tay trên báo giá.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Box<Item>>,
+    /// Mã sản phẩm mẫu nguồn trong Bảng giá, dùng để đồng bộ giá mẫu/giá thuê ngoài.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub product_id: String,
+    /// Nhóm sản phẩm nguồn, dùng để tra % lợi nhuận mặc định theo nhóm.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

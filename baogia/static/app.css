@@ -181,8 +181,12 @@ div.c.r small { display: block; line-height: 1.1; }
 .buoc i { font-style: normal; } .sp ~ p, .scroll + .nho { margin-top: .8rem; } .sum dt { white-space: nowrap; } .item .what textarea { resize: none; } .item .what input { border-bottom: 1px solid var(--line2); border-radius: var(--r); } .detail h3 { margin-top: .9rem; } .detail .col > h3:first-child { margin-top: 0; }
 .phep-hang { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.2rem; margin: .8rem 0 .5rem; } .phep-hang .phep { margin: 0; } .nho { font-size: .88rem; } .khung .grid + .f, .khung .grid + datalist + .f { margin-top: .7rem; } .khung .danger { margin: .5rem 0 0 -.5rem; }
 /* Ô nhập trong bảng để phẳng, chỉ hiện khung khi rê chuột hoặc đang gõ; riêng ô giá luôn có khung. */
-.edit td:not(.gia) :is(input:not([type=checkbox]), select):not(:hover, :focus), .item .what textarea:not(:hover, :focus) { border-color: transparent; background-color: transparent; }
+.edit td:not(.gia) :is(input:not([type=checkbox]):not([type=color]), select):not(:hover, :focus), .item .what textarea:not(:hover, :focus) { border-color: transparent; background-color: transparent; }
 .edit td { vertical-align: middle; } .edit td.r { padding-top: .3rem; } .edit select { min-width: 76px; }
+.edit input.swatch { width: 34px; height: 32px; padding: 2px; border: 1px solid var(--line2); border-radius: 6px; cursor: pointer; background: var(--paper); }
+.edit.mau .cname { min-width: 170px; } .edit.mau td input:not(.swatch):not(.num) { min-width: 105px; }
+.khung .detail { margin-top: .8rem; padding: .9rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+.khung .actions { margin-top: .5rem; }
 .noibo .tabs a[aria-current], .tabs.noibo a[aria-current] { background: #e4efe7; color: var(--von); }
 .card > .rates ~ h3 { margin-top: 1.4rem; } .rates ~ p { margin-top: 1.2rem; } .rates ~ .phep { margin-top: .4rem; }
 .gon { max-width: 860px; } .c { text-align: center !important; } .edit td.gia { width: 130px; } .edit .gia input { border-color: var(--von); font-weight: 600; } .xoa { padding: .3rem .5rem; color: var(--mute); }

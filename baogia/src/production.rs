@@ -21,7 +21,8 @@ pub struct Cabinet {
     pub count: i64,
     pub size: [i64; 3],
     pub src: Vec<String>,
-    pub colors: [Option<&'static str>; 2],
+    pub color_ids: [String; 2],
+    pub colors: [Option<String>; 2],
     pub exploded: Exploded,
     pub drilled: Drilled,
 }
@@ -39,8 +40,12 @@ pub fn mm10(v: i64) -> String {
 
 pub struct BoardPlan {
     pub board: Board,
-    /// Màu chọn trong thiết kế 3D; `None` = báo giá không khai màu.
-    pub color: Option<&'static str>,
+    /// Mã màu chọn trong thiết kế 3D hoặc báo giá; rỗng = không khai màu.
+    pub color_id: String,
+    /// Tên hiển thị của màu (hoặc Hãng + Mã màu hãng).
+    pub color: Option<String>,
+    /// Đơn giá thực tế áp dụng cho nhóm ván/màu này (đ/tấm hoặc đ/m²).
+    pub unit_price: i64,
     /// Chi tiết đã nhân số lượng chiếc.
     pub rows: Vec<CutRow>,
     pub area_mm2: i64,
@@ -50,21 +55,31 @@ pub struct BoardPlan {
     pub skipped: bool,
 }
 
-/// Tên vật tư kèm màu.
+/// Tên vật tư kèm màu (giữ nguyên chữ hoa cho mã màu hãng có dấu “·”).
 pub fn title(name: &str, color: Option<&str>) -> String {
-    color.map_or(name.to_string(), |c| format!("{name} – {}", c.to_lowercase()))
+    color.map_or(name.to_string(), |c| {
+        if c.contains('·') {
+            format!("{name} – {c}")
+        } else {
+            format!("{name} – {}", c.to_lowercase())
+        }
+    })
 }
 
 impl BoardPlan {
     pub fn title(&self) -> String {
-        title(&self.board.name, self.color)
+        title(&self.board.name, self.color.as_deref())
     }
     pub fn sheets(&self) -> usize {
         self.plan.as_ref().map_or(0, |p| p.sheets.len())
     }
     /// Tiền mua ván thực tế (nguyên tấm).
     pub fn purchase(&self) -> i64 {
-        self.sheets() as i64 * self.board.price
+        self.sheets() as i64 * self.unit_price
+    }
+    /// Tiền mua ván theo m² (cho loại đặt gia công theo diện tích).
+    pub fn area_cost(&self) -> i64 {
+        crate::money::to_vnd(m2(self.area_mm2) * rust_decimal::Decimal::from(self.unit_price))
     }
     /// Hao hụt thực tế so với diện tích tinh, %.
     pub fn waste_pct(&self) -> Option<rust_decimal::Decimal> {
@@ -78,16 +93,34 @@ impl BoardPlan {
 pub struct Production {
     pub units: Vec<Cabinet>,
     pub boards: Vec<BoardPlan>,
-    /// (nẹp, màu, mm tinh)
-    pub edges: Vec<(Edge, Option<&'static str>, i64)>,
+    /// (nẹp, màu, mm tinh, đơn giá đ/m)
+    pub edges: Vec<(Edge, Option<String>, i64, i64)>,
     pub hardware: Vec<(Hardware, i64)>,
     /// Hạng mục có tiền nhưng không có bóc tách.
     pub without_spec: Vec<String>,
 }
 
+impl Production {
+    /// So sánh tiền ván ước tính theo % hao hụt trong báo giá và tiền mua nguyên tấm theo sơ đồ cắt: `(est, buy)`.
+    pub fn board_cost_compare(&self, r: &Rates) -> (i64, i64) {
+        use rust_decimal::Decimal;
+        let buy: i64 = self.boards.iter().filter(|b| b.plan.is_some()).map(BoardPlan::purchase).sum();
+        let est: i64 = self
+            .boards
+            .iter()
+            .filter(|b| b.plan.is_some())
+            .map(|b| {
+                let sheet = Decimal::from((b.board.sheet_l * b.board.sheet_w).max(1));
+                crate::money::to_vnd(Decimal::from(b.area_mm2) * (Decimal::ONE + r.waste_pct / Decimal::ONE_HUNDRED) / sheet * Decimal::from(b.unit_price))
+            })
+            .sum();
+        (est, buy)
+    }
+}
+
 pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
-    let mut rows: BTreeMap<(String, Option<&'static str>), Vec<CutRow>> = BTreeMap::new();
-    let mut edges: BTreeMap<(String, Option<&'static str>), i64> = BTreeMap::new();
+    let mut rows: BTreeMap<(String, String), Vec<CutRow>> = BTreeMap::new();
+    let mut edges: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut hw: BTreeMap<&str, i64> = BTreeMap::new();
     let mut without_spec = Vec::new();
     let mut units: Vec<Cabinet> = Vec::new();
@@ -98,18 +131,33 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 continue;
             };
             let unit = Cabinet {
-                code: format!("T{}", units.len() + 1), item: format!("{} · {}. {}", s.name, n + 1, i.name), count: i.count, size: [i.w, i.d, i.h], src: i.src.clone(),
-                colors: [0, 1].map(|k| crate::scene::finish_name(&i.colors[k])), exploded: x.clone(), drilled: drill(x, &q.book),
+                code: format!("T{}", units.len() + 1),
+                item: format!("{} · {}. {}", s.name, n + 1, i.name),
+                count: i.count,
+                size: [i.w, i.d, i.h],
+                src: i.src.clone(),
+                color_ids: i.colors.clone(),
+                colors: [0, 1].map(|k| q.book.color_label(&i.colors[k])),
+                exploded: x.clone(),
+                drilled: drill(x, &q.book),
             };
             for (k, blank) in unit.drilled.blanks.iter().enumerate() {
                 let p = blank.part();
                 let part = Part { qty: p.qty * i.count, ..p.clone() };
                 let sheet = q.book.board(&p.board).is_some_and(|b| !b.by_area);
-                let color = if sheet { unit.colors[if p.front { 0 } else { 1 }] } else { None };
+                let raw_cid = &unit.color_ids[if p.front { 0 } else { 1 }];
+                let cid = if !sheet
+                    || raw_cid.is_empty()
+                    || q.book.color(raw_cid).is_some_and(|col| !col.board.is_empty() && col.board != p.board)
+                {
+                    String::new()
+                } else {
+                    raw_cid.clone()
+                };
                 if part.edge_mm() > 0 && sheet {
-                    *edges.entry((p.edge.clone(), color)).or_default() += part.edge_mm();
+                    *edges.entry((p.edge.clone(), cid.clone())).or_default() += part.edge_mm();
                 }
-                rows.entry((p.board, color)).or_default().push(CutRow { code: unit.code_of(k), item: unit.item.clone(), part, cut: blank.cut });
+                rows.entry((p.board, cid)).or_default().push(CutRow { code: unit.code_of(k), item: unit.item.clone(), part, cut: blank.cut });
             }
             for (id, n) in &x.hardware {
                 *hw.entry(id).or_default() += n * i.count;
@@ -126,22 +174,30 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
     let r = &q.book.rates;
     let boards = q.book.boards.iter().flat_map(|b| {
         let keys: Vec<_> = rows.keys().filter(|k| k.0 == b.id).cloned().collect();
-        keys.into_iter().filter_map(|k| Some((b, k.1, rows.remove(&k)?))).collect::<Vec<_>>()
-    }).map(|(b, color, rows)| {
+        keys.into_iter().filter_map(|k| Some((b, k.1.clone(), rows.remove(&k)?))).collect::<Vec<_>>()
+    }).map(|(b, color_id, rows)| {
         let count: i64 = rows.iter().map(|r| r.part.qty).sum();
         let skipped = !b.by_area && count > MAX_PIECES as i64;
+        let grain = q.book.effective_board_grain(&b.id, &color_id);
+        let unit_price = q.book.effective_board_price(&b.id, &color_id);
+        let color = q.book.color_label(&color_id);
         let plan = (!b.by_area && !skipped).then(|| {
             let pieces: Vec<Piece> = rows.iter().enumerate()
                 .flat_map(|(tag, r)| (0..r.part.qty).map(move |_| Piece { tag, l: r.cut[0], w: r.cut[1] }))
                 .collect();
-            nest(&Board { sheet_l: b.sheet_l * 10, sheet_w: b.sheet_w * 10, ..b.clone() }, &pieces, r.kerf * 10, r.trim * 10)
+            nest(&Board { sheet_l: b.sheet_l * 10, sheet_w: b.sheet_w * 10, grain, ..b.clone() }, &pieces, r.kerf * 10, r.trim * 10)
         });
-        BoardPlan { board: b.clone(), color, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
+        BoardPlan { board: b.clone(), color_id, color, unit_price, area_mm2: rows.iter().map(|r| r.part.area_mm2()).sum(), rows, plan, skipped }
     });
     Production {
         units,
         boards: boards.collect(),
-        edges: q.book.edges.iter().flat_map(|e| edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| (e.clone(), k.1, *mm))).collect(),
+        edges: q.book.edges.iter().flat_map(|e| {
+            edges.iter().filter(|(k, _)| k.0 == e.id).map(|(k, mm)| {
+                let price = q.book.effective_edge_price(&e.id, &k.1);
+                (e.clone(), q.book.color_label(&k.1), *mm, price)
+            })
+        }).collect(),
         hardware: q.book.hardware.iter().filter_map(|h| Some((h.clone(), *hw.get(h.id.as_str())?))).collect(),
         without_spec,
     }

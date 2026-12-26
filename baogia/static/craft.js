@@ -82,10 +82,13 @@ export function crafts(x) {
   const redraw = () => { menu.refresh(); x.panel(); };
   const pickScope = o => { const l = scopes(o); return l.length > 1 && h('div.tk-seg', { role: 'group', 'aria-label': 'Áp dụng cho' }, l.map(([v, t]) => h('button' + (v === scope ? '.on' : ''), { type: 'button', 'aria-pressed': String(v === scope), onclick: () => { scope = v; redraw(); } }, t))); };
   const grid = (o, f, list, draw) => { const cur = now(o, scope, f); return h('div.ck-luoi', { role: 'group', 'aria-label': f === 'style' ? 'Kiểu cánh' : 'Kiểu tay nắm' }, list.map(([c, name]) => h('button' + (c === cur ? '.on' : ''), { type: 'button', title: name, 'aria-pressed': String(c === cur), onclick: () => { put(o, scope, f, c); commit(); } }, draw(c), h('span', {}, name)))); };
-  const coated = o => /melamine|acrylic|laminate/i.test(C.board.get(spec(o).front) || '');
+  const coated = o => { const m = C.boardMeta?.[spec(o).front]; return m ? !!m.coated : /melamine|acrylic|laminate/i.test(C.board.get(spec(o).front) || ''); };
+  const paintId = () => C.bindings?.paint_board || 'son18';
+  const isGlass = id => { const m = C.boardMeta?.[id]; return m ? !!m.glass : /kính/i.test(C.board.get(id) || ''); };
   function paintNote(o) {
     const cur = now(o, scope, 'style'); if (!C.milled.includes(cur) || !coated(o)) return null;
-    return h('div.tk-warn', {}, `Kiểu này phay vào mặt ván. ${C.board.get(spec(o).front)} đã phủ sẵn nên phay sẽ lộ lõi. `, C.board.has('son18') && h('button', { type: 'button', onclick: () => { (o.spec ||= copy(spec(o))).front = 'son18'; commit(); } }, 'Đổi sang MDF sơn'));
+    const pid = paintId(), pname = C.board.get(pid);
+    return h('div.tk-warn', {}, `Kiểu này phay vào mặt ván. ${C.board.get(spec(o).front)} đã phủ sẵn nên phay sẽ lộ lõi. `, pname && h('button', { type: 'button', onclick: () => { const q = (o.spec ||= copy(spec(o))); q.front = pid; const ed = C.boardMeta?.[pid]?.default_edge; if (ed) q.front_edge = ed; commit(); } }, `Đổi sang ${pname}`));
   }
   const stylePart = o => { scopes(o); return [pickScope(o), grid(o, 'style', C.styles, c => pic(DOOR[c](), x.hex(o.color))), paintNote(o)]; };
   const pullPart = o => { scopes(o); return [pickScope(o), grid(o, 'pull', C.pulls, c => pic(PULL[c](), x.hex(o.color))), now(o, scope, 'pull') === 'thanh' && x.handles(o)]; };
@@ -95,10 +98,12 @@ export function crafts(x) {
   let wideSet = false;
   function applySet([, style, pull, color, color2, son]) {
     const o = S.picked(), room = wideSet && x.roomOf(o), list = wideSet ? S.d.objects.filter(q => styled(q) && (x.roomOf(q) || null) === (room || null)) : [o];
+    const pid = paintId();
     for (const q of list) {
       put(q, 'tu', 'style', style); put(q, 'tu', 'pull', pull); q.color = color; q.color2 = color2; const s = q.spec, base = C.product.get(q.product.id)?.product.spec || q.product.spec;
-      if (/kính/i.test(C.board.get(s.front) || '')) continue; // cánh khung nhôm kính giữ nguyên
-      if (son && C.board.has('son18')) s.front = 'son18'; else if (!son && s.front === 'son18') s.front = base.front;
+      if (isGlass(s.front)) continue; // cánh khung nhôm kính giữ nguyên
+      if (son && C.board.has(pid)) { s.front = pid; const ed = C.boardMeta?.[pid]?.default_edge; if (ed) s.front_edge = ed; }
+      else if (!son && s.front === pid) { s.front = base.front; s.front_edge = base.front_edge; }
     }
     commit(); if (list.length > 1) toast(`Đã đổi phong cách ${list.length} tủ trong phòng`, true);
   }

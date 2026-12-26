@@ -394,7 +394,7 @@ fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
     if !outside && style != f.look.0 && f.name == "Cánh tủ" {
         x.warn(format!("Cánh {}×{} mm quá nhỏ cho kiểu {}, đang làm {}", f.w, f.h, f.look.0.label().to_lowercase(), style.label().to_lowercase()));
     }
-    if style.milled() && book.board(f.board).is_some_and(|b| ["melamine", "acrylic", "laminate"].iter().any(|k| b.name.to_lowercase().contains(k))) {
+    if style.milled() && book.board(f.board).is_some_and(Board::coated_cannot_mill) {
         x.warn(format!("Cánh {} phay vào mặt ván phủ sẵn sẽ lộ lõi: nên đổi ván cánh sang loại sơn hoặc hút PVC", style.label().to_lowercase()));
     }
     let (mut o, mut w, mut h) = (f.o, f.w, f.h);
@@ -422,9 +422,9 @@ fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
         _ => {}
     }
     x.put(f.name, f.board, f.t, h, w, f.edge, (2, 2), At { motion: f.motion, ..at(o, Y, X, Role::Front) });
-    if let (Some([a, b, l, iw]), Some((id, name))) = (inner, style.insert()) {
+    if let (Some([a, b, l, iw]), Some((id, name))) = (inner, book.bindings.insert_for(style)) {
         let ti = book.board(id).map_or(5, |b| b.thickness);
-        if book.board(id).is_none() {
+        if id.is_empty() || book.board(id).is_none() {
             x.warn(format!("Bảng giá không có vật tư mã “{id}” cho cánh {}", style.label().to_lowercase()));
         }
         x.put(name, id, ti, l, iw, "", (0, 0), At { motion: f.motion, ..at([o[0] + b, o[1] + a, if style == DoorStyle::Mirror { z } else { o[2] + 2 }], Y, X, Role::Insert) });
@@ -455,10 +455,10 @@ fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
         _ => {}
     }
     // Phụ kiện.
-    match pull.hardware() {
+    match book.bindings.pull_hw(pull) {
         None if pull == Pull::Bar => x.pulls.push(s.handle.clone()),
         None => {}
-        Some((id, by_run)) if book.hw(id).is_some() => {
+        Some((id, by_run)) if !id.is_empty() && book.hw(id).is_some() => {
             if by_run {
                 *x.runs.entry(id.into()).or_default() += if f.end < 2 { h } else { w };
             } else {
@@ -485,6 +485,33 @@ pub fn hinges_for(h: i64) -> i64 {
 
 fn div_ceil(a: i64, b: i64) -> i64 {
     (a + b - 1) / b
+}
+
+/// Ghi nhận suốt treo áo cho một thanh treo vừa dựng; giữ tương thích với báo giá cũ đã khai tay trong `extras`.
+fn count_rod(x: &mut Exploded, s: &Spec, book: &PriceBook, n: i64) {
+    let rod_id = &book.bindings.rod;
+    let legacy_manual = s.cabins.is_empty() && s.extras.iter().any(|e| e.hw == *rod_id && e.qty > 0);
+    if legacy_manual || rod_id.is_empty() || n <= 0 {
+        return;
+    }
+    if book.hw(rod_id).is_some() {
+        x.hw(rod_id, n);
+    } else {
+        x.warn(format!("Bảng giá không có phụ kiện mã “{rod_id}” nên suốt treo áo chưa được tính tiền"));
+    }
+}
+
+/// Ghi nhận bát treo tường khi tủ bật chế độ treo tường.
+fn count_wall_brackets(x: &mut Exploded, book: &PriceBook, n: i64) {
+    let wb = &book.bindings.wall_bracket;
+    if wb.is_empty() || n <= 0 {
+        return;
+    }
+    if book.hw(wb).is_some() {
+        x.hw(wb, n);
+    } else {
+        x.warn(format!("Bảng giá không có phụ kiện mã “{wb}” nên bát treo tủ chưa được tính tiền"));
+    }
 }
 
 pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
@@ -517,9 +544,10 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
             });
         }
     }
-    // Khoang tự chia đếm suốt treo áo theo từng ô nên bỏ số khai chung của mẫu.
-    let rods = s.shape == Shape::Box && !s.slides() && !s.cabins.is_empty();
-    for e in s.extras.iter().filter(|e| !(rods && e.hw == ROD)) {
+    // Khoang tự chia đếm suốt treo áo theo từng ô; tủ treo tường tự đếm bát treo theo số thùng.
+    let rods_by_zone = s.shape == Shape::Box && !s.slides() && !s.cabins.is_empty();
+    let auto_brackets = s.wall_mount && s.is_cabinet();
+    for e in s.extras.iter().filter(|e| !(rods_by_zone && e.hw == book.bindings.rod) && !(auto_brackets && e.hw == book.bindings.wall_bracket)) {
         x.hw(&e.hw, e.qty);
     }
     for (id, mm) in std::mem::take(&mut x.runs) {
@@ -540,7 +568,7 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
                     notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{}", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
                 }
                 if p.edge_mm() > 0 && book.edge(&p.edge).is_none() {
-                    notes.push("Chưa chọn nẹp dán cạnh".into());
+                    notes.push(format!("{}: chưa chọn nẹp dán cạnh", p.name));
                 }
             }
             _ => {}
@@ -548,7 +576,7 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
     }
     for (id, _) in &x.hardware {
         if book.hw(id).is_none() {
-            notes.push("Có phụ kiện không còn trong bảng giá".into());
+            notes.push(format!("Phụ kiện mã “{id}” không còn trong bảng giá"));
         }
     }
     notes.into_iter().for_each(|n| x.warn(n));
@@ -773,6 +801,10 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
         }
     }
     x.hw(&s.leg, lay.bays.iter().filter(|b| !b.cabin.void).map(|b| if b.bw > b.w && b.bw > 1000 { 6 } else { 4 }).sum());
+    if s.wall_mount {
+        let boxes = lay.bays.iter().filter(|b| !b.cabin.void).count() as i64 * lay.tiers.len() as i64;
+        count_wall_brackets(x, book, boxes);
+    }
 }
 
 /// Thông số chung khi đóng một thùng của một khoang.
@@ -894,7 +926,12 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
             }
             if z.led {
                 x.show(Role::Led, [hx + 10, top - 8, zb + depth - 45], [wi - 20, 8, 14], Motion::Fixed);
-                if k.book.hw("led").is_some() { *x.runs.entry("led".into()).or_default() += wi } else { x.warn("Bảng giá không có phụ kiện mã “led” nên đèn trong tủ chưa được tính tiền") }
+                let led_id = &k.book.bindings.led;
+                if !led_id.is_empty() && k.book.hw(led_id).is_some() {
+                    *x.runs.entry(led_id.clone()).or_default() += wi;
+                } else {
+                    x.warn(format!("Bảng giá không có phụ kiện mã “{led_id}” nên đèn trong tủ chưa được tính tiền"));
+                }
             }
             for y in shelf_levels(shelves, z.rod, z.inner > 0, floor, top) {
                 // Đợt ở đầu bo chỉ tựa một hồi nên phải ghép cứng.
@@ -902,15 +939,15 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
             }
             if z.rod {
                 x.show(Role::Rod, [hx, top - if shelves > 0 { 420 } else { 70 }, zb + depth / 2 - 12], [wi, 25, 25], Motion::Fixed);
-                if !s.cabins.is_empty() && k.book.hw(ROD).is_some() {
-                    x.hw(ROD, 1);
-                }
+                count_rod(x, s, k.book, 1);
             }
             if shelves > 0 && wi > if walls { 1250 } else { 900 } {
                 x.warn(format!("Đợt dài {wi} mm dễ võng, nên chia thêm khoang"));
             }
         }
         let f = if z.front.is_empty() { s.front.as_str() } else { z.front.as_str() };
+        let z_fe = if z.front.is_empty() { fe.to_string() } else { k.book.edge_for_board(f, "", fe) };
+        let fe = z_fe.as_str();
         let tf = thick(f);
         match z.kind {
             ZoneKind::Open | ZoneKind::Device => {}
@@ -947,7 +984,12 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
                 let bar = Some(([x0 + (mw - hl) / 2, zy + 33.min(dh / 2), zf + tf], [hl, 12, 24]));
                 front(x, s, k.book, Face { name: "Cánh nâng", board: f, edge: fe, t: tf, o: [x0 + 1, zy + 1, zf], w: dw, h: dh, motion: lift, look: z.look(s, 0), bar, side: 2, end: 2 });
                 x.hw(&s.hinge, hinges_for(dw));
-                x.hw(LIFT, 1);
+                let lift_id = &k.book.bindings.lift;
+                if !lift_id.is_empty() && k.book.hw(lift_id).is_some() {
+                    x.hw(lift_id, 1);
+                } else {
+                    x.warn(format!("Bảng giá không có phụ kiện mã “{lift_id}” nên tay nâng cánh chưa được tính tiền"));
+                }
                 x.grips();
                 if dw > 1200 || dh > 600 {
                     x.warn(format!("Cánh nâng {dw}×{dh} mm quá lớn, nên rộng ≤ 1.200 và cao ≤ 600 mm"));
@@ -994,7 +1036,12 @@ fn rack(x: &mut Exploded, s: &Spec, z: &Zone, o: [i64; 3], [w, h, depth]: [i64; 
         for k in 0..=n {
             x.show(Role::Rail, [o[0] + w * k / n - i64::from(k == n) * 8, o[1] + h - 34, o[2] + 20], [8, 8, (depth - 60).max(60)], Motion::Fixed);
         }
-        x.hw(if book.hw("treo-ly").is_some() { "treo-ly" } else { "" }, n);
+        let stem_id = &book.bindings.stem_rack;
+        if !stem_id.is_empty() && book.hw(stem_id).is_some() {
+            x.hw(stem_id, n);
+        } else {
+            x.warn(format!("Bảng giá không có phụ kiện mã “{stem_id}” nên giá treo ly chưa được tính tiền"));
+        }
         return 0;
     }
     let (c, e) = (s.carcass.as_str(), s.edge.as_str());
@@ -1201,6 +1248,7 @@ fn sliding_body(x: &mut Exploded, s: &Spec, [w, d, th]: [i64; 3], y0: i64, n: i6
         }
         if hanging {
             x.show(Role::Rod, [px, y0 + th - t - if s.shelves > 0 { 420 } else { 70 }, zb + inner / 2 - 12], [b, 25, 25], Motion::Fixed);
+            count_rod(x, s, book, 1);
         }
         if s.shelves > 0 && b > 900 {
             x.warn(format!("Đợt dài {b} mm dễ võng, nên chia thêm khoang"));
@@ -1269,6 +1317,7 @@ fn explode_corner(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &Pri
                 let y = top - if s.shelves > 0 { 420 } else { 70 };
                 x.show(Role::Rod, [body, y, tb + inner / 2 - 12], [w - t - body, 25, 25], Motion::Fixed);
                 x.show(Role::Rod, [tb + inner / 2 - 12, y, body], [25, 25, d - t - body], Motion::Fixed);
+                count_rod(x, s, book, 2);
             }
         }
         if has_front {
@@ -1276,7 +1325,7 @@ fn explode_corner(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &Pri
             let (dh, w1, w2) = (th - GAP, w - body - GAP, d - arm - GAP);
             let hinge = w - 2;
             // Cánh góc dùng kiểu cánh của tủ; tay nắm luôn là loại gắn mặt vì cạnh mở nằm sát góc trong.
-            let style = if thick_glass(book, f) || s.style.insert().is_some() { DoorStyle::Flat } else { fitted(s.style, dh, w1.min(w2)) };
+            let style = if thick_glass(book, f) || book.bindings.insert_for(s.style).is_some() { DoorStyle::Flat } else { fitted(s.style, dh, w1.min(w2)) };
             if style != s.style {
                 x.warn(format!("Cánh gập của tủ góc chữ L chưa làm được kiểu {}, đang làm {}", s.style.label().to_lowercase(), style.label().to_lowercase()));
             }
@@ -1318,6 +1367,9 @@ fn explode_corner(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &Pri
         x.put("Len chân", c, t, d - z - t, s.plinth, e, (1, 0), at([z, 0, z + t], Z, Y, Role::Carcass));
     }
     x.hw(&s.leg, 5);
+    if s.wall_mount {
+        count_wall_brackets(x, book, 2 * tiers.len() as i64);
+    }
 }
 
 /// Tủ góc vát chéo: mặt bằng năm cạnh, lưng ở hai tường, cánh nằm trên mặt chéo.
@@ -1377,6 +1429,7 @@ fn explode_diagonal(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &P
                 let y = top - if s.shelves > 0 { 420 } else { 70 };
                 x.show(Role::Rod, [tb + 250, y, tb + 250], [w - t - tb - 250, 25, 25], Motion::Fixed);
                 x.show(Role::Rod, [tb + 250, y, tb + 250], [25, 25, d - t - tb - 250], Motion::Fixed);
+                count_rod(x, s, book, 2);
             }
         }
         if has_front {
@@ -1431,6 +1484,9 @@ fn explode_diagonal(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &P
         x.put("Len chân", c, t, l, s.plinth, e, (1, 0), at([mid[0] - l / 2, 0, mid[1] - 60], X, Y, Role::Carcass));
     }
     x.hw(&s.leg, 5);
+    if s.wall_mount {
+        count_wall_brackets(x, book, 2 * tiers.len() as i64);
+    }
 }
 
 /// Hộp ngăn kéo trong lòng rộng `inside`; `o` là góc trái – sau – dưới của lòng khoang.
@@ -1483,6 +1539,11 @@ pub fn m2(area_mm2: i64) -> Decimal {
 }
 
 pub fn cost_of(x: &Exploded, book: &PriceBook) -> Cost {
+    cost_of_colored(x, &[String::new(), String::new()], book)
+}
+
+/// Tính giá vốn một chiếc có xét đến mã màu ván hãng (cánh `colors[0]`, thùng `colors[1]`).
+pub fn cost_of_colored(x: &Exploded, colors: &[String; 2], book: &PriceBook) -> Cost {
     let r = &book.rates;
     let mut c = Cost::default();
     let mut add = |group, label: String, detail: String, v: Decimal| {
@@ -1492,26 +1553,49 @@ pub fn cost_of(x: &Exploded, book: &PriceBook) -> Cost {
         }
     };
 
-    let mut area: BTreeMap<&str, i64> = BTreeMap::new();
-    let mut edges: BTreeMap<&str, i64> = BTreeMap::new();
+    let mut area: BTreeMap<(&str, &str), i64> = BTreeMap::new();
+    let mut edges: BTreeMap<(&str, &str), i64> = BTreeMap::new();
     for p in &x.parts {
-        *area.entry(&p.board).or_default() += p.area_mm2();
+        let raw_color = colors[usize::from(!p.front)].as_str();
+        let board_color = book
+            .board(&p.board)
+            .and_then(|b| book.color_applies_to_board(b, raw_color))
+            .filter(|col| col.price > 0)
+            .map_or("", |col| col.id.as_str());
+        *area.entry((&p.board, board_color)).or_default() += p.area_mm2();
         if p.edge_mm() > 0 && book.board(&p.board).is_some_and(|b| !b.by_area) {
-            *edges.entry(&p.edge).or_default() += p.edge_mm();
+            let edge_color = book
+                .color(raw_color)
+                .filter(|col| col.edge_price > 0 && (col.edge.is_empty() || col.edge == p.edge))
+                .map_or("", |col| col.id.as_str());
+            *edges.entry((&p.edge, edge_color)).or_default() += p.edge_mm();
         }
     }
     let (mut cut_area, mut all_area) = (0, 0);
     for b in &book.boards {
-        let Some(&a) = area.get(b.id.as_str()) else { continue };
-        all_area += a;
-        if b.by_area {
-            add("Vật liệu", b.name.clone(), format!("{} m²", fmt_fixed(m2(a), 2)), m2(a) * Decimal::from(b.price));
-        } else {
-            cut_area += a;
-            let sheet = Decimal::from((b.sheet_l * b.sheet_w).max(1));
-            let sheets = Decimal::from(a) * (Decimal::ONE + pct(r.waste_pct)) / sheet;
-            let detail = format!("{} m² + {}% hao hụt = {} tấm", fmt_fixed(m2(a), 2), fmt_dec(r.waste_pct), fmt_fixed(sheets, 2));
-            add("Vật liệu", b.name.clone(), detail, sheets * Decimal::from(b.price));
+        for ((bid, cid), &a) in &area {
+            if *bid != b.id.as_str() {
+                continue;
+            }
+            all_area += a;
+            let unit_price = book.effective_board_price(&b.id, cid);
+            let label = match book.color(cid) {
+                Some(col) => format!("{} ({})", b.name, col.display_name()),
+                None => b.name.clone(),
+            };
+            if b.by_area {
+                add("Vật liệu", label, format!("{} m²", fmt_fixed(m2(a), 2)), m2(a) * Decimal::from(unit_price));
+            } else {
+                cut_area += a;
+                let sheet = Decimal::from((b.sheet_l * b.sheet_w).max(1));
+                let sheets = Decimal::from(a) * (Decimal::ONE + pct(r.waste_pct)) / sheet;
+                let detail = if cid.is_empty() {
+                    format!("{} m² + {}% hao hụt = {} tấm", fmt_fixed(m2(a), 2), fmt_dec(r.waste_pct), fmt_fixed(sheets, 2))
+                } else {
+                    format!("{} m² + {}% hao hụt = {} tấm × {}", fmt_fixed(m2(a), 2), fmt_dec(r.waste_pct), fmt_fixed(sheets, 2), fmt_money(unit_price))
+                };
+                add("Vật liệu", label, detail, sheets * Decimal::from(unit_price));
+            }
         }
     }
     // Cánh phay kiểu và đường dao khoét, bo cong.
@@ -1525,10 +1609,19 @@ pub fn cost_of(x: &Exploded, book: &PriceBook) -> Cost {
     }
     let mut edge_mm = 0;
     for e in &book.edges {
-        let Some(&mm) = edges.get(e.id.as_str()) else { continue };
-        edge_mm += mm;
-        let m = Decimal::from(mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + pct(r.edge_waste_pct));
-        add("Vật liệu", e.name.clone(), format!("{} m (gồm {}% hao hụt)", fmt_fixed(m, 1), fmt_dec(r.edge_waste_pct)), m * Decimal::from(e.price));
+        for ((eid, cid), &mm) in &edges {
+            if *eid != e.id.as_str() {
+                continue;
+            }
+            edge_mm += mm;
+            let unit_price = book.effective_edge_price(&e.id, cid);
+            let label = match book.color(cid) {
+                Some(col) => format!("{} ({})", e.name, col.short_label()),
+                None => e.name.clone(),
+            };
+            let m = Decimal::from(mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + pct(r.edge_waste_pct));
+            add("Vật liệu", label, format!("{} m (gồm {}% hao hụt)", fmt_fixed(m, 1), fmt_dec(r.edge_waste_pct)), m * Decimal::from(unit_price));
+        }
     }
     for (id, q) in &x.hardware {
         if let Some(h) = book.hw(id) {
@@ -1627,7 +1720,8 @@ pub fn unit_prices(i: &Item, book: &PriceBook) -> UnitPrices {
         // Giá vốn nhập tay đã tính theo đơn vị nên không cần kích thước.
         let c = Some(i.manual_cost).filter(|c| *c > 0);
         let r = &book.rates;
-        (c, c.map(|c| ceil_to(sell_price(Decimal::from(c), i.profit_pct.unwrap_or(r.profit_pct), r.profit_mode), r.price_round)), None)
+        let profit = book.profit_for(i.profit_pct, &i.group);
+        (c, c.map(|c| ceil_to(sell_price(Decimal::from(c), profit, r.profit_mode), r.price_round)), None)
     } else {
         let c = calc_item(i, book);
         (c.unit_cost(), c.suggested, c.cost)
@@ -1670,17 +1764,66 @@ pub fn calc_item(i: &Item, book: &PriceBook) -> ItemCalc {
                     }
                 }
             }
-            let c = cost_of(&x, book);
-            // Thiếu ván hoặc thiếu kích thước thì giá vốn chưa đáng tin: không đưa ra số.
+            let c = cost_of_colored(&x, &i.colors, book);
+            // Thiếu bất kỳ vật tư cấu thành nào (ván, nẹp, phụ kiện) hoặc giá nhập = 0 đ thì giá vốn chưa đáng tin.
             let complete = !x.parts.is_empty() || !x.hardware.is_empty();
-            let missing = x.parts.iter().any(|p| book.board(&p.board).is_none());
+            let mut missing = false;
+            let mut extra_notes = Vec::new();
+            for p in &x.parts {
+                let raw_color = i.colors[usize::from(!p.front)].as_str();
+                match book.board(&p.board) {
+                    None => missing = true,
+                    Some(b) => {
+                        if book.effective_board_price(&b.id, raw_color) <= 0 {
+                            extra_notes.push(format!("Ván “{}” đang có giá nhập 0 đ nên chưa tính được giá vốn", b.name));
+                            missing = true;
+                        }
+                        if !b.by_area {
+                            let grain = book.effective_board_grain(&b.id, raw_color);
+                            if grain != b.grain {
+                                let (sl, sw) = (b.sheet_l - 2 * book.rates.trim, b.sheet_w - 2 * book.rates.trim);
+                                let fits = (p.l <= sl && p.w <= sw) || (!grain && p.w <= sl && p.l <= sw);
+                                if !fits {
+                                    extra_notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{} (theo chiều vân màu đã chọn)", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
+                                }
+                            }
+                            if p.edge_mm() > 0 {
+                                match book.edge(&p.edge) {
+                                    None => missing = true,
+                                    Some(e) if book.effective_edge_price(&e.id, raw_color) <= 0 => {
+                                        extra_notes.push(format!("Nẹp “{}” đang có giá nhập 0 đ nên chưa tính được giá vốn", e.name));
+                                        missing = true;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (id, q) in &x.hardware {
+                if *q <= 0 {
+                    continue;
+                }
+                match book.hw(id) {
+                    None => missing = true,
+                    Some(h) if h.price <= 0 => {
+                        extra_notes.push(format!("Phụ kiện “{}” đang có giá nhập 0 đ nên chưa tính được giá vốn", h.name));
+                        missing = true;
+                    }
+                    _ => {}
+                }
+            }
+            for note in extra_notes {
+                x.warn(note);
+            }
             warnings.extend(x.warnings.iter().cloned());
             let total = (complete && !missing && c.total > 0).then_some(c.total * i.count);
             (exploded, cost) = (Some(x), Some(c));
             total
         }
     };
-    let profit = i.profit_pct.unwrap_or(r.profit_pct);
+    let profit = book.profit_for(i.profit_pct, &i.group);
     let suggested = cost_total.filter(|_| !qty.is_zero()).map(|c| {
         ceil_to(sell_price(Decimal::from(c) / qty, profit, r.profit_mode), r.price_round)
     });

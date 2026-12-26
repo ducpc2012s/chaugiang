@@ -5,11 +5,7 @@ use rust_decimal::Decimal;
 
 pub fn page_of(q: &Quote, p: &Production) -> Html {
     let r = &q.book.rates;
-    let buy: i64 = p.boards.iter().map(BoardPlan::purchase).sum();
-    // Tiền ván đã tính trong giá vốn (theo % hao hụt), để đối chiếu với tiền mua nguyên tấm.
-    let est: i64 = p.boards.iter().filter(|b| b.plan.is_some()).map(|b| {
-        to_vnd(Decimal::from(b.area_mm2) * (Decimal::ONE + r.waste_pct / Decimal::ONE_HUNDRED) / Decimal::from(b.board.sheet_l * b.board.sheet_w) * Decimal::from(b.board.price))
-    }).sum();
+    let (est, buy) = p.board_cost_compare(r);
     let body = html! {
         div.bar.noprint {
             div.titled { h1 { "Vật tư & cắt ván · " (q.code()) } }
@@ -35,7 +31,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                         td { (b.title()) @if !b.board.by_area { small { " " (b.board.sheet_l) "×" (b.board.sheet_w) } } }
                         td.r { (b.rows.iter().map(|r| r.part.qty).sum::<i64>()) }
                         td.r { (fmt_fixed(m2(b.area_mm2), 2)) " m²" }
-                        @if b.board.by_area { td.r colspan="2" { "đặt theo m²" } td.r { (fmt_money(to_vnd(m2(b.area_mm2) * Decimal::from(b.board.price)))) } }
+                        @if b.board.by_area { td.r colspan="2" { "đặt theo m²" } td.r { (fmt_money(b.area_cost())) } }
                         @else if b.skipped { td.r colspan="3" { "Quá nhiều chi tiết để xếp tự động, hãy tách báo giá" } }
                         @else {
                             td.r { b { (b.sheets()) } }
@@ -48,8 +44,8 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                     @if buy > est { span.lo { "Chênh " (fmt_money(buy - est)) " đ do ván phải mua chẵn tấm; nên tận dụng tấm dư hoặc tăng % hao hụt cho công trình nhỏ." } } }
             }
             div.two {
-                section.card { h2 { "Nẹp dán cạnh" } table.rows { tbody { @for (e, color, mm) in &p.edges { tr {
-                    td { (title(&e.name, *color)) }
+                section.card { h2 { "Nẹp dán cạnh" } table.rows { tbody { @for (e, color, mm, _) in &p.edges { tr {
+                    td { (title(&e.name, color.as_deref())) }
                     td.r { b { (fmt_fixed(Decimal::from(*mm) / Decimal::ONE_THOUSAND * (Decimal::ONE + r.edge_waste_pct / Decimal::ONE_HUNDRED), 1)) } " m (gồm " (fmt_dec(r.edge_waste_pct)) "% hao hụt)" }
                 } } } } }
                 section.card { h2 { "Phụ kiện" } table.rows { tbody { @for (h, n) in &p.hardware { tr { td { (h.name) } td.r { b { (n) } " " (h.unit) } } } } } }
