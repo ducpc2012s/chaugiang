@@ -209,6 +209,11 @@ export class Plan {
   }
   /** Khoảng cách trái / phải và kích thước của vật đang chọn. */
   selected(g, o) {
+    if (o.group) {
+      g.save(); g.strokeStyle = '#9c7858'; g.lineWidth = 1.6; g.setLineDash([6, 4]);
+      for (const peer of this.st.groupPeers?.(o) || []) if (peer !== o) { this.path(g, outlineLocal(peer).map(p => toPlan(peer, ...p))); g.stroke(); }
+      g.restore();
+    }
     g.strokeStyle = OAK; g.lineWidth = 2; this.path(g, outlineLocal(o).map(p => toPlan(o, ...p))); g.stroke();
     const gp = gaps(this.st.d, o), dep = depth(o) / 2, a0 = rad(o.rot); let a = a0; a = Math.atan2(Math.sin(a), Math.cos(a)); if (a > Math.PI / 2 + 0.01 || a <= -Math.PI / 2 + 0.01) a += Math.PI;
     gp.forEach((v, k) => {

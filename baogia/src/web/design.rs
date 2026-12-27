@@ -181,6 +181,37 @@ pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> 
     Ok(Json(card(&p, &lib)))
 }
 
+/// Lưu một cụm tủ thành Combo của xưởng để kéo thả dùng lại ở các công trình khác.
+pub async fn keep_combo(State(app): S, Json(combo): Json<Combo>) -> Res<Json<Value>> {
+    let s = app.store();
+    let mut lib = s.library()?;
+    let saved = crate::combos::normalize_custom_combo(combo, &lib)?;
+    if let Some(slot) = lib.combos.iter_mut().find(|x| x.id == saved.id || x.name == saved.name) {
+        *slot = saved.clone();
+    } else {
+        lib.combos.push(saved.clone());
+    }
+    s.save_library(&lib)?;
+    Ok(Json(crate::combos::combo_card(&saved, &lib)))
+}
+
+#[derive(Deserialize)]
+pub struct DelCombo {
+    id: String,
+}
+
+/// Xoá một Combo do xưởng tự lưu.
+pub async fn del_combo(State(app): S, Json(req): Json<DelCombo>) -> Res<Json<Value>> {
+    let s = app.store();
+    let mut lib = s.library()?;
+    let before = lib.combos.len();
+    lib.combos.retain(|c| c.id != req.id);
+    if lib.combos.len() != before {
+        s.save_library(&lib)?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Dữ liệu mở trang: bản vẽ, thư viện, màu sắc, vật tư chọn được.
 pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
     let s = app.store();
@@ -191,6 +222,12 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         .filter(|p| p.w > 0 && p.h > 0 && p.id != STONE && p.id != stone_default)
         .map(|p| card(p, &lib))
         .collect();
+    let combos: Vec<Value> = crate::combos::builtin_combos(&lib)
+        .into_iter()
+        .chain(lib.combos.iter().cloned())
+        .map(|c| crate::combos::combo_card(&c, &lib))
+        .collect();
+    let style_presets = crate::combos::style_presets(&lib.book);
     let decor: Vec<Value> = scene::DECOR.iter().map(|e| json!({ "item": e, "prims": scene::decor_prims(e.kind, (e.size[0], e.size[1], e.size[2])) })).collect();
     let named = |v: Vec<(&str, &str)>| -> Vec<Value> { v.into_iter().map(|(id, name)| json!([id, name])).collect() };
     let hw = |k: HwKind| named(lib.book.hardware.iter().filter(|h| h.kind == k).map(|h| (h.id.as_str(), h.name.as_str())).collect());
@@ -228,7 +265,7 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         .collect();
     Ok(Json(json!({
         "design": d, "rev": rev, "library_rev": library_rev, "info": full_info(&s, &d, &lib, &set)?,
-        "products": products, "decor": decor, "finishes": finishes, "colorMeta": color_meta, "floors": scene::FLOORS,
+        "products": products, "combos": combos, "stylePresets": style_presets, "decor": decor, "finishes": finishes, "colorMeta": color_meta, "floors": scene::FLOORS,
         "boards": named(lib.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
         "boardMeta": board_meta,
         "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),

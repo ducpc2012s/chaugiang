@@ -882,10 +882,58 @@ pub struct Product {
     pub profit_pct: Option<Decimal>,
 }
 
+/// Một thành phần trong bộ combo nội thất (toạ độ tương đối theo tâm combo ở góc 0°, mm).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComboPiece {
+    /// "sp" cho sản phẩm gỗ (dùng `product`), hoặc mã đồ trang trí ("tv", "bep-tu", "chau"…).
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub product: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Vị trí tương đối (x sang phải, y hướng mặt trước, z từ sàn) và góc xoay (độ).
+    pub dx: f64,
+    pub dy: f64,
+    pub z: i64,
+    pub rot: f64,
+    pub w: i64,
+    pub d: i64,
+    pub h: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color2: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<Spec>,
+    pub stone: bool,
+}
+
+/// Bộ combo nội thất đa khối (bếp chữ L/U/đảo, tủ áo liền bàn phấn, phòng thay đồ…).
+/// Khi đặt vào bản vẽ, mỗi mảnh trở thành một tủ độc lập có thể tuỳ biến tự do.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Combo {
+    pub id: String,
+    pub group: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub desc: String,
+    /// Phong cách mặc định gợi ý ("hiendai", "japandi", "tancodien", "indochine", "luxury", "bacau").
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub style: String,
+    pub pieces: Vec<ComboPiece>,
+    /// `true` khi do xưởng tự lưu.
+    pub custom: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Library {
     pub book: PriceBook,
     pub products: Vec<Product>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combos: Vec<Combo>,
 }
 
 fn no_color(c: &[String; 2]) -> bool {

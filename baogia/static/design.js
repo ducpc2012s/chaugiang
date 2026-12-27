@@ -55,8 +55,9 @@ const POINTS = new Set(['o-dien', 'cong-tac', 'tu-dien', 'cap-nuoc', 'thoat-nuoc
 // ------------------------------------------------------------- Trạng thái
 const C = {}; // danh mục: sản phẩm, đồ trang trí, vật tư (cập nhật tại chỗ để các mô-đun dùng chung)
 const S = {
-  d: null, sel: null, info: null, mats: null, placing: null,
+  d: null, sel: null, info: null, mats: null, placing: null, moveGroup: false,
   picked: () => (S.sel?.type === 'object' ? S.d.objects.find(o => o.id === S.sel.id) : null),
+  groupPeers: o => (o?.group ? S.d.objects.filter(q => q.group === o.group) : o ? [o] : []),
   badIds: () => (S.info?.warnings || []).flatMap(w => w.ids),
   sizable: o => !POINTS.has(o.kind),
   gloss: o => { const m = C.boardMeta?.[specOf(o)?.front]; return m ? !!m.gloss : /acrylic|bóng/i.test(C.board?.get(specOf(o)?.front) || ''); },
@@ -65,9 +66,30 @@ const S = {
   part: null, // tấm ván đang trỏ: { id, key }
   part3: o => (craft && S.part?.id === o.id ? craft.part(o) : null),
   bay: null, // khoang đang chọn trong tủ đang chọn: { id, i, t, z }
-  pick(sel) { S.sel = sel; if (S.bay && S.bay.id !== sel?.id) S.bay = null; if (S.part && S.part.id !== sel?.id) S.part = null; panel(); paint(); },
+  pick(sel) {
+    const prev = S.picked(), next = sel?.type === 'object' ? S.d.objects.find(o => o.id === sel.id) : null;
+    if (!next?.group || next.group !== prev?.group) S.moveGroup = false;
+    S.sel = sel; if (S.bay && S.bay.id !== sel?.id) S.bay = null; if (S.part && S.part.id !== sel?.id) S.part = null; panel(); paint();
+  },
   live() { paint(); if (S.sel?.type === 'free' || S.sel?.type === 'wall' || (S.sel?.type === 'object' && cabinet(S.picked()))) panel(); },
-  move(o, x, y, e) { const own = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall; Object.assign(o, pos(snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: own }))); S.live(); },
+  move(o, x, y, e) {
+    const peers = o.group && (S.moveGroup || e.altKey) ? S.groupPeers(o) : null;
+    if (peers && peers.length > 1) {
+      const ids = new Set(peers.map(q => q.id));
+      const nx = e.shiftKey ? Math.round(x) : Math.round(x / 10) * 10, ny = e.shiftKey ? Math.round(y) : Math.round(y / 10) * 10;
+      let dx = nx - o.x, dy = ny - o.y;
+      if (!e.shiftKey) {
+        const b = bounds(peers.flatMap(q => corners(q))), bw = b[2] - b[0], bd = b[3] - b[1];
+        const cx = (b[0] + b[2]) / 2 + dx, cy = (b[1] + b[3]) / 2 + dy;
+        const fakeD = { ...S.d, objects: S.d.objects.filter(q => !ids.has(q.id)) };
+        const sn = snap(fakeD, { id: -999, kind: 'combo', w: bw, d: bd, h: 2000, z: 0, x: cx, y: cy, rot: 0 }, cx, cy, { tol: Math.min(snapTol(), 90), free: false, wall: false });
+        dx = sn.x - (b[0] + b[2]) / 2; dy = sn.y - (b[1] + b[3]) / 2;
+      }
+      for (const q of peers) { q.x = Math.round((q.x + dx) * 100) / 100; q.y = Math.round((q.y + dy) * 100) / 100; }
+      S.live(); return;
+    }
+    const own = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall; Object.assign(o, pos(snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: own }))); S.live();
+  },
   stretch(o, side, size, e) {
     let v = e.shiftKey ? size : Math.round(size / 10) * 10;
     if (!e.shiftKey && (side === 'l' || side === 'r')) { const g = gaps(S.d, o)[side === 'r' ? 1 : 0]; if (g !== null && Math.abs(o.w + g - v) < snapTol() * 0.7) v = o.w + g; }
@@ -91,8 +113,8 @@ const S = {
 const pos = p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100, rot: p.rot });
 const snapTol = () => clamp(16 / plan.s, 40, 220);
 const newId = () => ++S.d.next_id;
-const specOf = o => o.spec || C.product.get(o.product?.id)?.product.spec || o.product?.spec;
-const byParts = o => isProduct(o) && (C.product.get(o.product.id)?.product || o.product).cost_mode === 'boctach';
+const specOf = o => o?.spec || (o?.product ? C.product.get(o.product.id)?.product.spec || o.product.spec : null);
+const byParts = o => isProduct(o) && !!o.product && (C.product.get(o.product.id)?.product || o.product).cost_mode === 'boctach';
 const sunkIn = o => { if (!byParts(o)) return 0; const s = specOf(o); return s?.shape === 'thung' && s.recess > 0 ? o.d - (C.thick[s.front || s.carcass] || 17) : 0; };
 setSink(sunkIn); setCut(o => specOf(o)?.plan === 'cheo');
 setArm(o => { if (!byParts(o)) return null; const s = specOf(o); return s?.shape === 'goc' ? Math.min(s.arm > 0 ? s.arm : Math.trunc(Math.min(o.w, o.d) * 2 / 3), o.w, o.d) : null; });
@@ -161,18 +183,26 @@ function joinUp(again) {
 let base = '', undo = [], redo = [], saveT, dirty = false, saving = null, stuck = false, rev = 0, libraryRev = 0, reloading = false, lastLibCheck = 0;
 function applyCatalog(D) {
   Object.assign(C, {
-    products: D.products, decors: D.decor, finishes: D.finishes, colorMeta: D.colorMeta || {}, floors: D.floors,
+    products: D.products, decors: D.decor, combos: D.combos || [], stylePresets: D.stylePresets || [],
+    finishes: D.finishes, colorMeta: D.colorMeta || {}, floors: D.floors,
     boards: D.boards, boardMeta: D.boardMeta || {}, grains: new Set(D.grains), edges: D.edges || [],
     hinges: D.hinges, slides: D.slides, handles: D.handles, legs: D.legs || [], sliders: D.sliders, tracks: D.tracks,
     extras: D.extras || [], bindings: D.bindings || {}, stoneProducts: D.stoneProducts || [], finishProducts: D.finishProducts || [],
     styles: D.styles, pulls: D.pulls, racks: D.racks, cuts: D.cuts, milled: D.milled, thick: D.thick,
     cornerHinge: D.cornerHinge, diagHinge: D.diagHinge, company: D.company,
     product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])),
+    combo: new Map((D.combos || []).map(c => [c.combo.id, c])), stylePreset: new Map((D.stylePresets || []).map(p => [p.id, p])),
     board: new Map(D.boards), hexes: new Map(D.finishes.map(f => [f[0], f])),
     hwMap: new Map([...D.hinges, ...D.slides, ...D.handles, ...(D.legs || []), ...(D.extras || []).map(e => [e[0], e[1]])]),
   });
   libraryRev = D.library_rev || 0;
   S.mats = new Materials(D.finishes, D.floors);
+}
+function renderCardThumb(t, c) {
+  if (c.combo) return t.makeCombo(c.preview);
+  const z = c.product ? [c.product.w, c.product.d, c.product.h] : c.item.size;
+  const wood = c.product ? (/bep|lavabo/.test(c.product.id) ? 'xanh-reu' : 'soi') : c.item.color;
+  return t.make(c.prims, { kind: c.product ? 'sp' : c.item.kind, w: z[0], d: z[1], h: z[2], color: wood, color2: 'trang', stone: c.product?.spec.top_rails, corner: c.product?.spec.shape === 'goc' });
 }
 async function reloadCatalog(quiet = false) {
   if (reloading || dirty || saving) return;
@@ -184,15 +214,10 @@ async function reloadCatalog(quiet = false) {
     if (!dirty) S.info = D.info;
     shapes.clear();
     if (v3) {
-      const missing = C.products.filter(c => !thumbs.has(cardKey(c)));
+      const missing = [...C.combos, ...C.products].filter(c => !thumbs.has(cardKey(c)));
       if (missing.length) {
         const t = new Thumbs(S.mats);
-        try {
-          for (const c of missing) {
-            const z = c.product, wood = /bep|lavabo/.test(z.id) ? 'xanh-reu' : 'soi';
-            thumbs.set(cardKey(c), t.make(c.prims, { kind: 'sp', w: z.w, d: z.d, h: z.h, color: wood, color2: 'trang', stone: z.spec.top_rails, corner: z.spec.shape === 'goc' }));
-          }
-        } finally { t.free(); }
+        try { for (const c of missing) { const u = renderCardThumb(t, c); if (u) thumbs.set(cardKey(c), u); } } finally { t.free(); }
       }
     }
     toolbar(); library(); panel(); paint();
@@ -279,9 +304,9 @@ function closeWalls() {
 }
 function setTool(t) { if (t && S.sel) S.pick(null); plan.tool = t; plan.mark = null; S.placing = null; if (t && (view === '3d' || view === 'md')) setView('2d'); if (t && innerWidth < 900) root.classList.remove('lib'); library(); hint(); paint(); }
 function hint(t = plan.tool) {
-  const text = S.placing ? 'Bấm vào chỗ muốn đặt. Esc để thôi.' : t?.kind === 'rect' ? 'Kéo chuột chéo từ góc này sang góc kia của phòng' : t?.kind === 'draw' ? (t.pts.length ? 'Bấm góc tiếp theo, hoặc gõ chiều dài rồi bấm về hướng muốn vẽ. Bấm lại điểm đầu để khép.' : 'Bấm góc đầu tiên của phòng') : t?.end ? 'Rê chuột để uốn cong rồi bấm, hoặc gõ bán kính và Enter.' : t?.kind === 'wall' ? (t.pts.length ? 'Bấm điểm cuối tường, hoặc gõ chiều dài rồi bấm về hướng muốn vẽ.' : 'Bấm điểm đầu của tường. Tường không cần khép kín.') : '';
+  const text = S.placing?.combo ? 'Bấm vào phòng để đặt cả bộ combo · Phím R xoay 90° · Shift tự do · Esc thôi.' : S.placing ? 'Bấm vào chỗ muốn đặt. Esc để thôi.' : t?.kind === 'rect' ? 'Kéo chuột chéo từ góc này sang góc kia của phòng' : t?.kind === 'draw' ? (t.pts.length ? 'Bấm góc tiếp theo, hoặc gõ chiều dài rồi bấm về hướng muốn vẽ. Bấm lại điểm đầu để khép.' : 'Bấm góc đầu tiên của phòng') : t?.end ? 'Rê chuột để uốn cong rồi bấm, hoặc gõ bán kính và Enter.' : t?.kind === 'wall' ? (t.pts.length ? 'Bấm điểm cuối tường, hoặc gõ chiều dài rồi bấm về hướng muốn vẽ.' : 'Bấm điểm đầu của tường. Tường không cần khép kín.') : '';
   const long = (t?.kind === 'draw' || t?.kind === 'wall') && t.pts.length ? h('input.num', { placeholder: t.end ? 'Bán kính' : 'Dài mm', inputMode: 'decimal', 'aria-label': t.end ? 'Bán kính tường cong' : 'Chiều dài đoạn đang vẽ', 'data-f': 'dai', onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); byLength(readMm(e.target.value)); } if (e.key === 'Escape') { e.target.blur(); if (!e.target.value) setTool(null); else e.target.value = ''; } } }) : null;
-  hintBar.replaceChildren(...(text ? [h('span', {}, text), long, t?.kind === 'wall' && !t.end && h('div.tk-seg', { role: 'group', 'aria-label': 'Kiểu tường' }, [['Thẳng', false], ['Cong', true]].map(([n, v]) => h('button' + (!!t.curve === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(!!t.curve === v), onclick: () => { t.curve = v; hint(); library(); } }, n))), t?.kind === 'wall' && t.ids.length > 0 && h('button', { onclick: () => setTool(null) }, 'Xong'), t?.kind === 'draw' && h('button', { onclick: finishDraw }, 'Khép phòng'), h('button', { onclick: () => { cancelPlacing(); setTool(null); } }, 'Thôi')].filter(Boolean) : [])); hintBar.hidden = !text;
+  hintBar.replaceChildren(...(text ? [h('span', {}, text), long, S.placing?.combo && h('button', { type: 'button', onclick: rotatePlacing }, 'Xoay 90° (R)'), t?.kind === 'wall' && !t.end && h('div.tk-seg', { role: 'group', 'aria-label': 'Kiểu tường' }, [['Thẳng', false], ['Cong', true]].map(([n, v]) => h('button' + (!!t.curve === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(!!t.curve === v), onclick: () => { t.curve = v; hint(); library(); } }, n))), t?.kind === 'wall' && t.ids.length > 0 && h('button', { onclick: () => setTool(null) }, 'Xong'), t?.kind === 'draw' && h('button', { onclick: finishDraw }, 'Khép phòng'), h('button', { onclick: () => { cancelPlacing(); setTool(null); } }, 'Thôi')].filter(Boolean) : [])); hintBar.hidden = !text;
 }
 /** Đặt điểm tiếp theo đúng chiều dài vừa gõ, theo hướng con trỏ. */
 function byLength(v) {
@@ -352,7 +377,7 @@ function clearTools(r, i) {
 function setGap(o, side, v) { const g = gaps(S.d, o)[side]; if (g === null) return; const k = (side ? 1 : -1) * (g - v), a = o.rot * Math.PI / 180; o.x += Math.cos(a) * k; o.y += Math.sin(a) * k; }
 function fillWall(o) { const [l, r] = gaps(S.d, o); if (l === null && r === null) { toast('Không có tường hay tủ hai bên để kéo tới'); return; } if (l) resize(o, 'l', o.w + l); if (r) resize(o, 'r', o.w + r); commit(); }
 const rotate = (o, a) => { o.rot = (o.rot + a + 360) % 360; const r = roomFor(S.d, o); if (r) for (const w of walls(r)) { if (w.arc) continue; const m = Math.min(...corners(o).map(p => (p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1])); if (m < 0 && m > -3000) { o.x -= w.n[0] * m; o.y -= w.n[1] * m; } } commit(); };
-function duplicate(o) { const c = copy(o); c.id = newId(); const a = o.rot * Math.PI / 180, [, r] = gaps(S.d, o), k = r === null || r >= o.w ? o.w : -o.w; c.x += Math.cos(a) * k; c.y += Math.sin(a) * k; S.d.objects.push(c); S.sel = { type: 'object', id: c.id }; commit(); }
+function duplicate(o) { const c = copy(o); c.id = newId(); c.group = ''; const a = o.rot * Math.PI / 180, [, r] = gaps(S.d, o), k = r === null || r >= o.w ? o.w : -o.w; c.x += Math.cos(a) * k; c.y += Math.sin(a) * k; S.d.objects.push(c); S.sel = { type: 'object', id: c.id }; commit(); }
 function duplicateRoom(r) {
   const c = copy(r), b = bounds(poly(r)), all = bounds(S.d.rooms.flatMap(poly)), dx = all[2] + Math.max(r.thick, ...(r.wt || [])) - b[0]; c.id = newId(); c.name = r.name + ' (2)'; c.openings.forEach(o => { o.id = newId(); }); c.pts = r.pts.map(p => [p[0] + dx, p[1]]);
   const g = cargo(S.d, r), doors = q => { q.openings.forEach(o => { o.id = newId(); }); return q; };
@@ -368,13 +393,197 @@ async function remove(s = S.sel) {
   else if (s.type === 'free') S.d.walls = S.d.walls.filter(w => w.id !== s.id);
   else if (s.type === 'room') { const r = S.d.rooms.find(q => q.id === s.id), inside = S.d.objects.filter(o => roomFor(S.d, o) === r); if (inside.length && !await hoi(`Xoá “${r.name}” cùng ${inside.length} đồ vật bên trong?`, { ok: 'Xoá' })) return; S.d.objects = S.d.objects.filter(o => !inside.includes(o)); S.d.rooms = S.d.rooms.filter(q => q !== r); }
   else return;
-  S.sel = null; commit(); toast('Đã xoá. Bấm Hoàn tác nếu xoá nhầm.', true);
+  S.sel = null; S.moveGroup = false; commit(); toast('Đã xoá. Bấm Hoàn tác nếu xoá nhầm.', true);
+}
+
+// ------------------------------------------------------------- Nhóm combo & Phong cách nhanh
+const isGlassBoard = bid => { const m = C.boardMeta?.[bid]; return m ? !!m.glass : /kính/i.test(C.board?.get(bid) || ''); };
+const styleable = o => isProduct(o) && byParts(o) && ['thung', 'goc', 'tamphang'].includes(specOf(o)?.shape);
+function applyStyleToObject(q, preset) {
+  if (!preset || !styleable(q)) return false;
+  const s = specOf(q), pid = q.product?.id || '';
+  if (s.shape === 'tamphang') {
+    if (isGlassBoard(s.front)) return false;
+    q.color = preset.color; return true;
+  }
+  const qs = (q.spec ||= copy(s));
+  const isUpper = q.z >= 1000, isTall = q.h >= 1800 && q.z < 500, isAccent = /dao-|ke-tv-lam|lavabo-lam/.test(pid);
+  if (preset.carcassBoard && C.board.has(preset.carcassBoard)) qs.carcass = preset.carcassBoard;
+  if (preset.carcassEdge && C.edges.some(e => e[0] === preset.carcassEdge)) qs.edge = preset.carcassEdge;
+  q.color2 = preset.color2;
+  if (!qs.front) {
+    q.color = isUpper ? preset.upperColor : preset.color;
+    return true;
+  }
+  const keepGlass = pid === 'tu-kinh' && isGlassBoard(qs.front);
+  const useGlass = preset.id === 'luxury' && (isUpper || isTall || /kinh/.test(pid));
+  let nextFront = isUpper ? preset.upperFrontBoard : preset.frontBoard;
+  let nextEdge = isUpper ? preset.upperFrontEdge : preset.frontEdge;
+  if (preset.id === 'luxury' && !useGlass) { nextFront = preset.carcassBoard; nextEdge = preset.carcassEdge; }
+  if (!keepGlass) {
+    if (nextFront && C.board.has(nextFront)) qs.front = nextFront;
+    if (nextEdge && C.edges.some(e => e[0] === nextEdge)) qs.front_edge = nextEdge;
+  }
+  q.color = isUpper ? preset.upperColor : preset.color;
+  const glassNow = isGlassBoard(qs.front);
+  qs.style = glassNow ? 'phang' : (isAccent ? preset.accentStyle : preset.style);
+  qs.pull = isUpper ? preset.upperPull : isTall ? preset.tallPull : preset.pull;
+  if (qs.cabins?.length) {
+    for (const c of qs.cabins) for (const z of [...(c.zones || []), ...(c.up || [])]) {
+      delete z.style; delete z.pull;
+      if (qs.style === 'may' && z.kind === 'keo') z.style = 'khung';
+      if (!keepGlass && z.front) z.front = '';
+      if (z.leaves) z.leaves = z.leaves.map(l => { const nl = { ...l }; delete nl.style; delete nl.pull; return nl; });
+      if (z.kind === 'canh' || z.kind === 'ho' || z.kind === 'nang') {
+        if (preset.led && (glassNow || isTall || isUpper)) z.led = true;
+        else if (!preset.led && !/kinh/.test(pid)) z.led = false;
+      }
+    }
+  }
+  if (qs.leaves) qs.leaves = qs.leaves.map(l => { const nl = { ...l }; delete nl.style; delete nl.pull; return nl; });
+  return true;
+}
+function applyStylePreset(targets, preset, quiet = false) {
+  if (!preset) return 0;
+  let n = 0;
+  for (const q of targets) if (applyStyleToObject(q, preset)) n++;
+  if (!n) return 0;
+  lastColor.color = preset.color; lastColor.color2 = preset.color2;
+  if (!quiet) { commit(); toast(`Đã áp phong cách “${preset.name}” cho ${n} tủ`, true); }
+  return n;
+}
+function rotateGroup(o, deg) {
+  const peers = S.groupPeers(o); if (peers.length < 2) { rotate(o, deg); return; }
+  const b = bounds(peers.flatMap(q => corners(q))), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  const a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
+  for (const q of peers) {
+    const dx = q.x - cx, dy = q.y - cy;
+    q.x = Math.round((cx + dx * cs - dy * sn) * 100) / 100;
+    q.y = Math.round((cy + dx * sn + dy * cs) * 100) / 100;
+    q.rot = (q.rot + deg + 360) % 360;
+  }
+  const r = roomFor(S.d, o);
+  if (r) for (const w of walls(r)) {
+    if (w.arc) continue;
+    const m = Math.min(...peers.flatMap(q => corners(q)).map(p => (p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1]));
+    if (m < 0 && m > -3000) for (const q of peers) { q.x = Math.round((q.x - w.n[0] * m) * 100) / 100; q.y = Math.round((q.y - w.n[1] * m) * 100) / 100; }
+  }
+  commit(peers.filter(isProduct).map(q => q.id));
+}
+function duplicateGroup(o) {
+  const peers = S.groupPeers(o); if (peers.length < 2) { duplicate(o); return; }
+  const gid = 'cb-' + (S.d.next_id + 1), clones = peers.map(q => ({ ...copy(q), id: newId(), group: gid, x: q.x + 250, y: q.y + 250 }));
+  S.d.objects.push(...clones);
+  const first = clones.find(isProduct) || clones[0];
+  S.sel = { type: 'object', id: first.id }; commit(clones.filter(isProduct).map(q => q.id));
+  toast(`Đã nhân bản bộ combo (${clones.length} món)`, true);
+}
+function detachFromGroup(o) {
+  if (!o?.group) return;
+  o.group = ''; S.moveGroup = false; commit();
+  toast('Đã tách tủ khỏi nhóm combo để chỉnh độc lập', true);
+}
+async function removeGroup(o) {
+  const peers = S.groupPeers(o); if (peers.length < 2) { remove(); return; }
+  if (!await hoi(`Xoá cả bộ combo gồm ${peers.length} món?`, { ok: 'Xoá cả bộ' })) return;
+  const ids = new Set(peers.map(q => q.id));
+  S.d.objects = S.d.objects.filter(q => !ids.has(q.id));
+  S.sel = null; S.moveGroup = false; commit();
+  toast(`Đã xoá bộ combo (${peers.length} món). Bấm Hoàn tác nếu xoá nhầm.`, true);
+}
+async function keepAsCombo(list, defaultName) {
+  const wood = list.filter(isProduct);
+  if (!wood.length) { toast('Cần ít nhất 1 tủ đồ gỗ để lưu thành Combo xưởng'); return; }
+  const name = (await hoi('Tên bộ combo lưu cho xưởng (dùng lại ở mọi công trình):', { ok: 'Lưu combo', value: defaultName || `${nameOf(wood[0])} (bộ)` }))?.trim();
+  if (!name) return;
+  const payload = {
+    id: '', group: 'Combo của xưởng', name, desc: `${wood.length} tủ gỗ · ${list.length} thành phần`, style: '', custom: true,
+    pieces: list.map(q => ({
+      kind: q.kind, product: isProduct(q) ? q.product.id : '', name: q.name || '',
+      dx: q.x, dy: q.y, z: q.z, rot: q.rot, w: q.w, d: q.d, h: q.h,
+      color: q.color || 'soi', color2: q.color2 || '', spec: q.spec ? copy(q.spec) : null, stone: !!q.stone,
+    })),
+  };
+  try {
+    const c = await (await api('/thiet-ke/combo', asJson('POST', payload))).json();
+    const i = C.combos.findIndex(x => x.combo.id === c.combo.id);
+    if (i < 0) C.combos.push(c); else C.combos[i] = c;
+    C.combo.set(c.combo.id, c);
+    if (v3) { const t = new Thumbs(S.mats); try { const u = renderCardThumb(t, c); if (u) thumbs.set(cardKey(c), u); } finally { t.free(); } }
+    library(); toast(`Đã lưu bộ “${name}” vào tab Combo bộ tủ`, true);
+  } catch (e) { toast(e.message); }
+}
+async function deleteCustomCombo(c) {
+  if (!await hoi(`Xoá bộ combo “${c.combo.name}” khỏi thư viện xưởng?`, { ok: 'Xoá' })) return;
+  try {
+    await api('/thiet-ke/combo/xoa', asJson('POST', { id: c.combo.id }));
+    C.combos = C.combos.filter(x => x.combo.id !== c.combo.id);
+    C.combo.delete(c.combo.id);
+    thumbs.delete(cardKey(c));
+    library(); toast(`Đã xoá bộ combo “${c.combo.name}”`, true);
+  } catch (e) { toast(e.message); }
 }
 
 // ------------------------------------------------------------- Đặt đồ từ thư viện
+let comboPreStyle = '';
 function makeObject(card) {
-  if (card.product) { const p = card.product; return { id: 0, kind: 'sp', name: '', x: 0, y: 0, z: p.elev, rot: 0, w: p.w, d: p.d, h: p.h, color: lastColor.color, color2: lastColor.color2, product: copy(p), spec: null, stone: p.cost_mode === 'boctach' && p.spec.top_rails, stone_id: '', skip: false }; }
-  const e = card.item; return { id: 0, kind: e.kind, name: '', x: 0, y: 0, z: e.z, rot: 0, w: e.size[0], d: e.size[1], h: e.size[2], color: e.color, color2: '', product: null, spec: null, stone: false, stone_id: '', skip: false };
+  if (card.product) { const p = card.product; return { id: 0, kind: 'sp', name: '', group: '', x: 0, y: 0, z: p.elev, rot: 0, w: p.w, d: p.d, h: p.h, color: lastColor.color, color2: lastColor.color2, product: copy(p), spec: null, stone: p.cost_mode === 'boctach' && p.spec.top_rails, stone_id: '', skip: false }; }
+  const e = card.item; return { id: 0, kind: e.kind, name: '', group: '', x: 0, y: 0, z: e.z, rot: 0, w: e.size[0], d: e.size[1], h: e.size[2], color: e.color, color2: '', product: null, spec: null, stone: false, stone_id: '', skip: false };
+}
+function makeComboObjects(card) {
+  const pre = comboPreStyle ? C.stylePreset.get(comboPreStyle) : null;
+  const items = [];
+  for (const pc of card.combo.pieces) {
+    let o = null;
+    if (pc.kind === 'sp') {
+      const pCard = C.product.get(pc.product); if (!pCard) continue;
+      o = makeObject(pCard);
+      Object.assign(o, { id: newId(), name: pc.name || '', w: pc.w, d: pc.d, h: pc.h, z: pc.z, color: pc.color || lastColor.color, color2: pc.color2 || lastColor.color2, stone: !!pc.stone });
+      if (pc.spec) o.spec = copy(pc.spec);
+      if (pre) applyStyleToObject(o, pre);
+    } else {
+      const dCard = C.decor.get(pc.kind); if (!dCard) continue;
+      o = makeObject(dCard);
+      Object.assign(o, { id: newId(), name: pc.name || '', w: pc.w, d: pc.d, h: pc.h, z: pc.z, color: pc.color || dCard.item.color });
+    }
+    shape(o);
+    items.push({ o, dx: pc.dx, dy: pc.dy, rot0: pc.rot || 0 });
+  }
+  const bw = Math.max(200, card.size?.[0] || 1200), bd = Math.max(200, card.size?.[1] || 600);
+  return { items, bw, bd, ids: new Set(items.map(it => it.o.id)) };
+}
+function placeComboAt(P, px, py, free) {
+  P.lastPos = [px, py, free];
+  const fakeD = { ...S.d, objects: S.d.objects.filter(q => !P.ids.has(q.id)) };
+  const box = { id: -999, kind: 'combo', w: P.bw, d: P.bd, h: 2000, z: 0, x: px, y: py, rot: P.rot };
+  const sn = snap(fakeD, box, px, py, { tol: snapTol(), free, wall: !P.manualRot });
+  const rot = P.manualRot ? P.rot : sn.rot;
+  P.rot = rot;
+  let sx = sn.x, sy = sn.y;
+  if (!free) {
+    const rc = roomAt(fakeD, px, py);
+    if (rc) {
+      const placed = { id: -999, kind: 'combo', w: P.bw, d: P.bd, h: 2000, z: 0, x: sx, y: sy, rot };
+      for (const w of walls(rc)) {
+        if (w.arc) continue;
+        const m = Math.min(...corners(placed).map(pt => (pt[0] - w.a[0]) * w.n[0] + (pt[1] - w.a[1]) * w.n[1]));
+        if (m < 0 && m > -Math.max(P.bw, P.bd)) { sx -= w.n[0] * m; sy -= w.n[1] * m; placed.x = sx; placed.y = sy; }
+      }
+    }
+  }
+  const a = rot * Math.PI / 180, cs = Math.cos(a), snA = Math.sin(a);
+  for (const it of P.combo) {
+    it.o.x = Math.round((sx + it.dx * cs - it.dy * snA) * 100) / 100;
+    it.o.y = Math.round((sy + it.dx * snA + it.dy * cs) * 100) / 100;
+    it.o.rot = (it.rot0 + rot + 360) % 360;
+  }
+  if (!P.on) { S.d.objects.push(...P.combo.map(it => it.o)); P.on = true; }
+}
+function rotatePlacing() {
+  const P = S.placing; if (!P?.combo) return;
+  P.manualRot = true; P.rot = (P.rot + 90) % 360;
+  if (P.lastPos) placeComboAt(P, P.lastPos[0], P.lastPos[1], P.lastPos[2]);
+  paint();
 }
 const lastColor = { color: 'soi', color2: 'trang' };
 /** Đặt lên mặt tủ / dưới gầm: chỉnh cao độ theo thứ đang có tại chỗ đó. */
@@ -391,21 +600,49 @@ function placeAt(e) {
     let best = null;
     for (const r of hosts(S.d)) for (const w of walls(r)) { if (w.arc) continue; const s = (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1], k = Math.abs((p[0] - w.a[0]) * w.n[0] + (p[1] - w.a[1]) * w.n[1]); if (s > 0 && s < w.len && k < 900 && (!best || k < best.k) && w.len >= 300) best = { r, w, s, k }; }
     unplace(); if (best) { const o = P.door; o.w = Math.min(P.width, Math.round(best.w.len)); o.wall = best.w.i; o.h = Math.min(o.h, best.r.h - o.sill); let at = Math.round((best.s - o.w / 2) / 10) * 10; const mid = (best.w.len - o.w) / 2; if (Math.abs(at - mid) < 80) at = mid; o.at = Math.round(clamp(at, 0, best.w.len - o.w)); best.r.openings.push(o); P.on = true; }
+  } else if (P.combo) {
+    placeComboAt(P, p[0], p[1], !!e.shiftKey);
   } else {
-    const o = P.o; Object.assign(o, pos(snap(S.d, o, p[0], p[1], { tol: snapTol(), wall: P.wall }))); restOn(o);
+    const o = P.o; Object.assign(o, pos(snap(S.d, o, p[0], p[1], { tol: snapTol(), free: !!e.shiftKey, wall: P.wall }))); restOn(o);
     if (!P.on) { S.d.objects.push(o); P.on = true; }
   }
   paint();
 }
-function unplace() { const P = S.placing; if (!P) return; S.d.objects = S.d.objects.filter(o => o !== P.o); if (P.door) for (const r of hosts(S.d)) r.openings = r.openings.filter(o => o !== P.door); P.on = false; }
-function cancelPlacing() { if (!S.placing) return; unplace(); S.placing = null; hint(); library(); paint(); }
-function drop() { const P = S.placing; S.placing = null; hint(); if (P.on) { S.sel = P.door ? { type: 'opening', id: P.door.id } : { type: 'object', id: P.o.id }; commit(); } library(); }
+function unplace() {
+  const P = S.placing; if (!P) return;
+  if (P.combo) S.d.objects = S.d.objects.filter(o => !P.ids.has(o.id));
+  else S.d.objects = S.d.objects.filter(o => o !== P.o);
+  if (P.door) for (const r of hosts(S.d)) r.openings = r.openings.filter(o => o !== P.door);
+  P.on = false;
+}
+function cancelPlacing() { if (!S.placing) return; unplace(); S.placing = null; hint(); drawPill(); library(); paint(); }
+function drop() {
+  const P = S.placing; S.placing = null; hint();
+  if (P.on) {
+    if (P.combo) {
+      const gid = P.combo.length > 1 ? 'cb-' + P.combo[0].o.id : '';
+      for (const it of P.combo) it.o.group = gid;
+      const first = P.combo.find(it => isProduct(it.o))?.o || P.combo[0].o;
+      S.sel = { type: 'object', id: first.id };
+      commit(P.combo.filter(it => isProduct(it.o)).map(it => it.o.id));
+      toast(`Đã đặt bộ “${P.card.combo.name}” (${P.combo.length} món). Bấm từng tủ để tuỳ chỉnh riêng hoặc chỉnh cả bộ.`, true);
+    } else {
+      S.sel = P.door ? { type: 'opening', id: P.door.id } : { type: 'object', id: P.o.id };
+      commit();
+    }
+  }
+  library();
+}
 function startPlacing(card) {
   if (!hosts(S.d).length) { toast('Hãy dựng phòng hoặc vẽ tường trước, rồi đặt đồ vào.'); return false; }
-  plan.tool = null; S.sel = null; if (view === 'md') setView(small() ? '2d' : 'both');
+  plan.tool = null; S.sel = null; S.moveGroup = false; if (view === 'md') setView(small() ? '2d' : 'both');
   if (card.door) { const k = DOORS[card.door]; S.placing = { card, width: k.w, door: { id: newId(), kind: card.door, wall: 0, at: 0, w: k.w, h: k.h, sill: k.sill, flip: false, out: false, leaves: 0, color: '' } }; }
-  else { const o = makeObject(card); o.id = newId(); S.placing = { card, o, wall: card.product ? true : card.item.wall }; shape(o); }
-  hint(); return true;
+  else if (card.combo) {
+    const made = makeComboObjects(card);
+    if (!made.items.length) { toast('Bộ combo này không còn mẫu tủ phù hợp trong Bảng giá.'); return false; }
+    S.placing = { card, combo: made.items, bw: made.bw, bd: made.bd, ids: made.ids, rot: 0, manualRot: false, on: false, lastPos: null };
+  } else { const o = makeObject(card); o.id = newId(); S.placing = { card, o, wall: card.product ? true : card.item.wall }; shape(o); }
+  drawPill(); hint(); return true;
 }
 /** Kéo thả từ thẻ; chạm nhẹ thì chuyển sang chế độ "bấm để đặt". */
 function dragCard(el, card) {
@@ -418,7 +655,7 @@ function dragCard(el, card) {
     addEventListener('pointermove', mv, { passive: false }); addEventListener('pointerup', up); addEventListener('pointercancel', no);
   });
   el.addEventListener('dragstart', e => e.preventDefault());
-  el.addEventListener('click', () => { if (S.placing) { cancelPlacing(); if (S.placing?.card === card) return; } if (startPlacing(card)) { if (small()) root.classList.remove('lib'); library(); } });
+  el.addEventListener('click', () => { const same = S.placing?.card === card; if (S.placing) cancelPlacing(); if (same) return; if (startPlacing(card)) { if (small()) root.classList.remove('lib'); library(); } });
 }
 
 // ------------------------------------------------------------- Khung trang
@@ -494,8 +731,21 @@ async function printSheet() {
 
 // ------------------------------------------------------------- Thư viện (trái)
 let thumbs = new Map();
-const cardKey = c => (c.door ? 'd:' + c.door : c.product ? 'p:' + c.product.id : 'k:' + c.item.kind);
+const cardKey = c => (c.door ? 'd:' + c.door : c.combo ? 'cb:' + c.combo.id : c.product ? 'p:' + c.product.id : 'k:' + c.item.kind);
+const swatch2 = sw => h('span.tk-sw2', { 'aria-hidden': 'true' }, h('i', { color: sw?.[0] || '#f5f4f0' }), h('i', { color: sw?.[1] || '#8a6240' }));
 function card(c) {
+  if (c.combo) {
+    const cb = c.combo, z = (c.size || []).slice(0, 2).filter(Boolean).map(fmt).join(' × ');
+    const pic = h('img', { alt: '', width: 176, height: 132, src: thumbs.get(cardKey(c)) || undefined });
+    const el = h('button.tk-card' + (S.placing?.card === c ? '.on' : ''), { type: 'button', title: `${cb.name}${cb.desc ? ` — ${cb.desc}` : ''}. Kéo hoặc bấm để đặt cả bộ, rồi sửa riêng từng tủ.` },
+      pic, h('b', {}, cb.name), h('small', {}, `${z} · ${c.count || cb.pieces.length} tủ`), c.price && h('small.tk-price', {}, c.price));
+    el.dataset.thumb = cardKey(c);
+    dragCard(el, c);
+    if (cb.custom) {
+      return h('div.tk-card-wrap', {}, el, h('button.tk-card-del', { type: 'button', title: 'Xoá combo này', 'aria-label': `Xoá combo ${cb.name}`, onpointerdown: e => e.stopPropagation(), onclick: e => { e.stopPropagation(); deleteCustomCombo(c); } }, '×'));
+    }
+    return el;
+  }
   const name = c.door ? DOORS[c.door].name : c.product ? c.product.name : c.item.name, z = c.door ? [DOORS[c.door].w, DOORS[c.door].h] : c.product ? [c.product.w, c.product.d, c.product.h] : c.item.size;
   const pic = c.door ? h('span.tk-ic', {}, icon(c.door)) : h('img', { alt: '', width: 176, height: 132, src: thumbs.get(cardKey(c)) || undefined, 'data-k': undefined });
   const el = h('button.tk-card' + (S.placing?.card === c ? '.on' : ''), { type: 'button', title: `Kéo “${name}” vào phòng` }, pic, h('b', {}, name), h('small', {}, z.map(fmt).join(' × ')), c.product && h('small.tk-price', {}, c.price));
@@ -504,19 +754,35 @@ function card(c) {
 }
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
 const doorCards = Object.keys(DOORS).map(door => ({ door }));
+function comboTabBody() {
+  const presets = C.stylePresets || [];
+  const bar = presets.length > 0 && h('div.tk-prestyle', {},
+    h('span', {}, 'Phong cách khi kéo đặt combo:'),
+    h('div.tk-style-pills', { role: 'group', 'aria-label': 'Phong cách mặc định khi đặt combo' },
+      h('button.tk-style-pill' + (!comboPreStyle ? '.on' : ''), { type: 'button', 'aria-pressed': String(!comboPreStyle), onclick: () => { comboPreStyle = ''; library(); } }, 'Mặc định mẫu'),
+      presets.map(p => h('button.tk-style-pill' + (comboPreStyle === p.id ? '.on' : ''), { type: 'button', title: p.sub, 'aria-pressed': String(comboPreStyle === p.id), onclick: () => { comboPreStyle = comboPreStyle === p.id ? '' : p.id; library(); } }, swatch2(p.swatches), p.name.split('·')[0].trim()))
+    )
+  );
+  const custom = (C.combos || []).filter(c => c.combo.custom), built = (C.combos || []).filter(c => !c.combo.custom);
+  const m = new Map();
+  for (const c of [...custom, ...built]) { const k = c.combo.group; if (!m.has(k)) m.set(k, []); m.get(k).push(c); }
+  const groups = [...m].flatMap(([k, l]) => [h('h4', {}, k), h('div.tk-cards', {}, l.map(card))]);
+  return [bar, h('p.mute', {}, 'Kéo hoặc bấm để đặt cả bộ, bấm R để xoay 90°. Đặt xong vẫn bấm sửa từng tủ độc lập.'), ...groups].filter(Boolean);
+}
 function library() {
   const keepY = libBox.querySelector('.tk-list')?.scrollTop || 0, t = plan.tool;
-  const tabs = [['phong', 'Phòng & cửa', 'home'], ['go', 'Tủ, đồ gỗ', 'front'], ['khac', 'Đồ trang trí', 'decor']];
+  const tabs = [['phong', 'Phòng & cửa', 'home'], ['combo', 'Combo bộ tủ', 'box'], ['go', 'Tủ, đồ gỗ', 'front'], ['khac', 'Đồ trang trí', 'decor']];
   const groups = (list, g) => { const m = new Map(); for (const c of list) { const k = g(c); if (!m.has(k)) m.set(k, []); m.get(k).push(c); } return [...m].flatMap(([k, l]) => [h('h4', {}, k), h('div.tk-cards', {}, l.map(card))]); };
   let body;
-  const q = fold(find.trim()), hit = c => fold(c.product ? c.product.name + ' ' + c.product.group : c.item.name + ' ' + c.item.group).includes(q);
-  if (q) { const l = [...C.products, ...C.decors].filter(hit); body = l.length ? groups(l, c => (c.product ? 'Tủ, đồ gỗ' : 'Đồ trang trí')) : [h('p.mute', {}, 'Không có mẫu nào khớp.')]; }
+  const q = fold(find.trim()), hit = c => fold(c.combo ? `${c.combo.name} ${c.combo.group} ${c.combo.desc}` : c.product ? c.product.name + ' ' + c.product.group : c.item.name + ' ' + c.item.group).includes(q);
+  if (q) { const l = [...(C.combos || []), ...C.products, ...C.decors].filter(hit); body = l.length ? groups(l, c => (c.combo ? 'Combo bộ tủ' : c.product ? 'Tủ, đồ gỗ' : 'Đồ trang trí')) : [h('p.mute', {}, 'Không có mẫu nào khớp.')]; }
   else if (tab === 'phong') body = t?.kind === 'survey' ? survey() : roomTools();
+  else if (tab === 'combo') body = comboTabBody();
   else if (tab === 'go') body = [...groups(C.products, c => c.product.group)];
   else body = groups(C.decors, c => c.item.group);
   const shown = root.classList.contains('lib');
-  libBox.replaceChildren(h('div.tk-tabs', { role: 'tablist', 'aria-orientation': 'vertical' }, tabs.map(([k, n, ic]) => h('button' + (shown && tab === k && !q ? '.on' : ''), { role: 'tab', 'aria-selected': String(shown && tab === k), onclick: () => { if (shown && tab === k && !q && !small()) { toggle('lib', false); return; } tab = k; find = ''; if (t?.kind === 'survey' && k !== 'phong') plan.tool = null; if (!shown) toggle('lib', true); else library(); libBox.querySelector('.tk-list').scrollTop = 0; } }, icon(ic), h('span', {}, n)))),
-    h('div.tk-side', {}, h('input.tk-find', { type: 'search', placeholder: 'Tìm mẫu…', 'aria-label': 'Tìm mẫu', value: find, oninput: e => { find = e.target.value; const at = e.target.selectionStart; library(); const f = libBox.querySelector('.tk-find'); f.focus(); f.setSelectionRange(at, at); } }),
+  libBox.replaceChildren(h('div.tk-tabs', { role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': 'Danh mục thư viện' }, tabs.map(([k, n, ic]) => h('button' + (shown && tab === k && !q ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(shown && tab === k && !q), onclick: () => { if (shown && tab === k && !q && !small()) { toggle('lib', false); return; } tab = k; find = ''; if (t?.kind === 'survey' && k !== 'phong') plan.tool = null; if (!shown) toggle('lib', true); else library(); libBox.querySelector('.tk-list').scrollTop = 0; } }, icon(ic), h('span', {}, n)))),
+    h('div.tk-side', {}, h('input.tk-find', { type: 'search', placeholder: 'Tìm mẫu, combo…', 'aria-label': 'Tìm mẫu', value: find, oninput: e => { find = e.target.value; const at = e.target.selectionStart; library(); const f = libBox.querySelector('.tk-find'); f.focus(); f.setSelectionRange(at, at); } }),
     h('div.tk-list', {}, body)));
   libBox.querySelector('.tk-list').scrollTop = keepY;
 }
@@ -602,14 +868,51 @@ const count = (label, v, max, set, zero) => h('div.tk-count', {}, h('span', {}, 
 
 const sizes = (o, p) => h('div.tk-3', {}, mm('Dài', o.w, v => { const [l, q] = gaps(S.d, o); resize(o, l !== null && l < 5 ? 'r' : q !== null && q < 5 ? 'l' : 'r', v); }, { k: 'w' }), mm('Sâu', o.d, v => resize(o, 'f', v), { min: p ? 0 : 1 }), mm('Cao', o.h, v => { o.h = v; }));
 const nameField = (o, p) => h('label.f', {}, h('span', {}, 'Tên hiển thị'), h('input', { value: o.name, placeholder: p ? p.name : C.decor.get(o.kind)?.item.name, 'data-f': 'name', onchange: e => { o.name = e.target.value; commit(); } }));
+let styleScope = 'combo';
+function comboGroupBox(o) {
+  const peers = S.groupPeers(o);
+  if (peers.length < 2) return null;
+  const r = roomFor(S.d, o);
+  return h('div.tk-combo-box', {},
+    h('div.tk-combo-head', {}, h('b', {}, 'Nhóm bộ combo'), h('span.tk-combo-badge', {}, `${peers.length} món`)),
+    h('small', {}, 'Đang chỉnh riêng tủ này. Bật “Dời cả bộ” (hoặc giữ Alt khi kéo) để di chuyển đồng bộ.'),
+    h('div.tk-row', {},
+      h('button' + (S.moveGroup ? '.on' : ''), { type: 'button', 'aria-pressed': String(S.moveGroup), title: 'Kéo hoặc bấm phím mũi tên để dời cả bộ combo cùng lúc', onclick: () => { S.moveGroup = !S.moveGroup; panel(); toast(S.moveGroup ? 'Đang bật Dời cả bộ: kéo tủ này sẽ dời cả bộ combo' : 'Đã tắt Dời cả bộ: kéo tủ này sẽ dời riêng tủ này', true); } }, 'Dời cả bộ'),
+      h('button', { type: 'button', onclick: () => rotateGroup(o, 90) }, 'Xoay cả bộ'),
+      h('button', { type: 'button', onclick: () => duplicateGroup(o) }, 'Nhân bản bộ'),
+      h('button', { type: 'button', onclick: () => detachFromGroup(o) }, 'Tách tủ này'),
+      h('button', { type: 'button', onclick: () => keepAsCombo(peers, r ? `Combo ${r.name}` : undefined) }, 'Lưu combo xưởng'),
+      h('button.danger', { type: 'button', onclick: () => removeGroup(o) }, 'Xoá cả bộ')
+    )
+  );
+}
+function stylePresetBox(o) {
+  if (!styleable(o) || !C.stylePresets?.length) return null;
+  const peers = S.groupPeers(o), inCombo = peers.filter(styleable).length > 1;
+  const r = roomFor(S.d, o), inRoom = r ? S.d.objects.filter(q => styleable(q) && roomFor(S.d, q) === r) : [];
+  const opts = [['one', 'Tủ này']];
+  if (inCombo) opts.push(['combo', `Cả combo (${peers.filter(styleable).length})`]);
+  if (inRoom.length > 1 && (!inCombo || inRoom.length !== peers.filter(styleable).length)) opts.push(['room', `Cả phòng (${inRoom.length})`]);
+  const curScope = opts.some(x => x[0] === styleScope) ? styleScope : (inCombo ? 'combo' : 'one');
+  styleScope = curScope;
+  const targets = () => (curScope === 'combo' ? peers : curScope === 'room' ? inRoom : [o]);
+  return h('div.tk-style-box', {},
+    h('div.tk-head', {}, h('h4', {}, 'Đổi phong cách nhanh'), opts.length > 1 && h('div.tk-seg', { role: 'group', 'aria-label': 'Phạm vi đổi phong cách' }, opts.map(([v, t]) => h('button' + (curScope === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(curScope === v), onclick: () => { styleScope = v; panel(); } }, t)))),
+    h('div.tk-style-grid', { role: 'group', 'aria-label': '6 phong cách nội thất' }, C.stylePresets.map(p =>
+      h('button.tk-style-btn', { type: 'button', title: p.sub, onclick: () => applyStylePreset(targets(), p) }, swatch2(p.swatches), h('span', {}, p.name.split('·')[0].trim()))
+    ))
+  );
+}
 function objectPanel(o) {
   const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), r = roomFor(S.d, o);
   const warns = (S.info?.warnings || []).filter(w => w.ids.includes(o.id)).map(w => w.text).concat(row?.notes || []);
   return [head(nameOf(o), r?.name), S.sizable(o) && h('button.tk-dung', { onclick: () => toDetail(o) }, icon('dung'), 'Xem mặt đứng chi tiết'),
     warns.map(w => h('p.tk-warn', {}, w)),
+    comboGroupBox(o),
     h('div.tk-row', {}, h('button', { onclick: () => rotate(o, 90) }, 'Xoay 90°'), h('button', { onclick: () => duplicate(o) }, 'Nhân bản'), p && h('button', { onclick: () => fillWall(o), title: 'Kéo dài tới tường hoặc tủ hai bên' }, 'Kéo kín tường'), v3 && h('button', { onclick: () => { if (flat()) setView('both'); v3.faceObject(o); } }, 'Nhìn gần'), h('button.danger', { onclick: () => remove() }, 'Xoá')),
     S.sizable(o) && sizes(o, p),
     h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
+    stylePresetBox(o),
     p ? [cabinet(o) && cabinPanel(o), cornerPanel(o), productPanel(o, p, row)] : !POINTS.has(o.kind) && swatches('Màu', C.finishes, o.color, v => { o.color = v; }),
     nameField(o, p)];
 }
@@ -962,9 +1265,9 @@ function finishes(r, i) {
     r.finish.paint && pick('paint', 'Vật tư sơn tường', ['m2', 'm2san']));
 }
 function roomPanel(r, wall) {
-  const i = S.info?.rooms[r.id], w = walls(r);
+  const i = S.info?.rooms[r.id], w = walls(r), inside = S.d.objects.filter(o => roomFor(S.d, o) === r), woodCount = inside.filter(isProduct).length;
   return [head(r.name || 'Phòng', i && `${i.area} m² sàn · ${i.wall} m² tường`),
-    h('div.tk-row', {}, h('button', { onclick: () => duplicateRoom(r) }, 'Nhân bản'), v3 && h('button', { onclick: () => { if (flat()) setView('both'); v3.fit(bounds(poly(r))); } }, 'Nhìn gần'), h('button.danger', { onclick: () => remove({ type: 'room', id: r.id }) }, 'Xoá phòng')),
+    h('div.tk-row', {}, h('button', { onclick: () => duplicateRoom(r) }, 'Nhân bản'), woodCount > 0 && h('button', { onclick: () => keepAsCombo(inside, `Combo ${r.name || 'phòng'}`) }, 'Lưu thành Combo xưởng'), v3 && h('button', { onclick: () => { if (flat()) setView('both'); v3.fit(bounds(poly(r))); } }, 'Nhìn gần'), h('button.danger', { onclick: () => remove({ type: 'room', id: r.id }) }, 'Xoá phòng')),
     h('label.f', {}, h('span', {}, 'Tên phòng'), h('input', { value: r.name, 'data-f': 'rname', onchange: e => { r.name = e.target.value; commit(); } })),
     wall !== undefined && h('div.tk-wall', {}, h('h4', {}, `Tường ${wall + 1} đang chọn`), thickTools(r, wall, w[wall].thick, 'Dày tường này'), clearTools(r, wall), arcTools(r, wall)),
     mm('Cao trần', r.h, v => { r.h = v; }, { min: 1000, max: 12000 }), thickTools(r, null, r.wt?.some(Boolean) ? null : r.thick, 'Dày mọi tường của phòng'),
@@ -1058,12 +1361,24 @@ function doorMenu(r, o) {
 }
 const colorVal = code => { const f = C.finishes.find(q => q[0] === code), pic = f?.[3] && chip(f), d = f && dot(f[2]); if (pic) d.style.backgroundImage = `url(${pic})`; return f ? h('span.mi-val', {}, h('small', {}, f[1]), d) : ''; };
 function objectMenu(o) {
-  const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), L = cabinet(o) && layOf(o)?.lay, sel = L && S.bayOf(o), P = p && parts(o, p), corner = p && cornerPart(o), near = L && merging(o), list = sameKind(o);
+  const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), L = cabinet(o) && layOf(o)?.lay, sel = L && S.bayOf(o), P = p && parts(o, p), corner = p && cornerPart(o), near = L && merging(o), list = sameKind(o), peers = S.groupPeers(o), inCombo = peers.length > 1;
   if (sel) fixBay(L, sel);
   const place = () => block(h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })), nameField(o, p));
-  return [menu.head(nameOf(o), [S.sizable(o) && sizeText(o), row && !o.skip && row.amount + ' đ'].filter(Boolean).join(' · ')), warnBox(warnsOf(o.id).concat(row?.notes || [])),
+  return [menu.head(nameOf(o), [S.sizable(o) && sizeText(o), inCombo && `Bộ ${peers.length} món`, row && !o.skip && row.amount + ' đ'].filter(Boolean).join(' · ')), warnBox(warnsOf(o.id).concat(row?.notes || [])),
     quick(['turn', 'Xoay 90°', () => rotate(o, 90), { key: 'R', stay: true, short: 'Xoay' }], ['copy', 'Nhân bản', () => duplicate(o), { key: 'Ctrl D' }], p && ['wide', 'Kéo kín tường', () => fillWall(o), { stay: true, short: 'Kín tường' }], v3 && ['eye', 'Nhìn gần', () => faceTo(() => v3.faceObject(o))], ['trash', 'Xoá', () => remove(), { danger: true, key: 'Delete' }]),
-    S.sizable(o) && block(sizes(o, p)), menu.sep(), craft.items(o),
+    S.sizable(o) && block(sizes(o, p)), menu.sep(),
+    inCombo && [menu.sub('combo', icon('box'), 'Nhóm bộ combo', `${peers.length} món`, () => [
+      menu.item(null, 'Dời cả bộ cùng lúc', () => { S.moveGroup = !S.moveGroup; panel(); menu.refresh(); }, { on: S.moveGroup }),
+      menu.item(icon('turn'), 'Xoay cả bộ 90°', () => rotateGroup(o, 90), { stay: true }),
+      menu.item(icon('copy'), 'Nhân bản cả bộ', () => duplicateGroup(o)),
+      menu.item(icon('swap'), 'Tách tủ này khỏi bộ', () => detachFromGroup(o)),
+      menu.item(icon('save'), 'Lưu thành Combo xưởng', () => keepAsCombo(peers)),
+      menu.sep(),
+      C.stylePresets?.length > 0 && block(h('h5', {}, 'Đổi phong cách cả bộ'), h('div.tk-style-grid', {}, C.stylePresets.map(pr => h('button.tk-style-btn', { type: 'button', title: pr.sub, onclick: () => applyStylePreset(peers, pr) }, swatch2(pr.swatches), h('span', {}, pr.name.split('·')[0].trim()))))),
+      menu.sep(),
+      menu.item(icon('trash'), 'Xoá cả bộ combo', () => removeGroup(o), { danger: true }),
+    ], { wide: true }), menu.sep()],
+    craft.items(o),
     sel && L.bays.length > 0 && menu.sub('khoang', icon('front'), `Khoang ${sel.i + 1}`, `trên ${L.bays.length} khoang`, () => block(bayTools(o, L, sel, editBays(o))), { wide: true, bare: true }),
     S.sizable(o) && menu.item(icon('dung'), p ? 'Mặt đứng, mặt cắt chi tiết' : 'Mặt đứng chi tiết', () => toDetail(o)),
     byParts(o) && !o.skip && menu.item(icon('print'), 'Bản vẽ sản xuất, lỗ khoan', () => goTo(`/thiet-ke/${id}/ban-ve?vat=${o.id}`)),
@@ -1157,7 +1472,7 @@ function drawPill() {
   pill.hidden = !t; if (!t) return;
   if (view === 'md' && o) { pill.hidden = true; return; }
   const toFace = view !== 'md' && (o ? S.sizable(o) && (() => toDetail(o)) : (s.type === 'wall' || s.type === 'free') && (() => toWall((s.type === 'free' ? S.d.walls : S.d.rooms).find(q => q.id === s.id), s.wall || 0)));
-  pill.replaceChildren(h('span', {}, h('b', {}, t), h('small', {}, n)), toFace && h('button', { type: 'button', onclick: toFace }, 'Mặt đứng'), h('button', { type: 'button', onclick: e => menuForSel(e.currentTarget), 'aria-haspopup': 'menu' }, 'Tuỳ chỉnh'), btn('side', 'Mở bảng thông số', () => toggle('pan', true)));
+  pill.replaceChildren(...[h('span', {}, h('b', {}, t), h('small', {}, n)), toFace && h('button', { type: 'button', onclick: toFace }, 'Mặt đứng'), h('button', { type: 'button', onclick: e => menuForSel(e.currentTarget), 'aria-haspopup': 'menu' }, 'Tuỳ chỉnh'), btn('side', 'Mở bảng thông số', () => toggle('pan', true))].filter(Boolean));
 }
 
 // ------------------------------------------------------------- Phím tắt
@@ -1176,8 +1491,14 @@ addEventListener('keydown', e => {
   else if (cmd) { /* phím tắt của trình duyệt */ }
   else if (v3?.walk && arrow) { e.preventDefault(); if (arrow[0]) { v3.walk.yaw -= arrow[0] * 0.12; v3.look(); } else v3.step(-arrow[1] * 0.2, 0); }
   else if (e.key === 'Delete' || e.key === 'Backspace') { if (S.sel && S.sel.type !== 'wall') { e.preventDefault(); remove(); } }
+  else if (k === 'r' && S.placing?.combo) { e.preventDefault(); rotatePlacing(); }
   else if (k === 'r' && o) rotate(o, 90);
-  else if (arrow && o) { e.preventDefault(); const n = e.shiftKey ? 100 : e.altKey ? 1 : 10; o.x += arrow[0] * n; o.y += arrow[1] * n; commit(); }
+  else if (arrow && o) {
+    e.preventDefault(); const n = e.shiftKey ? 100 : e.altKey ? 1 : 10;
+    const targets = S.moveGroup && o.group ? S.groupPeers(o) : [o];
+    for (const q of targets) { q.x += arrow[0] * n; q.y += arrow[1] * n; }
+    commit();
+  }
   else if (arrow && (S.sel?.type === 'free' || S.sel?.type === 'wall')) {
     // Nhích tường đang chọn theo phương vuông góc với nó; tường rời đi được cả dọc.
     const s = S.sel, r = s.type === 'free' ? S.d.walls.find(w => w.id === s.id) : S.d.rooms.find(q => q.id === s.id), i = s.wall || 0, w = walls(r)[i], n = e.shiftKey ? 100 : e.altKey ? 1 : 10, k = arrow[0] * w.n[0] + arrow[1] * w.n[1]; e.preventDefault();
@@ -1218,12 +1539,12 @@ addEventListener('keydown', e => {
   toolbar(); library(); renderPanel(); plan.size(); if (view === 'md') md.follow(); if (v3) { v3.size(); v3.sync(); v3.fit(); }
   root.dataset.ready = '1';
   if (v3) {
-    const t = new Thumbs(S.mats), todo = [...C.products, ...C.decors];
+    const t = new Thumbs(S.mats), todo = [...(C.combos || []), ...C.products, ...C.decors];
     const next = () => {
       const end = performance.now() + 14;
       while (todo.length && performance.now() < end) {
-        const c = todo.shift(), z = c.product ? [c.product.w, c.product.d, c.product.h] : c.item.size, wood = c.product ? (/bep|lavabo/.test(c.product.id) ? 'xanh-reu' : 'soi') : c.item.color;
-        try { const u = t.make(c.prims, { kind: c.product ? 'sp' : c.item.kind, w: z[0], d: z[1], h: z[2], color: wood, color2: 'trang', stone: c.product?.spec.top_rails, corner: c.product?.spec.shape === 'goc' }); thumbs.set(cardKey(c), u); const im = libBox.querySelector(`[data-thumb="${CSS.escape(cardKey(c))}"] img`); if (im) im.src = u; } catch (e) { console.warn(cardKey(c), e); }
+        const c = todo.shift();
+        try { const u = renderCardThumb(t, c); if (u) { thumbs.set(cardKey(c), u); const im = libBox.querySelector(`[data-thumb="${CSS.escape(cardKey(c))}"] img`); if (im) im.src = u; } } catch (e) { console.warn(cardKey(c), e); }
       }
       if (todo.length) setTimeout(next, 8); else { t.free(); root.dataset.thumbs = '1'; }
     };

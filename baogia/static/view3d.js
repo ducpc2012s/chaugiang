@@ -511,6 +511,7 @@ export class View3D {
     const o = this.st.picked();
     for (const w of this.st.badIds()) { const q = this.st.d.objects.find(x => x.id === w); if (q && q !== o) this.outline(q, '#d0402b'); }
     if (!o) return;
+    if (o.group) for (const peer of this.st.groupPeers?.(o) || []) if (peer !== o) this.outline(peer, '#9c7858');
     this.outline(o, '#c4622d');
     const q = this.st.part3?.(o);
     if (q) {
@@ -629,6 +630,31 @@ export class Thumbs {
     frame(this.cam, c, new Vector3(o.corner ? 0.9 : -0.55, o.corner ? 0.7 : 0.42, 1).normalize(), pts, 0.94);
     this.r.render(this.scene, this.cam); const url = this.r.domElement.toDataURL('image/png');
     this.scene.remove(g); dispose(g); return url;
+  }
+  makeCombo(preview) {
+    if (!preview?.length) return '';
+    const root = new Group();
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity, angled = false;
+    for (const pc of preview) {
+      if (!pc.prims?.length) continue;
+      const g = build(pc.prims, pc, this.mats, false);
+      g.position.set(pc.dx * M, pc.z * M, pc.dy * M);
+      g.rotation.y = -rad(pc.rot || 0);
+      root.add(g);
+      const r = rad(pc.rot || 0), sn = Math.abs(Math.sin(r)), cs = Math.abs(Math.cos(r));
+      const hw = (pc.w * cs + depth(pc) * sn) / 2 * M, hd = (pc.w * sn + depth(pc) * cs) / 2 * M;
+      x0 = Math.min(x0, pc.dx * M - hw); x1 = Math.max(x1, pc.dx * M + hw);
+      z0 = Math.min(z0, pc.dy * M - hd); z1 = Math.max(z1, pc.dy * M + hd);
+      y0 = Math.min(y0, pc.z * M); y1 = Math.max(y1, top(pc) * M);
+      if (Math.abs(pc.rot || 0) > 10 || Math.abs(pc.dy || 0) > 350) angled = true;
+    }
+    if (!root.children.length) return '';
+    this.scene.add(root);
+    const c = new Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), pts = [];
+    for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) pts.push(new Vector3(x, y, z));
+    frame(this.cam, c, new Vector3(angled ? 0.62 : -0.48, angled ? 0.58 : 0.44, 1).normalize(), pts, 0.92);
+    this.r.render(this.scene, this.cam); const url = this.r.domElement.toDataURL('image/png');
+    this.scene.remove(root); dispose(root); return url;
   }
   free() { this.r.dispose(); this.r.forceContextLoss(); }
 }

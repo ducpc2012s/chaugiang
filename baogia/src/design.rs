@@ -189,6 +189,9 @@ pub struct Object {
     pub trim: i64,
     /// Không tự ghép góc với tủ khác.
     pub solo: bool,
+    /// Mã nhóm combo nhẹ (rỗng = tủ lẻ). Mọi tủ cùng nhóm vẫn chỉnh độc lập, đồng thời hỗ trợ thao tác cả bộ.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 pub const PRODUCT: &str = "sp";

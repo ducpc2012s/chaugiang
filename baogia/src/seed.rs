@@ -279,6 +279,47 @@ pub fn library() -> Library {
     add("tu-giay-lasach", khach, "Tủ giày cánh lá sách", SON, Unit::M2, 0, dec!(1), (1200, 350, 1200), Some(&paint(&shoe, K::Louver, P::Knob)));
     add("vach-lam", khach, "Vách ốp lam sóng", "MDF 18mm phay lam sóng, sơn bệt 2K. Chưa gồm khung xương", Unit::M2, 0, dec!(1), (3000, 0, 2700), Some(&Spec { style: K::Flutes, front: "son18".into(), ..flat.clone() }));
     add("tab-soi", ngu, "Tab đầu giường soi rãnh", SON, Unit::Cai, 0, z, (450, 400, 450), Some(&paint(&chest(2), K::Lines, P::Bay)));
+    // Mẫu mở rộng bản 8: đầy đủ 6 phong cách tủ bếp, tủ quần áo cánh kính/âm tường, đảo phụ kiện, tủ giày kèm ghế & khoang cầu thang.
+    const KINH_LED: &str = "Thùng MDF chống ẩm 17mm phủ Melamine; cánh kính cường lực khung nhôm kèm đèn LED thanh; hậu MDF 9mm";
+    let rattan_bep = |s: &Spec| Spec { front: "son18".into(), style: K::Rattan, pull: P::Knob, ..s.clone() };
+    add("bep-duoi-may", bep, "Tủ bếp dưới mây đan (Indochine)", SON, Unit::Md, 0, dec!(1), (3000, 600, 810), Some(&Spec { drawer_modules: 0, ..rattan_bep(&lower) }));
+    add("bep-tren-may", bep, "Tủ bếp trên mây đan (Indochine)", SON, Unit::Md, 0, dec!(1), (3000, 350, 800), Some(&rattan_bep(&upper)));
+    add("bep-tren-kinh", bep, "Tủ bếp trên cánh kính LED", KINH_LED, Unit::Md, 0, dec!(1), (2400, 350, 800), Some(&Spec {
+        front: "kinh".into(), front_edge: "pvc1".into(),
+        cabins: vec![
+            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+        ],
+        ..upper.clone()
+    }));
+    add("dao-bep-lam", bep, "Đảo bếp lam sóng (Japandi)", SON, Unit::Cai, 0, z, (1800, 800, 810), Some(&Spec { end_panels: 2, ..paint(&lower, K::Flutes, P::Push) }));
+    add("tu-ao-kinh", ngu, "Tủ quần áo cánh kính LED", KINH_LED, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec {
+        front: "kinh".into(), front_edge: "pvc1".into(), pull: P::Lip, inner_drawers: 0,
+        cabins: vec![
+            Cabin { zones: vec![Zone { rod: true, shelves: 1, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+            Cabin { zones: vec![Zone { shelves: 4, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }, Zone { front: "mdf17v".into(), ..z0(Drawer, 560, 3) }], ..Cabin::default() },
+            Cabin { zones: vec![Zone { rod: true, shelves: 1, inner: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+        ],
+        ..wardrobe.clone()
+    }));
+    add("tu-ao-am", ngu, "Tủ quần áo âm tường", MEL, Unit::M2, 0, dec!(1), (2200, 600, 2400), Some(&sunk(&Spec { pull: P::Cup, ..wardrobe.clone() })));
+    add("dao-ao", ngu, "Đảo phụ kiện phòng thay đồ", MEL, Unit::Cai, 0, z, (1400, 700, 850), Some(&Spec {
+        end_panels: 2, plinth: 80, drawer_modules: 2, drawers_per_module: 4, modules: 2, pull: P::Slope, ..base.clone()
+    }));
+    add("tu-giay-ghe", khach, "Tủ giày kịch trần kèm ghế ngồi", MEL, Unit::M2, 0, dec!(1), (2000, 400, 2600), Some(&Spec {
+        plinth: 80, pull: P::Slope,
+        cabins: vec![
+            Cabin { zones: vec![Zone { shelves: 5, ..z0(Door, 0, 0) }], ..Cabin::default() },
+            Cabin { zones: vec![Zone { shelves: 1, ..z0(Door, 450, 0) }, Zone { led: true, ..z0(Open, 0, 0) }, z0(Drawer, 420, 2)], ..Cabin::default() },
+            Cabin { zones: vec![Zone { shelves: 2, ..z0(Door, 0, 0) }, Zone { led: true, ..z0(Open, 360, 0) }, Zone { shelves: 4, ..z0(Door, 960, 0) }], ..Cabin::default() },
+        ],
+        ..base.clone()
+    }));
+    add("tu-lavabo-lam", "Vệ sinh", "Tủ lavabo treo lam sóng", SON, Unit::Cai, 0, z, (1000, 480, 500), Some(&paint(&vanity, K::Flutes, P::Push)));
+    add("tu-cau-thang", khach, "Khoang tủ gầm cầu thang", MEL, Unit::Cai, 0, z, (600, 600, 1400), Some(&Spec {
+        modules: 1, shelves: 2, plinth: 60, pull: P::Push, ..base.clone()
+    }));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("san-gach", ht, "Gạch lát nền", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
@@ -302,19 +343,19 @@ pub fn library() -> Library {
         }
         p.elev = elevation(&p.id);
     }
-    Library { book, products }
+    Library { book, products, combos: vec![] }
 }
 
 fn elevation(id: &str) -> i64 {
     match id {
-        "bep-tren-khung" | "bep-tren-phao" | "bep-tren-vat" | "bep-cheo-tren" => 1_450,
+        "bep-tren-khung" | "bep-tren-phao" | "bep-tren-vat" | "bep-cheo-tren" | "bep-tren-may" | "bep-tren-kinh" => 1_450,
         "ruou-am" => 500,
         "ke-am" => 900,
         "bep-tren" | "bep-tren-acr" | "bep-goc-tren" | "cab-nang" | "cab-kinh" => 1_450,
         "bep-kt" => 2_250,
         "kinh-op" => 850,
         "ke-treo" => 1_400,
-        "tu-lavabo" => 300,
+        "tu-lavabo" | "tu-lavabo-lam" => 300,
         "tu-guong" => 1_300,
         _ => 0,
     }
@@ -336,6 +377,12 @@ const V6_PRODUCTS: [&str; 27] = [
 
 /// Mẫu thêm ở bản 7 (gạch lát nền để tách riêng với sàn gỗ khi chọn nền gạch trong 3D).
 const V7_PRODUCTS: [&str; 1] = ["san-gach"];
+
+/// Mẫu thêm ở bản 8 (đủ các phong cách bếp, tủ áo kính LED, âm tường, đảo phụ kiện, tủ giày ghế sảnh, lavabo lam sóng, tủ cầu thang).
+const V8_PRODUCTS: [&str; 10] = [
+    "bep-duoi-may", "bep-tren-may", "bep-tren-kinh", "dao-bep-lam", "tu-ao-kinh",
+    "tu-ao-am", "dao-ao", "tu-giay-ghe", "tu-lavabo-lam", "tu-cau-thang",
+];
 
 /// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
 const AUX_LEFT: i64 = 6_000;
@@ -389,6 +436,7 @@ pub fn upgrade(l: &mut Library, from: i64) {
     }
     for p in new.products {
         if from >= 2
+            && !(from < 8 && V8_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 7 && V7_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 6 && V6_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 3 && V3_PRODUCTS.contains(&p.id.as_str()))

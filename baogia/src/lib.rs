@@ -1,5 +1,6 @@
 pub mod cabin;
 pub mod calc;
+pub mod combos;
 #[cfg(windows)]
 pub mod desktop;
 pub mod design;

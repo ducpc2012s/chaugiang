@@ -113,6 +113,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/thiet-ke/hinh", post(design::shapes))
         .route("/thiet-ke/khep", post(design::close_survey))
         .route("/thiet-ke/mau", post(design::keep))
+        .route("/thiet-ke/combo", post(design::keep_combo))
+        .route("/thiet-ke/combo/xoa", post(design::del_combo))
         .route("/thiet-ke/{id}", get(design::editor).put(design::save).layer(DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/thiet-ke/{id}/du-lieu", get(design::data))
         .route("/thiet-ke/{id}/xem-dong-bo", get(design::sync_preview))
