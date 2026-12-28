@@ -48,18 +48,21 @@ pub struct Prim {
     /// Quay cả tấm quanh một trục: [trục, hai toạ độ điểm quay, phần trăm độ].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub t: Option<[i64; 4]>,
+    /// Mã màu riêng của tấm/ô (rỗng = theo màu cánh/thùng chung của tủ).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub c: String,
 }
 fn is_zero(v: &i64) -> bool {
     *v == 0
 }
 
 fn prim(k: Kind, o: [i64; 3], d: [i64; 3], m: &'static str, r: i64) -> Prim {
-    Prim { k, o, d: d.map(|x| x.max(1)), m, r, g: 1, v: None, p: None, s: None, t: None }
+    Prim { k, o, d: d.map(|x| x.max(1)), m, r, g: 1, v: None, p: None, s: None, t: None, c: String::new() }
 }
 
 pub const STONE_T: i64 = 40;
 
-/// Một tấm để chọn và khoét trong giao diện.
+/// Một tấm để chọn, sửa riêng vật tư/kích thước và khoét trong giao diện 3D.
 #[derive(Clone, Debug, Serialize)]
 pub struct Piece {
     pub key: String,
@@ -70,6 +73,13 @@ pub struct Piece {
     pub size: [i64; 3],
     pub ax: [u8; 2],
     pub band: [bool; 4],
+    pub board: String,
+    pub edge: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    pub role: &'static str,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
     /// Đặt ngoài theo m²: không khoét được. `ell` = tấm chữ L.
     pub out: bool,
     pub ell: [i64; 2],
@@ -80,9 +90,17 @@ pub struct Piece {
 pub fn pieces(x: &Exploded, book: &PriceBook) -> Vec<Piece> {
     x.panels.iter().map(|p| {
         let (o, d) = p.own_frame().unwrap_or(([0; 3], [0; 3]));
+        let role = match p.role {
+            Role::Front => "canh",
+            Role::Back => "hau",
+            Role::Carcass => "thung",
+            _ => "khac",
+        };
         Piece {
             key: p.key.clone(), name: if p.name == "Đáy / nóc tủ" { if p.key.ends_with("#0") { "Đáy tủ" } else { "Nóc tủ" }.into() } else { p.name.clone() }, o, d, size: p.size,
-            ax: p.place.map_or([1, 0], |(_, l, w)| [l as u8, w as u8]), band: p.band, out: book.board(&p.board).is_none_or(|b| b.by_area), ell: p.notch, form: p.form.clone(),
+            ax: p.place.map_or([1, 0], |(_, l, w)| [l as u8, w as u8]), band: p.band,
+            board: p.board.clone(), edge: p.edge.clone(), color: p.color.clone(), role, note: p.note.clone(),
+            out: book.board(&p.board).is_none_or(|b| b.by_area), ell: p.notch, form: p.form.clone(),
         }
     }).collect()
 }
@@ -140,7 +158,7 @@ pub fn shapes(x: &Exploded, s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, b
                 shape = Some((form, [l as u8, wd as u8]));
             }
             let t = p.tilt.map(|t| [t.axis as i64, t.at[0], t.at[1], t.deg]);
-            out.push(Prim { v, g: p.grain as u8, p: p.panel, s: shape, t, ..prim(k, o, size, m, r) });
+            out.push(Prim { v, g: p.grain as u8, p: p.panel, s: shape, t, c: p.color.clone(), ..prim(k, o, size, m, r) });
         }
     }
     if out.is_empty() {

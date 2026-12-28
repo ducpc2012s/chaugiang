@@ -233,7 +233,7 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 let p = blank.part();
                 let part = Part { qty: p.qty * i.count, ..p.clone() };
                 let sheet = q.book.board(&p.board).is_some_and(|b| !b.by_area);
-                let raw_cid = &unit.color_ids[if p.front { 0 } else { 1 }];
+                let raw_cid = if !p.color.is_empty() { &p.color } else { &unit.color_ids[if p.front { 0 } else { 1 }] };
                 let cid = if !sheet
                     || raw_cid.is_empty()
                     || q.book.color(raw_cid).is_some_and(|col| !col.board.is_empty() && col.board != p.board)

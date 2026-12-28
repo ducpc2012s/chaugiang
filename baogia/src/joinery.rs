@@ -144,6 +144,7 @@ pub struct Blank {
     pub board: String,
     pub edge: String,
     pub front: bool,
+    pub color: String,
     /// Dài (theo vân), rộng, dày thành phẩm, mm.
     pub size: [i64; 3],
     /// Khổ cắt trước khi dán nẹp, phần mười mm.
@@ -160,6 +161,7 @@ pub struct Blank {
     pub form: Form,
     pub under: bool,
     pub style: DoorStyle,
+    pub note: String,
 }
 
 impl Blank {
@@ -168,7 +170,7 @@ impl Blank {
         let n = |a: bool, b: bool| i64::from(a) + i64::from(b);
         Part {
             name: self.name.clone(), board: self.board.clone(), l: self.size[0], w: self.size[1], qty: self.qty, edge: self.edge.clone(),
-            edge_l: n(self.band[0], self.band[1]), edge_w: n(self.band[2], self.band[3]), front: self.front, notch: self.notch,
+            edge_l: n(self.band[0], self.band[1]), edge_w: n(self.band[2], self.band[3]), front: self.front, color: self.color.clone(), notch: self.notch,
             trim: self.form.edge_mm(self.band), cnc: self.form.cnc, style: self.style,
         }
     }
@@ -682,7 +684,7 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
     for i in 0..n {
         if x.panels[i].name == "Đáy / nóc tủ" {
             let v = s.slab[i].unwrap();
-            let above = s.slab.iter().flatten().any(|o| o.t != Y && o.hi[Y] > v.hi[Y] && o.lo[Y] == v.lo[Y]);
+            let above = s.slab.iter().flatten().any(|o| o.t != Y && o.hi[Y] > v.hi[Y] && o.lo[Y] <= v.lo[Y]);
             s.names[i] = if above { "Đáy tủ" } else { "Nóc tủ" }.into();
         }
     }
@@ -702,6 +704,7 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
         ("Đáy ngăn kéo", "Đáy ngăn kéo bắn vít từ dưới lên, không khoan sẵn"),
         ("Len chân", "Len chân cài vào chân nhựa hoặc bắn ke, không khoan sẵn"),
         ("Tấm che hồi", "Tấm che hồi bắt vít từ trong lòng tủ, không khoan sẵn"),
+        ("Ốp hồi", "Ốp hồi kết thúc (ván đôi) ép chập với hồi trong, bắt vít từ trong lòng tủ và dán nẹp khổ lớn 45mm, không khoan xuyên mặt ngoài"),
         ("Nẹp bù", "Nẹp bù, mặt góc khuất, mặt giả bắt vít từ trong ra, không khoan sẵn"),
         ("Cánh lùa", "Cánh lùa: phay bánh xe, dẫn hướng và tay nắm âm theo mẫu của bộ ray"),
         ("Vách đệm", "Vách đệm ngăn kéo bắt vít thẳng vào hồi hoặc vách bên cạnh"),
@@ -789,9 +792,9 @@ fn blank(p: &Panel, name: &str, slab: Option<Slab>, bores: &[Bore], slots: &[Cut
     let e = book.edge(&p.edge).map_or(0, |e| e.thick) - book.join.premill;
     let less = |a: bool, b: bool| e * (i64::from(a) + i64::from(b));
     let mut b = Blank {
-        name: name.into(), board: p.board.clone(), edge: if raw.contains(&true) || p.notch != [0, 0] { p.edge.clone() } else { String::new() }, front: p.role == Role::Front,
+        name: name.into(), board: p.board.clone(), edge: if raw.contains(&true) || p.notch != [0, 0] { p.edge.clone() } else { String::new() }, front: p.role == Role::Front, color: p.color.clone(),
         size: p.size, cut: [p.size[0] * 10 - less(raw[2], raw[3]), p.size[1] * 10 - less(raw[0], raw[1])], band: raw, notch: p.notch, notch_at: [true, true], holes: vec![], slots: vec![], qty: p.qty,
-        form: p.form.flip(false, false, [p.size[0] * 10, p.size[1] * 10]), under: false, style: p.style,
+        form: p.form.flip(false, false, [p.size[0] * 10, p.size[1] * 10]), under: false, style: p.style, note: p.note.clone(),
     };
     let Some(s) = slab else { return b };
     let score = |sign: i64| bores.iter().filter(|h| h.axis as usize == s.t && h.sign == -sign).count() + 3 * slots.iter().filter(|g| g.1 == sign).count();

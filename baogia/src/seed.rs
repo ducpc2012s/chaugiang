@@ -59,7 +59,7 @@ pub fn default_colors() -> Vec<BoardColor> {
 }
 
 pub fn library() -> Library {
-    let edge = |id: &str, name: &str, price| Edge { id: id.into(), name: name.into(), price, thick: 10 };
+    let edge = |id: &str, name: &str, price, width, wide_id: &str| Edge { id: id.into(), name: name.into(), price, thick: 10, width, wide_id: wide_id.into() };
     use BoardSurface as S;
     let book = PriceBook {
         boards: vec![
@@ -78,9 +78,12 @@ pub fn library() -> Library {
             board("guong", "Gương 5mm dán cánh", 5, 480_000, false, true, "", S::Glass),
         ],
         edges: vec![
-            edge("pvc1", "Nẹp PVC 1mm", 2_500),
-            edge("lam", "Nẹp Laminate / ABS 1mm", 6_000),
-            edge("acr", "Nẹp Acrylic 2 màu", 9_000),
+            edge("pvc1", "Nẹp PVC 1mm", 2_500, 21, "pvc45"),
+            edge("lam", "Nẹp Laminate / ABS 1mm", 6_000, 21, "lam45"),
+            edge("acr", "Nẹp Acrylic 2 màu", 9_000, 21, "acr45"),
+            edge("pvc45", "Nẹp PVC 1×45mm (ván đôi)", 5_500, 45, ""),
+            edge("lam45", "Nẹp Laminate 45mm (ván đôi)", 12_000, 45, ""),
+            edge("acr45", "Nẹp Acrylic 45mm (ván đôi)", 18_000, 45, ""),
         ],
         hardware: vec![
             hw("bl-pt", "Bản lề giảm chấn phổ thông", HwKind::Hinge, "cái", 28_000),
@@ -217,9 +220,9 @@ pub fn library() -> Library {
     add("cab-kinh", le, "Cabin trên cánh kính", MEL, Unit::Cai, 0, z, (800, 350, 800), Some(&one(&upper, vec![Zone { shelves: 2, front: "kinh".into(), ..z0(Door, 0, 2) }])));
     let hang = |shelves, inner| Zone { rod: true, shelves, inner, ..z0(Door, 0, 2) };
     add("tu-ao-khoang", ngu, "Tủ quần áo chia khoang", MEL, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec { inner_drawers: 0, cabins: vec![
-        Cabin { zones: vec![hang(1, 0)], ..Cabin::default() },
+        Cabin { repeat: true, zones: vec![hang(1, 0)], ..Cabin::default() },
         Cabin { zones: vec![Zone { shelves: 4, ..z0(Door, 0, 2) }, z0(Drawer, 600, 3)], ..Cabin::default() },
-        Cabin { zones: vec![hang(1, 2)], ..Cabin::default() },
+        Cabin { repeat: true, zones: vec![hang(1, 2)], ..Cabin::default() },
     ], ..wardrobe.clone() }));
     // Mẫu theo phong cách và biên dạng; mọi mẫu tự chia lại theo kích thước đặt.
     let paint = |s: &Spec, style, pull| Spec { front: "son18".into(), style, pull, ..s.clone() };
@@ -243,14 +246,14 @@ pub fn library() -> Library {
     let tip = |side, zones| Cabin { tip: Tip { side, ..Tip::default() }, zones, ..Cabin::default() };
     let hollow = |shelves| Zone { shelves, ..z0(Open, 0, 0) };
     add("ke-goc-bo", khach, "Kệ góc bo tròn", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh cong PVC 1mm", Unit::Cai, 0, z, (350, 350, 2000), Some(&Spec { shelves: 5, cabins: vec![tip(2, vec![hollow(5)])], ..shelf.clone() }));
-    add("ke-goc-vat", khach, "Kệ góc vát chéo", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh PVC 1mm", Unit::Cai, 0, z, (350, 350, 2000), Some(&Spec { shelves: 5, cabins: vec![Cabin { tip: Tip { side: 2, r: 0, flat: true }, ..tip(2, vec![hollow(5)]) }], ..shelf.clone() }));
+    add("ke-goc-vat", khach, "Kệ góc vát chéo", "MDF chống ẩm 17mm phủ Melamine; hậu MDF 9mm; dán cạnh cong PVC 1mm", Unit::Cai, 0, z, (350, 350, 2000), Some(&Spec { shelves: 5, cabins: vec![Cabin { tip: Tip { side: 2, r: 0, flat: true }, ..tip(2, vec![hollow(5)]) }], ..shelf.clone() }));
     let side_shelf = |w, side, n| Cabin { w, ..tip(side, vec![hollow(n)]) };
     add("tu-ao-bo", ngu, "Tủ quần áo, đầu tủ kệ bo tròn", MEL, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec { inner_drawers: 0, cabins: vec![
-        Cabin { zones: vec![hang(1, 2)], ..Cabin::default() }, Cabin { zones: vec![hang(1, 2)], ..Cabin::default() },
+        Cabin { repeat: true, zones: vec![hang(1, 2)], ..Cabin::default() }, Cabin { repeat: true, zones: vec![hang(1, 2)], ..Cabin::default() },
         Cabin { zones: vec![Zone { shelves: 4, ..z0(Door, 0, 2) }, z0(Drawer, 500, 2)], ..Cabin::default() }, side_shelf(350, 2, 5),
     ], ..wardrobe.clone() }));
     add("bep-bo", bep, "Đảo bếp hai đầu kệ bo tròn", MEL, Unit::Cai, 0, z, (2000, 600, 810), Some(&Spec { drawer_modules: 0, cabins: vec![
-        side_shelf(300, 1, 1), Cabin { zones: vec![z0(Drawer, 0, 3)], ..Cabin::default() }, Cabin { zones: vec![Zone { shelves: 1, ..z0(Door, 0, 2) }], ..Cabin::default() }, side_shelf(300, 2, 1),
+        side_shelf(300, 1, 1), Cabin { zones: vec![z0(Drawer, 0, 3)], ..Cabin::default() }, Cabin { repeat: true, zones: vec![Zone { shelves: 1, ..z0(Door, 0, 2) }], ..Cabin::default() }, side_shelf(300, 2, 1),
     ], ..lower.clone() }));
     // Tủ rượu: đặt nổi và âm tường.
     let ruou = "Tủ rượu & quầy bar";
@@ -285,40 +288,40 @@ pub fn library() -> Library {
     add("bep-duoi-may", bep, "Tủ bếp dưới mây đan (Indochine)", SON, Unit::Md, 0, dec!(1), (3000, 600, 810), Some(&Spec { drawer_modules: 0, ..rattan_bep(&lower) }));
     add("bep-tren-may", bep, "Tủ bếp trên mây đan (Indochine)", SON, Unit::Md, 0, dec!(1), (3000, 350, 800), Some(&rattan_bep(&upper)));
     add("bep-tren-kinh", bep, "Tủ bếp trên cánh kính LED", KINH_LED, Unit::Md, 0, dec!(1), (2400, 350, 800), Some(&Spec {
-        front: "kinh".into(), front_edge: "pvc1".into(),
-        cabins: vec![
-            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
-            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
-            Cabin { zones: vec![Zone { shelves: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
-        ],
+        front: "kinh".into(), front_edge: "pvc1".into(), shelves: 2, led: true,
         ..upper.clone()
     }));
     add("dao-bep-lam", bep, "Đảo bếp lam sóng (Japandi)", SON, Unit::Cai, 0, z, (1800, 800, 810), Some(&Spec { end_panels: 2, ..paint(&lower, K::Flutes, P::Push) }));
     add("tu-ao-kinh", ngu, "Tủ quần áo cánh kính LED", KINH_LED, Unit::M2, 0, dec!(1), (2400, 600, 2400), Some(&Spec {
         front: "kinh".into(), front_edge: "pvc1".into(), pull: P::Lip, inner_drawers: 0,
         cabins: vec![
-            Cabin { zones: vec![Zone { rod: true, shelves: 1, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![Zone { rod: true, shelves: 1, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
             Cabin { zones: vec![Zone { shelves: 4, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }, Zone { front: "mdf17v".into(), ..z0(Drawer, 560, 3) }], ..Cabin::default() },
-            Cabin { zones: vec![Zone { rod: true, shelves: 1, inner: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![Zone { rod: true, shelves: 1, inner: 2, led: true, front: "kinh".into(), ..z0(Door, 0, 2) }], ..Cabin::default() },
         ],
         ..wardrobe.clone()
     }));
     add("tu-ao-am", ngu, "Tủ quần áo âm tường", MEL, Unit::M2, 0, dec!(1), (2200, 600, 2400), Some(&sunk(&Spec { pull: P::Cup, ..wardrobe.clone() })));
     add("dao-ao", ngu, "Đảo phụ kiện phòng thay đồ", MEL, Unit::Cai, 0, z, (1400, 700, 850), Some(&Spec {
-        end_panels: 2, plinth: 80, drawer_modules: 2, drawers_per_module: 4, modules: 2, pull: P::Slope, ..base.clone()
+        end_panels: 2, plinth: 80, pull: P::Slope,
+        cabins: vec![
+            Cabin { repeat: true, zones: vec![z0(Drawer, 0, 4)], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![z0(Drawer, 0, 4)], ..Cabin::default() },
+        ],
+        ..base.clone()
     }));
     add("tu-giay-ghe", khach, "Tủ giày kịch trần kèm ghế ngồi", MEL, Unit::M2, 0, dec!(1), (2000, 400, 2600), Some(&Spec {
         plinth: 80, pull: P::Slope,
         cabins: vec![
-            Cabin { zones: vec![Zone { shelves: 5, ..z0(Door, 0, 0) }], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![Zone { shelves: 5, ..z0(Door, 0, 0) }], ..Cabin::default() },
             Cabin { zones: vec![Zone { shelves: 1, ..z0(Door, 450, 0) }, Zone { led: true, ..z0(Open, 0, 0) }, z0(Drawer, 420, 2)], ..Cabin::default() },
-            Cabin { zones: vec![Zone { shelves: 2, ..z0(Door, 0, 0) }, Zone { led: true, ..z0(Open, 360, 0) }, Zone { shelves: 4, ..z0(Door, 960, 0) }], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![Zone { shelves: 2, ..z0(Door, 0, 0) }, Zone { led: true, ..z0(Open, 360, 0) }, Zone { shelves: 4, ..z0(Door, 960, 0) }], ..Cabin::default() },
         ],
         ..base.clone()
     }));
     add("tu-lavabo-lam", "Vệ sinh", "Tủ lavabo treo lam sóng", SON, Unit::Cai, 0, z, (1000, 480, 500), Some(&paint(&vanity, K::Flutes, P::Push)));
     add("tu-cau-thang", khach, "Khoang tủ gầm cầu thang", MEL, Unit::Cai, 0, z, (600, 600, 1400), Some(&Spec {
-        modules: 1, shelves: 2, plinth: 60, pull: P::Push, ..base.clone()
+        modules: 0, shelves: 2, plinth: 60, pull: P::Push, ..base.clone()
     }));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
@@ -432,6 +435,45 @@ pub fn upgrade(l: &mut Library, from: i64) {
         }
         if l.book.colors.is_empty() {
             l.book.colors = default_colors();
+        }
+    }
+    if from < 9 {
+        // Bổ sung 3 mã nẹp khổ lớn 45mm (ván đôi) và liên kết wide_id cho nẹp đơn.
+        for ref_e in &new.book.edges {
+            match l.book.edges.iter_mut().find(|e| e.id == ref_e.id) {
+                Some(e) => {
+                    if e.width == 21 && ref_e.width != 21 {
+                        e.width = ref_e.width;
+                    }
+                    if e.wide_id.is_empty() && !ref_e.wide_id.is_empty() {
+                        e.wide_id = ref_e.wide_id.clone();
+                    }
+                }
+                None if ref_e.width >= 35 => l.book.edges.push(ref_e.clone()),
+                None => {}
+            }
+        }
+        // Bật khoang đàn hồi / tự chia ngăn cho các mẫu combo chưa chỉnh tay.
+        for id in ["tu-ao-khoang", "tu-ao-bo", "bep-bo", "bep-tren-kinh", "tu-ao-kinh", "dao-ao", "tu-giay-ghe", "tu-cau-thang"] {
+            if let (Some(q), Some(ref_p)) = (l.products.iter_mut().find(|p| p.id == id), new.products.iter().find(|p| p.id == id)) {
+                if q.spec.cabins.len() == ref_p.spec.cabins.len() {
+                    for (c, rc) in q.spec.cabins.iter_mut().zip(&ref_p.spec.cabins) {
+                        if rc.repeat {
+                            c.repeat = true;
+                        }
+                    }
+                } else if id == "bep-tren-kinh" && q.spec.cabins.len() == 3 && q.spec.cabins.iter().all(|c| c.w == 0 && c.zones.len() == 1 && c.zones[0].led) {
+                    q.spec.cabins.clear();
+                    q.spec.shelves = 2;
+                    q.spec.led = true;
+                } else if id == "dao-ao" && q.spec.cabins.is_empty() && q.spec.modules == 2 {
+                    q.spec.modules = 0;
+                    q.spec.cabins = ref_p.spec.cabins.clone();
+                }
+                if id == "tu-cau-thang" && q.spec.modules == 1 && q.spec.cabins.is_empty() {
+                    q.spec.modules = 0;
+                }
+            }
         }
     }
     for p in new.products {

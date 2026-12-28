@@ -148,8 +148,8 @@ fn cutting_through_a_joint_is_reported() {
     let x = explode(&s, 600, 570, 720, &book);
     let side = x.panels.iter().find(|p| p.name.starts_with("Hồi")).unwrap();
     let key = side.key.rsplit('/').next().unwrap().to_string();
-    // Bo góc R150 ăn mất chỗ của ốc cam ở đầu hồi.
-    let hole = Cut { a: 150, ..cut(&key, CutKind::Fillet) };
+    // Bo góc R150 ở đầu trên hồi ăn mất chỗ của ốc cam giằng nóc (đầu dưới hồi bếp lộ ngoài đã chạy xuống sàn dưới đáy).
+    let hole = Cut { at: 1, a: 150, ..cut(&key, CutKind::Fillet) };
     let (scope, _) = side.key.split_once('/').unwrap();
     if scope == "s" {
         s.cuts = vec![hole];

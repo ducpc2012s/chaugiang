@@ -41,7 +41,7 @@ fn full(ends: [End; 2]) -> Spec {
 #[test]
 fn every_board_has_its_own_place() {
     let book = seed::library().book;
-    let e = |blind, filler, butt| End { blind, filler, butt };
+    let e = |blind, filler, butt| End { blind, filler, butt, ..End::default() };
     for ends in [[End::default(); 2], [e(600, 50, false), End::default()], [End::default(), e(600, 50, false)], [e(0, 50, true), e(600, 50, false)], [e(0, 50, true), e(0, 30, false)]] {
         for (s, h) in [(full(ends), 810), (full(ends), 2700), (Spec { ends, ..spec("bep-duoi") }, 810), (Spec { ends, ..spec("tu-ao-khoang") }, 2400), (Spec { ends, ..spec("tu-ao") }, 2700)] {
             let x = explode(&s, 4200, 600, h, &book);
@@ -66,7 +66,7 @@ fn cabins_share_the_width() {
 
 #[test]
 fn corner_run_keeps_doors_clear_of_the_other_run() {
-    let s = Spec { ends: [End { blind: 600, filler: 50, butt: false }, End::default()], ..spec("bep-duoi") };
+    let s = Spec { ends: [End { blind: 600, filler: 50, butt: false, ..End::default() }, End::default()], ..spec("bep-duoi") };
     let l = layout(&s, 3000, 810);
     // Khoang góc: thùng 600 + 50 + 450, chỉ làm cánh ở 450 mm lấy được đồ; phần còn lại chia đều.
     assert_eq!((l.bays[0].bx, l.bays[0].bw, l.bays[0].x, l.bays[0].w), (0, 1100, 650, 450));
@@ -115,8 +115,8 @@ fn doors_blocked_by_another_run_are_reported() {
     d.objects = vec![run(1, 1500.0, 300.0, 0.0, 3000), run(2, 300.0, 1500.0, 270.0, 1800)];
     let texts = |d: &Design| warnings(d).into_iter().filter(|w| w.text.contains("mở vướng")).count();
     assert_eq!(texts(&d), 2);
-    d.objects[0].spec = Some(Spec { ends: [End { blind: 600, filler: 50, butt: false }, End::default()], ..p.spec.clone() });
+    d.objects[0].spec = Some(Spec { ends: [End { blind: 600, filler: 50, butt: false, ..End::default() }, End::default()], ..p.spec.clone() });
     assert_eq!(texts(&d), 1);
-    d.objects[1].spec = Some(Spec { ends: [End::default(), End { blind: 0, filler: 50, butt: true }], ..p.spec.clone() });
+    d.objects[1].spec = Some(Spec { ends: [End::default(), End { blind: 0, filler: 50, butt: true, ..End::default() }], ..p.spec.clone() });
     assert_eq!(texts(&d), 0);
 }

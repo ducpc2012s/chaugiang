@@ -327,20 +327,25 @@ fn colors(l: &Library, g: &Group) -> Html {
 }
 
 fn edges(l: &Library) -> Html {
+    let wide_opts = || std::iter::once(("", "—")).chain(l.book.edges.iter().filter(|e| e.width >= 35).map(|e| (e.id.as_str(), e.name.as_str())));
     html! {
-        (tools("edge", "Thêm loại nẹp", "giá nhập nẹp", true, html! { p.mute.nho { "Giá xưởng mua vào, tính theo mét dài." } }, None))
-        div.sheet-wrap.gon role="region" aria-label="Bảng giá nẹp" tabindex="0" { table.xl.edit {
+        (tools("edge", "Thêm loại nẹp", "giá nhập nẹp", true, html! { p.mute.nho { "Giá xưởng mua vào theo mét dài. Nẹp khổ lớn (45 mm) dùng tự động khi chập ván đôi ở đầu hồi kết thúc." } }, None))
+        div.sheet-wrap role="region" aria-label="Bảng giá nẹp" tabindex="0" { table.xl.edit {
             thead { tr {
                 th.rn scope="col" { "#" }
                 th scope="col" { "Tên nẹp" }
+                th.r scope="col" { "Khổ rộng (mm)" }
                 th.r scope="col" { "Dày (mm)" }
+                th scope="col" { "Nẹp ván đôi đi kèm" }
                 th.r.von scope="col" { "Giá nhập (đ/m)" }
                 th scope="col" aria-label="Xoá" {}
             } }
             tbody { @for (idx, b) in l.book.edges.iter().enumerate() { tr.xl-row {
                 td.rn { (idx + 1) }
                 td.name { (input(&format!("edge.{}.name", b.id), &b.name, "Tên nẹp").bare()) }
+                td { (input(&format!("edge.{}.width", b.id), &mm(b.width), "Khổ rộng nẹp: 21 mm (ván đơn), 45 mm (ván đôi)").num().bare()) }
                 td { (input(&format!("edge.{}.thick", b.id), &fmt_dec(rust_decimal::Decimal::new(b.thick, 1)), "Độ dày nẹp, trừ vào khổ cắt").num().bare()) }
+                td { @if b.width < 35 { (select_bare(&format!("edge.{}.wide_id", b.id), &b.wide_id, "Nẹp ván đôi", wide_opts())) } @else { span.mute.nho { "Nẹp khổ lớn" } } }
                 td.gia { (input(&format!("edge.{}.price", b.id), &fmt_money(b.price), "Giá nhập mỗi mét").num().bare()) }
                 td.c { (del("edge", &b.id, &b.name)) }
             } } }

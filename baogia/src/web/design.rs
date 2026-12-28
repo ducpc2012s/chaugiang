@@ -145,11 +145,45 @@ fn geometry(lib: &Library, r: &Shape3) -> (Vec<scene::Prim>, Vec<scene::Piece>) 
     }
 }
 
-/// Các khoang của tủ, để vẽ mặt đứng và chỉnh tay. Tủ góc, tủ cánh lùa và đồ khác không chia khoang được.
+/// Các khoang của tủ, để vẽ mặt đứng và chỉnh tay (hỗ trợ cả tủ cánh mở lẫn khoang trong tủ cánh lùa).
 fn cabins(lib: &Library, r: &Shape3) -> Option<Value> {
-    let s = r.spec.as_ref().filter(|s| r.kind == PRODUCT && r.by_spec && s.shape == Shape::Box && !s.slides() && crate::edit::check_spec(s).is_ok())?;
-    let mut v = json!(crate::cabin::layout(s, r.w.clamp(1, 30_000), r.h.clamp(1, 30_000)));
+    let s = r.spec.as_ref().filter(|s| r.kind == PRODUCT && r.by_spec && s.shape == Shape::Box && crate::edit::check_spec(s).is_ok())?;
+    let w = r.w.clamp(1, 30_000);
+    let h = r.h.clamp(1, 30_000);
+    let lua = if s.slides() && !s.front.is_empty() { s.sliding.max(2) } else { 0 };
+    let pb = if s.front.is_empty() { s.carcass.as_str() } else { s.front.as_str() };
+    let tp = lib.book.board(pb).map_or(0, |b| b.thickness);
+    let round = [
+        lua == 0 && s.cabins.first().is_some_and(|c| c.tip.side == 1),
+        lua == 0 && s.cabins.last().is_some_and(|c| c.tip.side == 2),
+    ];
+    let end_cfg = if lua > 0 {
+        let mut s_lua = s.clone();
+        s_lua.ends.iter_mut().for_each(|e| { e.blind = 0; e.filler = 0; e.butt = false; });
+        crate::cabin::resolve_ends(&s_lua, [false, false])
+    } else {
+        crate::cabin::resolve_ends(s, round)
+    };
+    let clad_t = [0, 1].map(|k| if end_cfg[k].0 == crate::cabin::EndFinish::Clad && tp > 0 { tp } else { 0 });
+    let w_body = (w - clad_t[0] - clad_t[1]).max(0);
+    let mut lay = if lua > 0 {
+        if s.cabins.is_empty() {
+            let n = if s.modules > 0 { s.modules } else { lua * ((w_body + lua * 920 - 1) / (lua * 920)).max(1) };
+            crate::cabin::layout(&Spec { modules: n, drawer_modules: 0, open_modules: 0, inner_drawers: 0, cabins: vec![], ends: Default::default(), ..s.clone() }, w_body, h)
+        } else {
+            crate::cabin::layout(&Spec { ends: Default::default(), ..s.clone() }, w_body, h)
+        }
+    } else {
+        crate::cabin::layout(s, w_body, h)
+    };
+    for b in &mut lay.bays {
+        b.x += clad_t[0];
+        b.bx += clad_t[0];
+    }
+    let mut v = json!(lay);
     v["t"] = json!(lib.book.board(&s.carcass).map_or(17, |b| b.thickness));
+    v["ends"] = json!(end_cfg.map(|(f, wide)| json!({ "finish": f.code(), "label": f.label(), "wide": wide })));
+    v["clad"] = json!(clad_t);
     Some(v)
 }
 
@@ -270,6 +304,8 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         "boardMeta": board_meta,
         "grains": lib.book.boards.iter().filter(|b| b.grain).map(|b| b.id.as_str()).collect::<Vec<_>>(),
         "edges": named(lib.book.edges.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
+        "edgeMeta": lib.book.edges.iter().map(|b| (b.id.clone(), json!({ "width": b.width, "wideId": b.wide_id, "price": b.price }))).collect::<serde_json::Map<_, _>>(),
+        "endFinishes": crate::cabin::EndFinish::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
         "hinges": hw(HwKind::Hinge), "slides": hw(HwKind::Slide), "handles": hw(HwKind::Handle),
         "legs": hw(HwKind::Leg), "sliders": hw(HwKind::Slider), "tracks": hw(HwKind::Track),
         "extras": extras, "bindings": lib.book.bindings,

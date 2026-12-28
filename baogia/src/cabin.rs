@@ -55,6 +55,14 @@ impl ZoneKind {
     }
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Zone {
@@ -72,6 +80,12 @@ pub struct Zone {
     pub rod: bool,
     /// Ván mặt riêng (vd cánh kính); rỗng = theo ván cánh của tủ.
     pub front: String,
+    /// Màu riêng của mặt cánh / mặt ngăn kéo ô này; rỗng = theo màu cánh của tủ.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub front_color: String,
+    /// Màu riêng của đợt / vách bên trong ô này; rỗng = theo màu thùng của tủ.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub box_color: String,
     /// Kiểu cánh, tay nắm riêng của ô; không có = theo tủ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<DoorStyle>,
@@ -88,13 +102,33 @@ pub struct Zone {
     pub rack_h: i64,
     /// Đèn LED dưới nóc ô.
     pub led: bool,
+    /// Cao độ thủ công từng đợt tính từ mặt trên đáy ô (mm); rỗng = chia đều tự động.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shelf_ys: Vec<i64>,
+    /// Độ lùi thêm của đợt so với mặc định 20 mm (mm).
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub shelf_inset: i64,
+    /// Chiều cao riêng từng mặt ngăn kéo từ dưới lên (mm, 0 = chia đều phần còn lại).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawer_hs: Vec<i64>,
+    /// Ray ngăn kéo riêng của ô này (rỗng = theo tủ).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub slide: String,
+    /// Bản lề riêng của ô này (rỗng = theo tủ).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hinge: String,
+    /// Phụ kiện gắn riêng vào hộc này (vd giá bát, giá xoong nồi, giá gia vị).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<ExtraHw>,
 }
 
 impl Default for Zone {
     fn default() -> Self {
         Zone {
             kind: ZoneKind::Door, h: 0, n: 0, side: 0, shelves: 0, inner: 0, rod: false, front: String::new(),
+            front_color: String::new(), box_color: String::new(),
             style: None, pull: None, leaves: vec![], cuts: vec![], rack: Rack::None, rack_h: 0, led: false,
+            shelf_ys: vec![], shelf_inset: 0, drawer_hs: vec![], slide: String::new(), hinge: String::new(), extras: vec![],
         }
     }
 }
@@ -123,6 +157,56 @@ pub struct Cabin {
     /// Nét khoét trên hồi, đáy, nóc, hậu: tên tấm có tiền tố “tầng/”.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cuts: Vec<Cut>,
+    /// Khoang đàn hồi: tự nhân bản khi kéo tủ dài vượt 900 mm/khoang hoặc gộp bớt khi thu hẹp.
+    #[serde(skip_serializing_if = "is_false")]
+    pub repeat: bool,
+    /// Chiều sâu riêng của khoang (mm; 0 = theo chiều sâu tủ).
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub depth: i64,
+}
+
+/// Quy cách tấm ván hồi ở đầu kết thúc tủ (trái hoặc phải).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EndFinish {
+    /// Tự động: giáp tường/tủ → Hồi trong; lộ ra ngoài → Chạm sàn (tủ bếp dưới) hoặc theo `end_panels`.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// Hồi trong: dừng trên phào chân, ván thùng, nẹp đơn.
+    #[serde(rename = "trong")]
+    Inner,
+    /// Hồi thùng đóng thẳng xuống sàn (ván đơn), khép kín phần chân phào.
+    #[serde(rename = "san")]
+    Floor,
+    /// Ốp hồi kết thúc đồng màu cánh chạy xuống sàn (ván đôi, nằm gọn trong phủ bì).
+    #[serde(rename = "op")]
+    Clad,
+}
+
+impl EndFinish {
+    pub const ALL: [EndFinish; 4] = [EndFinish::Auto, EndFinish::Inner, EndFinish::Floor, EndFinish::Clad];
+    pub fn is_auto(&self) -> bool {
+        *self == EndFinish::Auto
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            EndFinish::Auto => "auto",
+            EndFinish::Inner => "trong",
+            EndFinish::Floor => "san",
+            EndFinish::Clad => "op",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            EndFinish::Auto => "Tự động theo mặt bằng",
+            EndFinish::Inner => "Hồi trong (dừng trên chân)",
+            EndFinish::Floor => "Hồi chạm sàn (kín chân)",
+            EndFinish::Clad => "Ốp hồi đồng màu cánh (ván đôi)",
+        }
+    }
+    pub fn from_code(s: &str) -> Result<Self, String> {
+        Self::ALL.into_iter().find(|v| v.code() == s).ok_or_else(|| format!("Không rõ kiểu hồi kết thúc “{s}”"))
+    }
 }
 
 /// Một đầu dãy tủ (trái hoặc phải, nhìn từ phía trước).
@@ -135,6 +219,15 @@ pub struct End {
     pub filler: i64,
     /// Đầu này đâm vào mặt trước của dãy vuông góc.
     pub butt: bool,
+    /// Quy cách hoàn thiện tấm hồi ở đầu này.
+    #[serde(skip_serializing_if = "EndFinish::is_auto")]
+    pub finish: EndFinish,
+    /// Chập ván đôi dùng nẹp lớn 45mm khi `finish == Clad` (`None` = mặc định bật khi ốp ván đôi).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_edge: Option<bool>,
+    /// `true` khi đầu này đang áp sát tường hoặc tủ kế bên trên mặt bằng 3D.
+    #[serde(skip_serializing_if = "is_false")]
+    pub covered: bool,
 }
 
 impl End {
@@ -144,6 +237,40 @@ impl End {
     pub fn joined(&self) -> bool {
         self.blind > 0 || self.butt
     }
+    pub fn use_wide_edge(&self) -> bool {
+        self.wide_edge.unwrap_or(true)
+    }
+}
+
+/// Quy cách đầu hồi thực tế cho hai phía [trái, phải]: `(kiểu hồi, dùng nẹp lớn ván đôi)`.
+pub fn resolve_ends(s: &Spec, round: [bool; 2]) -> [(EndFinish, bool); 2] {
+    let blocked = [s.ends[0].joined() || round[0], s.ends[1].joined() || round[1]];
+    let exposed = [!blocked[0] && !s.ends[0].covered, !blocked[1] && !s.ends[1].covered];
+    let mut legacy_left = s.end_panels.max(0);
+    let mut out = [(EndFinish::Inner, false); 2];
+    for k in 0..2 {
+        if blocked[k] {
+            continue;
+        }
+        out[k] = match s.ends[k].finish {
+            EndFinish::Inner => (EndFinish::Inner, false),
+            EndFinish::Floor => (EndFinish::Floor, false),
+            EndFinish::Clad => (EndFinish::Clad, s.ends[k].use_wide_edge()),
+            EndFinish::Auto => {
+                if !exposed[k] {
+                    (EndFinish::Inner, false)
+                } else if legacy_left > 0 {
+                    legacy_left -= 1;
+                    (EndFinish::Clad, s.ends[k].use_wide_edge())
+                } else if s.top_rails && s.plinth > 0 {
+                    (EndFinish::Floor, false)
+                } else {
+                    (EndFinish::Inner, false)
+                }
+            }
+        };
+    }
+    out
 }
 
 /// Một ô đã có chỗ: cao độ đáy (tính từ chân tủ) và chiều cao.
@@ -227,6 +354,41 @@ pub fn tiers(s: &Spec, h: i64) -> Vec<i64> {
     if upper > 0 { vec![hc - upper, upper] } else { vec![hc] }
 }
 
+/// Tự thêm hoặc bớt các khoang đánh dấu `repeat` khi co kéo chiều dài tủ (giống `scaleCabins` trong `cabin.js`).
+pub fn scale_cabins(cabins: &[Cabin], usable: i64) -> Vec<Cabin> {
+    let templates: Vec<usize> = cabins.iter().enumerate().filter(|(_, c)| c.repeat).map(|(i, _)| i).collect();
+    if templates.is_empty() || cabins.is_empty() {
+        return cabins.to_vec();
+    }
+    let mut out = cabins.to_vec();
+    let mut next_tpl = 0usize;
+    while out.len() < 12 {
+        let fixed: i64 = out.iter().filter(|c| c.w > 0).map(|c| c.w).sum();
+        let autos = out.iter().filter(|c| c.w <= 0).count() as i64;
+        if autos <= 0 || usable - fixed <= autos * MAX_MODULE {
+            break;
+        }
+        let tpl_idx = templates[next_tpl % templates.len()];
+        next_tpl += 1;
+        let insert_at = out.iter().rposition(|c| c.repeat).map_or(out.len(), |i| i + 1);
+        out.insert(insert_at, cabins[tpl_idx].clone());
+    }
+    while out.len() > 1 {
+        let fixed: i64 = out.iter().filter(|c| c.w > 0).map(|c| c.w).sum();
+        let autos = out.iter().filter(|c| c.w <= 0).count() as i64;
+        let reps = out.iter().filter(|c| c.repeat).count();
+        if autos <= 0 || reps <= 1 || usable - fixed >= autos * 420 {
+            break;
+        }
+        if let Some(pos) = out.iter().rposition(|c| c.repeat) {
+            out.remove(pos);
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// Đổi tủ khai bằng số đếm thành danh sách khoang.
 fn auto_cabins(s: &Spec, usable: i64, tiers: &[i64], notes: &mut Vec<String>) -> Vec<Cabin> {
     let corner = |i: i64, n: i64| (i == 0 && s.ends[0].blind > 0) || (i + 1 == n && s.ends[1].blind > 0);
@@ -261,7 +423,7 @@ fn auto_cabins(s: &Spec, usable: i64, tiers: &[i64], notes: &mut Vec<String>) ->
             c.w = CORNER_FACE;
         }
         let is_open = at >= drawers && at < drawers + open;
-        let front = |shelves, inner, rod| Zone { kind: if is_open { ZoneKind::Open } else { ZoneKind::Door }, n: if is_open { 0 } else { s.doors_per_module }, shelves, inner, rod, ..Zone::default() };
+        let front = |shelves, inner, rod| Zone { kind: if is_open { ZoneKind::Open } else { ZoneKind::Door }, n: if is_open { 0 } else { s.doors_per_module }, shelves, inner, rod, led: s.led, ..Zone::default() };
         c.zones = vec![if at < drawers {
             Zone { kind: ZoneKind::Drawer, n: s.drawers_per_module.max(1), ..Zone::default() }
         } else {
@@ -274,7 +436,7 @@ fn auto_cabins(s: &Spec, usable: i64, tiers: &[i64], notes: &mut Vec<String>) ->
     out
 }
 
-/// Vị trí mọi khoang và ô của tủ thùng cánh mở.
+/// Vị trí mọi khoang và ô của tủ thùng.
 pub fn layout(s: &Spec, w: i64, h: i64) -> Layout {
     let tiers = tiers(s, h);
     let mut notes = Vec::new();
@@ -287,7 +449,7 @@ pub fn layout(s: &Spec, w: i64, h: i64) -> Layout {
         });
         return Layout { tiers, bays: vec![], notes };
     }
-    let cabins = if s.cabins.is_empty() { auto_cabins(s, usable, &tiers, &mut notes) } else { s.cabins.clone() };
+    let cabins = if s.cabins.is_empty() { auto_cabins(s, usable, &tiers, &mut notes) } else { scale_cabins(&s.cabins, usable) };
     let (widths, tight) = fit_sizes(usable, &cabins.iter().map(|c| c.w).collect::<Vec<_>>(), MIN_CABIN);
     if tight {
         notes.push("Tổng bề rộng các khoang lớn hơn chiều dài tủ nên đã thu nhỏ theo tỉ lệ".into());
@@ -300,7 +462,7 @@ pub fn layout(s: &Spec, w: i64, h: i64) -> Layout {
         let mut y0 = 0;
         let slots = tiers.iter().enumerate().map(|(ti, th)| {
             let zones = match if ti == 0 { &cabin.zones } else { &cabin.up } {
-                z if z.is_empty() => vec![Zone { kind: if s.front.is_empty() { ZoneKind::Open } else { ZoneKind::Door }, ..Zone::default() }],
+                z if z.is_empty() => vec![Zone { kind: if s.front.is_empty() { ZoneKind::Open } else { ZoneKind::Door }, led: s.led, ..Zone::default() }],
                 z => z.clone(),
             };
             let zones: Vec<Zone> = if cabin.tip.side == 0 { zones } else { zones.into_iter().map(|z| if z.kind.has_front() { Zone { kind: ZoneKind::Open, inner: 0, rod: false, ..z } } else { z }).collect() };
@@ -352,7 +514,7 @@ impl Spec {
         }
         out
     }
-    /// Mọi kiểu cánh, tay nắm, nét khoét khác mức thường, để biết hai cấu tạo có cùng giá không.
+    /// Mọi kiểu cánh, tay nắm, nét khoét, hồi kết thúc, chỉnh tấm khác mức thường, để biết hai cấu tạo có cùng giá không.
     pub fn custom(&self) -> Vec<String> {
         let mut out = vec![];
         let mut say = |k: &str, v: serde_json::Value| out.push(format!("{k}{v}"));
@@ -362,12 +524,23 @@ impl Spec {
         if !self.cuts.is_empty() { say("c", json!(self.cuts)); }
         if self.shape == Shape::Corner && self.plan != plain.plan { say("p", json!(self.plan)); }
         if self.recess > 0 { say("r", json!(self.recess)); }
+        if self.led { say("led", json!(true)); }
+        if self.ends.iter().any(|e| e.finish != EndFinish::Auto || e.wide_edge.is_some() || e.covered) {
+            say("ef", json!(self.ends.map(|e| (e.finish, e.wide_edge, e.covered))));
+        }
+        if !self.panel_edits.is_empty() { say("pe", json!(self.panel_edits)); }
+        if !self.extra_panels.is_empty() { say("ep", json!(self.extra_panels)); }
         for (i, c) in self.cabins.iter().enumerate() {
             if c.tip.side > 0 { say(&format!("t{i}"), json!(c.tip)); }
+            if c.depth > 0 { say(&format!("d{i}"), json!(c.depth)); }
             if !c.cuts.is_empty() { say(&format!("k{i}"), json!(c.cuts)); }
             for (n, z) in c.zones.iter().chain(&c.up).enumerate() {
-                if (z.style, z.pull, &z.leaves, &z.cuts, z.rack, z.led) != (z0.style, z0.pull, &z0.leaves, &z0.cuts, z0.rack, z0.led) {
-                    say(&format!("z{i}.{n}"), json!((z.style, z.pull, &z.leaves, &z.cuts, (z.rack, z.rack_h), z.led)));
+                let a_diff = (z.style, z.pull, &z.leaves, &z.cuts, z.rack, z.rack_h, z.led)
+                    != (z0.style, z0.pull, &z0.leaves, &z0.cuts, z0.rack, z0.rack_h, z0.led);
+                let b_diff = (&z.front_color, &z.box_color, &z.shelf_ys, z.shelf_inset, &z.drawer_hs, &z.slide, &z.hinge, &z.extras)
+                    != (&z0.front_color, &z0.box_color, &z0.shelf_ys, z0.shelf_inset, &z0.drawer_hs, &z0.slide, &z0.hinge, &z0.extras);
+                if a_diff || b_diff {
+                    say(&format!("z{i}.{n}"), json!(((z.style, z.pull, &z.leaves, &z.cuts, (z.rack, z.rack_h), z.led), (&z.front_color, &z.box_color, &z.shelf_ys, z.shelf_inset, &z.drawer_hs, &z.slide, &z.hinge, &z.extras))));
                 }
             }
         }

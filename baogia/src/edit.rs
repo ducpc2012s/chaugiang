@@ -345,6 +345,11 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
             }
         }
         "recess" => s.recess = parse_int(v, 0, 300)?,
+        "led" => s.led = flag(v),
+        "end_l" => s.ends[0].finish = crate::cabin::EndFinish::from_code(v)?,
+        "end_r" => s.ends[1].finish = crate::cabin::EndFinish::from_code(v)?,
+        "end_l_wide" => s.ends[0].wide_edge = Some(flag(v)),
+        "end_r_wide" => s.ends[1].wide_edge = Some(flag(v)),
         _ => return Err(unknown(f)),
     }
     Ok(())
@@ -352,8 +357,21 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
 
 /// Giới hạn của cấu tạo do trang thiết kế gửi lên (giống giới hạn khi gõ từng ô).
 pub fn check_spec(s: &Spec) -> Res {
-    let zone = |z: &Zone| (0..=MAX_MM).contains(&z.h) && (0..=12).contains(&z.n) && (0..=2).contains(&z.side) && (0..=30).contains(&z.shelves) && (0..=12).contains(&z.inner);
-    let cabin = |c: &Cabin| (0..=MAX_MM).contains(&c.w) && c.zones.len() <= 12 && c.up.len() <= 12 && c.zones.iter().chain(&c.up).all(zone);
+    let zone = |z: &Zone| {
+        (0..=MAX_MM).contains(&z.h)
+            && (0..=12).contains(&z.n)
+            && (0..=2).contains(&z.side)
+            && (0..=30).contains(&z.shelves)
+            && (0..=12).contains(&z.inner)
+            && (0..=500).contains(&z.shelf_inset)
+            && z.shelf_ys.len() <= 30
+            && z.shelf_ys.iter().all(|v| (0..=MAX_MM).contains(v))
+            && z.drawer_hs.len() <= 12
+            && z.drawer_hs.iter().all(|v| (0..=MAX_MM).contains(v))
+            && z.extras.len() <= 20
+            && z.extras.iter().all(|e| (0..=1_000).contains(&e.qty))
+    };
+    let cabin = |c: &Cabin| (0..=MAX_MM).contains(&c.w) && (0..=MAX_MM).contains(&c.depth) && c.zones.len() <= 12 && c.up.len() <= 12 && c.zones.iter().chain(&c.up).all(zone);
     // Nét khoét và kiểu riêng từng cánh.
     let cut = |c: &Cut| {
         let mm = -MAX_MM..=MAX_MM;
@@ -366,6 +384,24 @@ pub fn check_spec(s: &Spec) -> Res {
     }
     if s.cabins.len() > 60 || !s.cabins.iter().all(cabin) || !s.ends.iter().all(|e| (0..=5_000).contains(&e.blind) && (0..=1_000).contains(&e.filler)) {
         return Err("Khoang tủ có con số vượt giới hạn cho phép (tối đa 60 khoang, mỗi khoang 12 ô)".into());
+    }
+    let pe_ok = s.panel_edits.len() <= 200
+        && s.panel_edits.iter().all(|(k, e)| {
+            k.len() <= 160
+                && e.note.len() <= 200
+                && e.pad.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
+                && e.shift.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
+        });
+    let ep_ok = s.extra_panels.len() <= 100
+        && s.extra_panels.iter().all(|p| {
+            p.name.len() <= 120
+                && p.note.len() <= 200
+                && p.o.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
+                && p.size.iter().all(|v| (1..=MAX_MM).contains(v))
+                && p.ax.iter().all(|v| *v <= 2)
+        });
+    if !pe_ok || !ep_ok {
+        return Err("Chỉnh sửa riêng từng tấm ván có con số vượt giới hạn cho phép".into());
     }
     let ok = [
         (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
@@ -859,11 +895,14 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
             }
         }
         ["edge", id, f] => {
+            let valid_wide = if *f == "wide_id" && !v.is_empty() { Some(known_edge(&l.book, v)?) } else { None };
             let e = l.book.edges.iter_mut().find(|b| b.id == *id).ok_or_else(gone)?;
             match *f {
                 "name" => e.name = name()?,
                 "price" => e.price = parse_money(v)?,
                 "thick" => e.thick = tenths(v, 0, 5)?,
+                "width" => e.width = parse_int(v, 10, 120)?,
+                "wide_id" => e.wide_id = valid_wide.unwrap_or_default(),
                 _ => return Err(unknown(k)),
             }
         }
@@ -977,7 +1016,7 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
         }
         ["add", "edge"] => {
             let id = fresh_id("nep", |id| l.book.edge(id).is_some());
-            l.book.edges.push(Edge { id, name: "Nẹp mới".into(), price: 0, thick: 10 });
+            l.book.edges.push(Edge { id, name: "Nẹp mới".into(), price: 0, thick: 10, width: 21, wide_id: String::new() });
         }
         ["add", "hwd"] => {
             let id = fresh_id("pk", |id| l.book.hw(id).is_some());

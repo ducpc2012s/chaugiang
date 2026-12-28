@@ -2,11 +2,11 @@
 // Bóc tách ván, phụ kiện và giá do lõi Rust làm (src/cabin.rs, src/calc.rs); `fitSizes`, `layout` ở đây phải khớp với bên đó.
 import { toLocal, toPlan, corners, depth, top, gaps, resize, clamp, fmt } from './geom.js';
 
-export const TRIM = 50, FACE = 450, MIN_CABIN = 100, MIN_ZONE = 80;
+export const TRIM = 50, FACE = 450, MIN_CABIN = 100, MIN_ZONE = 80, MAX_MODULE = 900;
 export const KINDS = [['canh', 'Cánh mở'], ['keo', 'Ngăn kéo'], ['ho', 'Hở'], ['nang', 'Cánh nâng'], ['tb', 'Ô thiết bị'], ['gia', 'Mặt giả']];
 export const zone = (kind = 'canh', more = {}) => ({ kind, h: 0, n: 0, side: 0, shelves: 0, inner: 0, rod: false, front: '', ...more });
 export const cabin = (zones, more = {}) => ({ w: 0, void: false, zones, up: [], ...more });
-const END = { blind: 0, filler: 0, butt: false }, copy = v => structuredClone(v);
+const END = { blind: 0, filler: 0, butt: false, finish: 'auto', covered: false }, copy = v => structuredClone(v);
 export const lead = e => (e ? e.blind + e.filler : 0);
 export const endsOf = s => (s?.ends?.length === 2 ? s.ends : [END, END]);
 
@@ -22,11 +22,36 @@ export function fitSizes(total, want, min) {
   const weight = want.map(v => (v > 0 ? v : min)), sum = weight.reduce((a, b) => a + b, 0); let used = 0, acc = 0;
   return [weight.map(k => { acc += k; const edge = Math.trunc(total * acc / sum), v = edge - used; used = edge; return v; }), true];
 }
+/** Tự thêm/bớt khoang đàn hồi (`repeat: true`) khi co kéo chiều dài, khớp `scale_cabins` trong `src/cabin.rs`. */
+export function scaleCabins(cabins, usable) {
+  const templates = cabins.map((c, i) => (c.repeat ? i : -1)).filter(i => i >= 0);
+  if (!templates.length || !cabins.length) return cabins;
+  const out = cabins.map(c => copy(c));
+  let nextTpl = 0;
+  while (out.length < 12) {
+    const fixed = out.filter(c => c.w > 0).reduce((a, c) => a + c.w, 0), autos = out.filter(c => !c.w || c.w <= 0).length;
+    if (autos <= 0 || usable - fixed <= autos * MAX_MODULE) break;
+    const tplIdx = templates[nextTpl++ % templates.length];
+    let insertAt = out.length;
+    for (let i = out.length - 1; i >= 0; i--) if (out[i].repeat) { insertAt = i + 1; break; }
+    out.splice(insertAt, 0, copy(cabins[tplIdx]));
+  }
+  while (out.length > 1) {
+    const fixed = out.filter(c => c.w > 0).reduce((a, c) => a + c.w, 0), autos = out.filter(c => !c.w || c.w <= 0).length;
+    const reps = out.filter(c => c.repeat).length;
+    if (autos <= 0 || reps <= 1 || usable - fixed >= autos * 420) break;
+    let pos = -1;
+    for (let i = out.length - 1; i >= 0; i--) if (out[i].repeat) { pos = i; break; }
+    if (pos >= 0) out.splice(pos, 1); else break;
+  }
+  return out;
+}
 /** Vị trí khoang và ô của tủ đã tự chia; dùng ngay trong lúc kéo, chưa cần hỏi lõi Rust. */
 export function layout(s, w, tiers) {
   const e = endsOf(s), usable = w - lead(e[0]) - lead(e[1]); if (usable < MIN_CABIN) return { tiers, bays: [] };
-  const [ws] = fitSizes(usable, s.cabins.map(c => c.w), MIN_CABIN), last = s.cabins.length - 1; let x = lead(e[0]);
-  return { tiers, bays: s.cabins.map((c, i) => {
+  const cabins = scaleCabins(s.cabins || [], usable);
+  const [ws] = fitSizes(usable, cabins.map(c => c.w), MIN_CABIN), last = cabins.length - 1; let x = lead(e[0]);
+  return { tiers, bays: cabins.map((c, i) => {
     const l = i === 0 && e[0].blind ? lead(e[0]) : 0, r = i === last && e[1].blind ? lead(e[1]) : 0; let y0 = 0;
     const slots = tiers.map((th, t) => {
       const zs = t ? c.up : c.zones, z = zs.length ? zs : [zone(s.front ? 'canh' : 'ho')], [hs] = fitSizes(th, z.map(q => q.h), MIN_ZONE); y0 += th; let y = y0;
@@ -74,7 +99,11 @@ export function joiner({ spec, can, plain }) {
   const need = r => r.cover + trimOf(r.a) + FACE;
   const fits = r => r.a.w - r.cover - trimOf(r.a) - lead(endsOf(spec(r.a))[1 - r.k]) >= 250;
   const own = o => { if (!o.spec) o.spec = copy(spec(o)); if (o.spec.ends?.length !== 2) o.spec.ends = [copy(END), copy(END)]; o.link = o.link?.length === 2 ? o.link : [0, 0]; return o.spec; };
-  const put = (o, k, e, id) => { own(o).ends[k] = { ...END, ...e }; o.link[k] = id; };
+  const put = (o, k, e, id) => {
+    const prev = own(o).ends[k] || END;
+    own(o).ends[k] = { ...END, finish: prev.finish || 'auto', ...(prev.wide_edge !== undefined ? { wide_edge: prev.wide_edge } : {}), covered: !!prev.covered, ...e };
+    o.link[k] = id;
+  };
   const usable = o => can(o) && !o.solo;
   const cut = (o, k, by) => resize(o, k ? 'r' : 'l', o.w - by);
   const shift = (o, k, by) => { [o.x, o.y] = toPlan(o, k ? -by : by, 0).map(v => Math.round(v * 100) / 100); };
@@ -113,9 +142,19 @@ export function joiner({ spec, can, plain }) {
         } else if (r.type === 'corner' && a === p) { near(a, r.k, () => { if (!endsOf(spec(a))[r.k].blind && fa) put(a, r.k, { filler: fa }, b.id); }); near(b, r.bk, () => { if (fb) put(b, r.bk, { filler: fb }, a.id); }); }
       }
     });
+    // 3. Tự nhận diện đầu hồi nào đang áp tường / giáp tủ kế bên (`covered`) để đầu kết thúc lộ ra ngoài tự đóng chạm sàn / ốp ván đôi.
+    for (const o of d.objects.filter(can)) {
+      const g = gaps(d, o), e = endsOf(spec(o));
+      const cov = [0, 1].map(k => !!(e[k].blind || e[k].butt || (g[k] !== null && g[k] <= 25)));
+      if (cov.some((v, k) => !!e[k].covered !== v)) {
+        own(o);
+        for (const k of [0, 1]) o.spec.ends[k].covered = cov[k];
+      }
+    }
+    const plainEnd = e => !lead(e) && !e.butt && (!e.finish || e.finish === 'auto') && e.wide_edge === undefined && !e.covered;
     for (const o of d.objects) {
       if (o.link?.some((v, k) => v && v !== before.get(o.id)[k])) fresh.push(o);
-      if (o.spec && can(o) && endsOf(o.spec).every(e => !lead(e) && !e.butt) && JSON.stringify({ ...o.spec, ends: 0 }) === JSON.stringify({ ...plain(o), ends: 0 })) o.spec = null;
+      if (o.spec && can(o) && endsOf(o.spec).every(plainEnd) && JSON.stringify({ ...o.spec, ends: 0 }) === JSON.stringify({ ...plain(o), ends: 0 })) o.spec = null;
     }
     return fresh;
   }

@@ -415,10 +415,20 @@ pub struct Edge {
     /// Độ dày nẹp, phần mười mm; khổ cắt nhỏ hơn thành phẩm đúng bằng phần nẹp dán thêm.
     #[serde(default = "edge_thick")]
     pub thick: i64,
+    /// Khổ rộng nẹp (mm): mặc định 21 mm cho ván đơn; 45 mm cho ván đôi chập (34–36 mm).
+    #[serde(default = "edge_width")]
+    pub width: i64,
+    /// Mã nẹp khổ lớn tương ứng khi chập ván đôi (rỗng = tự tìm theo độ rộng >= 35 mm).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wide_id: String,
 }
 
 fn edge_thick() -> i64 {
     10
+}
+
+fn edge_width() -> i64 {
+    21
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -626,14 +636,45 @@ impl PriceBook {
         b.grain
     }
 
+    /// Mã màu `color_id` có áp dụng giá nẹp riêng cho loại nẹp `e` hay không.
+    pub fn color_applies_to_edge<'a>(&'a self, e: &Edge, color_id: &str) -> Option<&'a BoardColor> {
+        if color_id.is_empty() {
+            return None;
+        }
+        let c = self.color(color_id)?;
+        // Nẹp khổ lớn (ván đôi >= 35mm) không bị đè giá bởi đơn giá nẹp đơn của mã màu, trừ khi mã màu gắn đích danh nẹp đó.
+        if c.edge_price > 0 && (c.edge == e.id || (c.edge.is_empty() && e.width < 35)) {
+            Some(c)
+        } else {
+            None
+        }
+    }
+
     /// Giá nhập thực tế của nẹp `edge_id` khi đi cùng mã màu `color_id` (đ/m).
     pub fn effective_edge_price(&self, edge_id: &str, color_id: &str) -> i64 {
         let Some(e) = self.edge(edge_id) else { return 0 };
-        if let Some(c) = self.color(color_id).filter(|c| c.edge_price > 0 && (c.edge.is_empty() || c.edge == edge_id)) {
+        if let Some(c) = self.color_applies_to_edge(e, color_id) {
             c.edge_price
         } else {
             e.price
         }
+    }
+
+    /// Tìm mã nẹp khổ lớn (ván đôi >= 35mm) tương ứng với mã nẹp đơn `edge_id`.
+    pub fn wide_edge_for(&self, edge_id: &str) -> String {
+        if let Some(e) = self.edge(edge_id) {
+            if !e.wide_id.is_empty() && self.edge(&e.wide_id).is_some() {
+                return e.wide_id.clone();
+            }
+            if e.width >= 35 {
+                return e.id.clone();
+            }
+        }
+        self.edges
+            .iter()
+            .find(|e| e.width >= 35)
+            .map(|e| e.id.clone())
+            .unwrap_or_else(|| edge_id.to_string())
     }
 
     /// Nẹp phù hợp nhất cho loại ván `board_id` (và mã màu `color_id` nếu có); không có thì giữ `fallback`.
@@ -764,6 +805,89 @@ pub struct ExtraHw {
     pub qty: i64,
 }
 
+/// Chỉnh sửa riêng cho một tấm ván theo `Panel.key` (giữ nguyên cấu trúc tham số khi co kéo tủ).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelEdit {
+    /// Đổi riêng mã ván (rỗng = giữ nguyên).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub board: String,
+    /// Đổi riêng mã màu hãng cho tấm (rỗng = kế thừa màu cánh/thùng của tủ).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Đổi riêng mã nẹp dán cạnh (vd chuyển sang nẹp lớn 45mm; rỗng = giữ nguyên).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub edge: String,
+    /// Bật/tắt dán cạnh độc lập 4 mép: [dài 1, dài 2, rộng 1, rộng 2].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub band: Option<[bool; 4]>,
+    /// Nới hoặc cắt 4 mép tấm (±mm): [đầu chiều dài, cuối chiều dài, đầu chiều rộng, cuối chiều rộng].
+    #[serde(skip_serializing_if = "is_zero4")]
+    pub pad: [i64; 4],
+    /// Dịch vị trí tấm trong hệ tọa độ tủ [dx, dy, dz] (±mm).
+    #[serde(skip_serializing_if = "is_zero3")]
+    pub shift: [i64; 3],
+    /// Đảo chiều vân gỗ 90° (đổi trục dài ↔ rộng).
+    #[serde(skip_serializing_if = "is_false")]
+    pub flip_grain: bool,
+    /// Ẩn / bỏ riêng tấm này khỏi 3D, báo giá và bảng cắt.
+    #[serde(skip_serializing_if = "is_false")]
+    pub omit: bool,
+    /// Ghi chú riêng của tấm cho thợ (in trên tem nhãn / bản vẽ xưởng).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+impl PanelEdit {
+    pub fn is_empty(&self) -> bool {
+        self.board.is_empty()
+            && self.color.is_empty()
+            && self.edge.is_empty()
+            && self.band.is_none()
+            && self.pad == [0; 4]
+            && self.shift == [0; 3]
+            && !self.flip_grain
+            && !self.omit
+            && self.note.is_empty()
+    }
+}
+
+/// Tấm ván rời thêm mới trực tiếp trong hệ tọa độ 3D của tủ (mm).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtraPanel {
+    pub name: String,
+    pub board: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    pub edge: String,
+    pub band: [bool; 4],
+    /// Góc gốc [x, y, z] trong hệ trục tủ (mm).
+    pub o: [i64; 3],
+    /// Kích thước [dài theo vân, rộng] (mm); độ dày tự lấy theo `board`.
+    pub size: [i64; 2],
+    /// Trục [dài, rộng]: 0=X, 1=Y, 2=Z (mặc định [1, 2] = đứng như vách hồi).
+    #[serde(default = "default_extra_ax")]
+    pub ax: [u8; 2],
+    /// `true` = coi như mặt cánh (lấy màu cánh mặc định nếu `color` rỗng).
+    #[serde(skip_serializing_if = "is_false")]
+    pub front: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+fn default_extra_ax() -> [u8; 2] {
+    [1, 2]
+}
+
+fn is_zero3(v: &[i64; 3]) -> bool {
+    *v == [0; 3]
+}
+
+fn is_zero4(v: &[i64; 4]) -> bool {
+    *v == [0; 4]
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spec {
@@ -802,7 +926,7 @@ pub struct Spec {
     pub arm: i64,
     /// Các khoang tự chia, từ trái sang phải; rỗng = chia theo các số đếm ở trên.
     pub cabins: Vec<Cabin>,
-    /// Đầu trái, đầu phải: góc khuất và nẹp bù khi giáp dãy tủ vuông góc.
+    /// Đầu trái, đầu phải: góc khuất, nẹp bù và quy cách hồi kết thúc (chạm sàn / ốp ván đôi).
     pub ends: [End; 2],
     pub parts: Vec<CustomPart>,
     pub extras: Vec<ExtraHw>,
@@ -819,6 +943,15 @@ pub struct Spec {
     /// Tủ treo tường: tự đếm bát treo theo số thùng thực tế (1 bộ/thùng).
     #[serde(default, skip_serializing_if = "is_false")]
     pub wall_mount: bool,
+    /// Bật đèn LED mặc định cho các khoang tự chia (vd tủ bếp trên cánh kính LED).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub led: bool,
+    /// Chỉnh sửa riêng theo từng tấm ván (`Panel.key` -> `PanelEdit`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub panel_edits: std::collections::BTreeMap<String, PanelEdit>,
+    /// Các tấm ván rời đặt thêm trực tiếp trong 3D của tủ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_panels: Vec<ExtraPanel>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -837,7 +970,7 @@ impl Default for Spec {
             sliding: 0, slider: s(), track: s(), arm: 0, cabins: vec![], ends: [End::default(); 2],
             parts: vec![], extras: vec![],
             style: DoorStyle::Flat, pull: Pull::Bar, leaves: vec![], cuts: vec![], plan: CornerPlan::Ell, recess: 0,
-            wall_mount: false,
+            wall_mount: false, led: false, panel_edits: std::collections::BTreeMap::new(), extra_panels: vec![],
         }
     }
 }

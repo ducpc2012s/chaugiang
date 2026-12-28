@@ -72,6 +72,11 @@ export class Materials {
     });
   }
   get(key, o, gloss) {
+    const at = key.indexOf('@');
+    if (at > 0) {
+      const base = key.slice(0, at), col = key.slice(at + 1);
+      return this.finish(col, base === 'canh' && gloss ? 'gloss' : 'matte');
+    }
     if (key === 'canh') return this.finish(o.color, gloss ? 'gloss' : 'matte');
     if (key === 'thung' || key === 'hau') return this.finish(o.color2 || 'trang', 'matte');
     if (key === 'chinh') return this.finish(o.color, FABRIC.test(o.kind) ? 'fabric' : 'matte');
@@ -166,7 +171,8 @@ export function build(prims, o, mats, gloss) {
       move(1); g[['rotateX', 'rotateY', 'rotateZ'][a]](rad(deg / 100)); move(-1);
     }
     g.translate((p.o[0] + p.d[0] / 2 - cx) * M, (p.o[1] + p.d[1] / 2 - cy) * M, (p.o[2] + p.d[2] / 2 - cz) * M);
-    const kind = p.m + (g.attributes.color ? '*' : ''); if (!by.has(kind)) by.set(kind, []);
+    const matKey = p.c && (p.m === 'canh' || p.m === 'thung' || p.m === 'hau') ? `${p.m}@${p.c}` : p.m;
+    const kind = matKey + (g.attributes.color ? '*' : ''); if (!by.has(kind)) by.set(kind, []);
     by.get(kind).push([g, p.p]);
     parts.get(key).at = ax && [(cx - sx) * M, (cz - sz) * M, cy * M];
   }

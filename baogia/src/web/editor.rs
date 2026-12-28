@@ -592,7 +592,7 @@ pub fn spec_editor(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Opti
                     (select(&sk("track"), &s.track, "Ray cánh lùa", "", hws(HwKind::Track)))
                 }
             }
-            @let custom = !s.cabins.is_empty() && !s.slides();
+            @let custom = !s.cabins.is_empty();
             @if custom {
                 p.mute { "Tủ chia khoang riêng, sửa ở mặt đứng trong Thiết kế 3D. Khoang không ghi số thì chia đều phần còn lại." }
                 ol.cabins { @for c in &s.cabins { li { (cabin_text(c)) } } }
@@ -611,14 +611,18 @@ pub fn spec_editor(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Opti
                     (int("shelves", s.shelves, "Đợt / khoang"))
                     (int("inner_drawers", s.inner_drawers, "Ngăn kéo âm"))
                 }
-                (int("end_panels", s.end_panels, "Tấm che hồi"))
+                (select(&sk("end_l"), s.ends[0].finish.code(), "Hồi đầu trái", "", crate::cabin::EndFinish::ALL.iter().map(|u| (u.code(), u.label()))))
+                (select(&sk("end_r"), s.ends[1].finish.code(), "Hồi đầu phải", "", crate::cabin::EndFinish::ALL.iter().map(|u| (u.code(), u.label()))))
                 (int("plinth", s.plinth, "Chân cao (mm)"))
                 (auto("upper_h", s.upper_h, "Thùng kịch trần (mm)"))
             }
             div.checks {
+                @if s.ends[0].finish == crate::cabin::EndFinish::Clad { (check(&sk("end_l_wide"), s.ends[0].use_wide_edge(), "Đầu trái chập ván đôi dán nẹp lớn 45mm")) }
+                @if s.ends[1].finish == crate::cabin::EndFinish::Clad { (check(&sk("end_r_wide"), s.ends[1].use_wide_edge(), "Đầu phải chập ván đôi dán nẹp lớn 45mm")) }
                 (check(&sk("top_rails"), s.top_rails, "Nóc dùng thanh giằng (có mặt đá)"))
                 (check(&sk("band_all"), s.band_all, "Dán cạnh 4 mặt cả thùng"))
                 (check(&sk("wall_mount"), s.wall_mount, "Tủ treo tường (tự tính bát treo)"))
+                (check(&sk("led"), s.led, "Đèn LED thanh trong tủ"))
             }
             div.grid4 {
                 (select(&sk("hinge"), &s.hinge, "Bản lề", "", hws(HwKind::Hinge)))
