@@ -686,7 +686,7 @@ function dragCard(el, card) {
 let craft = null;
 const menu = new Menu(h), savedBox = document.getElementById('saved');
 let view = 'both', plan, v3 = null, tab = 'phong', find = '';
-const small = () => innerWidth < 900;
+const small = () => innerWidth < 900, compact = () => innerWidth <= 1440;
 const remember = (k, v) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* bỏ qua */ } }, recall = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const libBox = h('aside.tk-lib', { 'aria-label': 'Thư viện' }), panBox = h('aside.tk-pan', { 'aria-label': 'Thông số' }), stage = h('div.tk-stage'), hintBar = h('div.tk-hint', { hidden: true }), pop = h('div.tk-pop', { hidden: true }), bar = h('div.tk-bar'), aid2 = h('div.tk-aid'), aid3 = h('div.tk-aid'), pill = h('div.tk-pill', { hidden: true }), views = h('div.tk-views'), sheet = h('div.tk-print');
 const P2 = h('div.tk-2d', {}, h('canvas', { 'aria-label': 'Mặt bằng' }), pop), P3 = h('div.tk-3d', {}, h('canvas', { 'aria-label': 'Phối cảnh 3D' })), walkPad = h('div.tk-walk', { hidden: true });
@@ -697,24 +697,35 @@ const flat = () => view === '2d' || view === 'md';
 function fit() { plan.fit(); v3?.fit(); }
 function setView(v) { view = v; stage.dataset.view = v; try { localStorage.setItem('tk-view', v); } catch { /* bỏ qua */ } toolbar(); if (v === 'md') { md.follow(); drawPill(); } requestAnimationFrame(() => { plan.size(); v3?.size(); fit(); paint(); }); }
 const btn = (ic, text, onclick, o = {}) => h('button' + (o.on ? '.on' : ''), { onclick, title: o.title || text, disabled: o.off, 'aria-pressed': o.on === undefined ? undefined : String(!!o.on), 'aria-label': text }, icon(ic), o.wide && h('span', {}, text));
-/** Mở, đóng thư viện (`lib`) và bảng thông số (`pan`). */
+/** Mở, đóng thư viện (`lib`) và bảng thông số (`pan`). Trên màn hình <= 1440px tự thu ngăn đối diện để giữ vùng 2D/3D rộng rãi. */
 function toggle(k, on = !root.classList.contains(k)) {
-  root.classList.toggle(k, on); if (small()) { if (on) root.classList.remove(k === 'lib' ? 'pan' : 'lib'); } else remember('tk-' + k, on);
-  toolbar(); if (k === 'lib') library(); else panel();
+  root.classList.toggle(k, on);
+  if (!on && k === 'pan') closeColorPop();
+  if (on && compact()) {
+    const other = k === 'lib' ? 'pan' : 'lib';
+    if (root.classList.contains(other)) {
+      root.classList.remove(other);
+      if (other === 'pan') closeColorPop();
+      if (!small()) remember('tk-' + other, false);
+    }
+  }
+  if (!small()) remember('tk-' + k, on);
+  toolbar(); library(); panel();
 }
 function toolbar() {
   const seg = (v, t) => h('button' + (view === v ? '.on' : ''), { onclick: () => setView(v), 'aria-pressed': String(view === v) }, t), open = k => root.classList.contains(k), i = S.info, q = i.quote, bad = i.warnings.length;
   if (bar.contains(document.activeElement) && typing(document.activeElement)) return;
   bar.replaceChildren(
-    btn('burger', 'Trang khác', e => pages(e.currentTarget)),
     h('button.tk-only', { onclick: () => toggle('lib') }, 'Thư viện'),
     h('input.tk-name', { value: S.d.name, 'aria-label': 'Tên công trình', placeholder: 'Tên công trình', onchange: e => { S.d.name = e.target.value; commit(); } }),
     btn('undo', 'Hoàn tác', () => back(undo, redo), { off: !undo.length, title: 'Hoàn tác (Ctrl+Z)' }), btn('redo', 'Làm lại', () => back(redo, undo), { off: !redo.length, title: 'Làm lại (Ctrl+Y)' }), savedBox,
     h('div.tk-seg.tk-mid', { role: 'group', 'aria-label': 'Kiểu xem' }, seg('2d', 'Mặt bằng'), innerWidth > 560 && seg('both', 'Cả hai'), seg('3d', '3D'), seg('md', 'Mặt đứng')),
-    h('div.tk-sum', {}, h('button' + (open('pan') ? '.on' : ''), { onclick: () => toggle('pan'), 'aria-expanded': String(open('pan')), title: open('pan') ? 'Đóng bảng thông số' : 'Xem khối lượng, giá và thông số', 'aria-label': `Bảng thông số, tạm tính ${i.subtotal} đồng` + (bad ? `, ${bad} chỗ cần xem lại` : '') }, icon('side'), h('b', {}, i.subtotal + ' đ'), bad > 0 && h('i.tk-bad', { title: `${bad} chỗ cần xem lại` }, String(bad))),
+    h('div.tk-sum', {},
+      h('button.tk-pan-btn' + (open('pan') ? '.on' : ''), { onclick: () => toggle('pan'), 'aria-expanded': String(open('pan')), title: open('pan') ? 'Đóng bảng thông số' : 'Mở bảng thông số, khối lượng và giá', 'aria-label': `Bảng thông số, tạm tính ${i.subtotal} đồng` + (bad ? `, ${bad} chỗ cần xem lại` : '') },
+        icon('side'), h('span', {}, 'Thông số'), h('b', {}, i.subtotal + ' đ'), bad > 0 && h('i.tk-bad', { title: `${bad} chỗ cần xem lại` }, String(bad))),
       h('button.primary', { disabled: !i.lines.length, onclick: toQuote, title: q ? `Báo giá ${q.code}: ${q.total} đ` : undefined }, quoteText(q))),
     btn('more', 'Thêm', e => extras(e.currentTarget)));
-  const tick = (ic, name, k, title, note) => btn(ic, name, () => { plan[k] = !plan[k]; toolbar(); paint(); if (note) toast(note[plan[k] ? 0 : 1], true); }, { on: plan[k], title });
+  const tick = (ic, name, k, title, note) => btn(ic, name, () => { plan[k] = !plan[k]; toolbar(); paint(); if (note) toast(note[plan[k] ? 0 : 1], true); }, { on: plan[k], title, wide: true });
   aid2.replaceChildren(tick('dims', 'Số đo', 'dims', 'Hiện số đo'),
     tick('magnet', 'Bắt điểm', 'magnet', 'Bắt điểm vào góc, trung điểm, giao điểm, cạnh tường (F3)', ['Đã bật bắt điểm: góc, trung điểm, giao điểm, cạnh tường', 'Đã tắt bắt điểm']),
     tick('keep', 'Giữ góc', 'keep', 'Giữ nguyên góc giữa các tường khi kéo chấm tròn. Giữ Alt để tạm đổi.', ['Kéo góc phòng, đầu tường: các tường giữ nguyên hướng', 'Kéo góc phòng, đầu tường: tường được phép xiên']), btn('fit', 'Vừa màn hình', () => plan.fit()));
@@ -725,7 +736,6 @@ const quoteText = q => (!q ? 'Tạo báo giá' : !q.stale ? 'Mở báo giá' : q
 /** Menu thả xuống từ một nút; bấm lại nút khi đang mở thì đóng. */
 const under = (el, build, label) => { if (menu.from === el) { menu.from = null; return; } const r = el.getBoundingClientRect(); menu.open(r.left, r.bottom + 6, build, label); };
 const goTo = url => flush().then(() => { location = url; }).catch(e => toast(e.message));
-const pages = el => under(el, () => [['bill', 'Báo giá', '/'], ['box', 'Thiết kế 3D', '/thiet-ke'], ['text', 'Bảng giá', '/bang-gia'], ['gear', 'Cài đặt', '/cai-dat']].map(([ic, t, u]) => menu.item(icon(ic), t, () => goTo(u))), 'Trang khác');
 const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt ván', () => goTo(`/thiet-ke/${id}/vat-tu`), { off: !S.info.lines.length }), menu.item(icon('dung'), 'Bản vẽ sản xuất, lỗ khoan, tem', () => goTo(`/thiet-ke/${id}/ban-ve`), { off: !S.info.lines.length }), menu.item(icon('print'), 'In bản vẽ', printSheet), menu.item(icon('dung'), 'In mặt đứng, chi tiết tủ', () => printPages(md.allPages)), v3 && menu.item(icon('cam'), 'Lưu ảnh 3D', photo), menu.sep(),
   menu.item(icon('text'), 'Khách hàng, ghi chú khảo sát', () => { S.pick(null); toggle('pan', true); setTimeout(() => { const d = panBox.querySelector('[data-k=khach]'); if (d) { d.open = true; d.scrollIntoView({ block: 'nearest' }); } }, 30); }), menu.sub('phim', icon('gear'), 'Phím tắt', '', () => h('dl.mi-keys', {}, [['Chuột phải', 'chỉnh vật dưới con trỏ'], ['Bấm đúp', 'mở bảng thông số'], ['R', 'xoay 90°'], ['Ctrl D', 'nhân bản'], ['Delete', 'xoá'], ['← ↑ → ↓', 'nhích 10 mm'], ['Ctrl Z', 'hoàn tác'], ['F3', 'bắt điểm'], ['Shift', 'kéo tự do'], ['Esc', 'thôi, bỏ chọn']].map(([k, t]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, t)])))], 'Thêm');
 function walk() {
@@ -856,21 +866,129 @@ function survey() {
 }
 
 // ------------------------------------------------------------- Thông số (phải)
-let panT, wide = false;
+let panT, wide = false, objTab = 'chung', cpPop = null;
+function closeColorPop(restoreFocus = false) {
+  if (!cpPop) return;
+  const { el, down, key, rez, btn } = cpPop;
+  removeEventListener('pointerdown', down, true);
+  removeEventListener('keydown', key, true);
+  removeEventListener('resize', rez);
+  el.remove();
+  cpPop = null;
+  if (btn?.isConnected) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) btn.focus({ preventScroll: true });
+  }
+}
+function openColorPop(btn, label, list, cur, set) {
+  if (cpPop?.btn === btn) { closeColorPop(true); return; }
+  closeColorPop();
+  let q = '', cat = '';
+  const groups = [...new Set(list.map(f => f[4] || '').filter(Boolean))];
+  const popEl = h('div.tk-cp-pop', { role: 'dialog', 'aria-label': label });
+  const search = h('input', { type: 'search', placeholder: 'Tìm mã màu, hãng (vd: 388, sồi, trắng)…', 'aria-label': 'Tìm màu', autocomplete: 'off' });
+  const catsBox = h('div.tk-cp-cats');
+  const gridBox = h('div.tk-cp-grid');
+  const drawCats = () => {
+    catsBox.hidden = groups.length < 2;
+    if (groups.length < 2) return;
+    catsBox.replaceChildren(
+      h('button.tk-cp-cat' + (!cat ? '.on' : ''), { type: 'button', onclick: () => { cat = ''; drawCats(); drawGrid(); } }, 'Tất cả'),
+      ...groups.map(g => h('button.tk-cp-cat' + (cat === g ? '.on' : ''), { type: 'button', onclick: () => { cat = cat === g ? '' : g; drawCats(); drawGrid(); } }, g))
+    );
+  };
+  const drawGrid = () => {
+    const f = fold(q.trim());
+    const hit = list.filter(item => {
+      if (cat && (item[4] || '') !== cat) return false;
+      if (!f) return true;
+      const cm = C.colorMeta?.[item[0]];
+      const txt = `${item[0]} ${item[1]} ${item[4] || ''} ${cm?.display || ''} ${cm?.brand || ''} ${cm?.sku || ''}`;
+      return fold(txt).includes(f);
+    });
+    if (!hit.length) {
+      gridBox.replaceChildren(h('div.tk-cp-empty', {}, 'Không tìm thấy mã màu khớp.'));
+      return;
+    }
+    gridBox.replaceChildren(...hit.map(([code, name, hex, kind]) => {
+      const cm = C.colorMeta?.[code], pic = kind && kind.length > 1 && chip([code, name, hex, kind]);
+      const sw = h('span.tk-cp-chip', { color: hex });
+      if (pic) sw.style.backgroundImage = `url(${pic})`;
+      const skuInName = cm?.sku && name.includes(cm.sku);
+      const sub = [cm?.brand, skuInName ? '' : cm?.sku, cm?.price ? `${fmt(cm.price)} đ` : ''].filter(Boolean).join(' · ');
+      return h('button.tk-cp-item' + (code === cur ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(code === cur),
+        title: cm ? `${cm.display}${cm.price ? ` · ${fmt(cm.price)} đ` : ''}` : name,
+        onclick: () => { set(code); commit(); closeColorPop(true); }
+      }, sw, h('span', {}, h('b', {}, name), sub && h('small', {}, sub)));
+    }));
+  };
+  search.addEventListener('input', e => { q = e.target.value; drawGrid(); });
+  popEl.append(
+    h('div.tk-cp-pop-hd', {},
+      h('div.tk-cp-pop-top', {}, h('b', {}, label), h('button.link.tk-x', { type: 'button', 'aria-label': 'Đóng', onclick: () => closeColorPop(true) }, icon('x'))),
+      search,
+      catsBox
+    ),
+    gridBox
+  );
+  drawCats(); drawGrid();
+  document.body.append(popEl);
+  const place = () => {
+    const r = btn.getBoundingClientRect(), pw = popEl.offsetWidth || 368, ph = Math.min(500, popEl.offsetHeight || 420);
+    let left = r.left - pw - 10;
+    if (left < 12) left = Math.min(innerWidth - pw - 12, Math.max(12, r.left));
+    let top = Math.min(r.top - 12, innerHeight - ph - 12);
+    top = Math.max(12, top);
+    popEl.style.left = left + 'px';
+    popEl.style.top = top + 'px';
+  };
+  place();
+  btn.setAttribute('aria-expanded', 'true');
+  const down = e => { if (!popEl.contains(e.target) && !btn.contains(e.target)) closeColorPop(); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeColorPop(true); } };
+  const rez = () => place();
+  addEventListener('pointerdown', down, true);
+  addEventListener('keydown', key, true);
+  addEventListener('resize', rez);
+  cpPop = { el: popEl, down, key, rez, btn };
+  setTimeout(() => search.focus(), 10);
+}
+function colorPicker(label, list, cur, set) {
+  const now = list.find(f => f[0] === cur) || list[0];
+  const cm = now && C.colorMeta?.[now[0]];
+  const sw = h('span.tk-cp-chip', { color: now ? now[2] : '#f5f4f0' });
+  const pic = now?.[3] && now[3].length > 1 && chip(now);
+  if (pic) sw.style.backgroundImage = `url(${pic})`;
+  const sub = [cm?.brand, cm?.sku, cm?.price ? `${fmt(cm.price)} đ` : (now?.[4] || '')].filter(Boolean).join(' · ');
+  return h('div.tk-cp', {},
+    h('span', {}, label),
+    h('button.tk-cp-btn', {
+      type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+      onclick: e => openColorPop(e.currentTarget, label, list, cur, set)
+    }, sw, h('span.tk-cp-meta', {}, h('b', {}, now ? now[1] : 'Chọn màu'), sub && h('small', {}, sub)), h('span.tk-cp-chev', { 'aria-hidden': 'true' }, '▾'))
+  );
+}
+
 function panel() { clearTimeout(panT); panT = setTimeout(renderPanel); }
 function renderPanel() {
-  const act = panBox.contains(document.activeElement) ? document.activeElement : null, key = act?.dataset?.f, y = panBox.querySelector('.tk-list')?.scrollTop || 0, open = new Set([...panBox.querySelectorAll('details[open]')].map(d => d.dataset.k)), was = panBox.dataset.of, of = JSON.stringify(S.sel);
+  const act = panBox.contains(document.activeElement) ? document.activeElement : null, key = act?.dataset?.f, y = panBox.querySelector('.tk-list')?.scrollTop || 0, open = new Set([...panBox.querySelectorAll('details[open]')].map(d => d.dataset.k)), was = panBox.dataset.of, wasTab = panBox.dataset.tab || '', of = JSON.stringify(S.sel);
   const s = S.sel; let body; drawPill();
   if (menu.isOpen) menu.refresh();
   // Đang gõ dở trong bảng thì để yên, tránh mất chữ khi kết quả lưu trả về.
   if (act && was === of && typing(act)) return;
+  if (was !== of) closeColorPop();
   const fw = s?.type === 'free' && S.d.walls.find(w => w.id === s.id);
   if (fw) body = freePanel(fw); else if (s?.type === 'object' && S.picked()) body = objectPanel(S.picked()); else if (s?.type === 'opening' && S.opening(s.id)[1]) body = openingPanel(...S.opening(s.id)); else if (s && S.d.rooms.some(r => r.id === s.id)) body = roomPanel(S.d.rooms.find(r => r.id === s.id), s.wall); else body = projectPanel();
-  root.classList.toggle('rong', wide && root.classList.contains('pan') && s?.type === 'object' && cabinet(S.picked()));
-  panBox.dataset.of = of; const list = h('div.tk-list', {}, body);
-  panBox.replaceChildren(list);
+  const isStruct = body && !Array.isArray(body) && body.structured;
+  const curTab = isStruct ? body.tab : '';
+  root.classList.toggle('rong', wide && root.classList.contains('pan') && s?.type === 'object' && cabinet(S.picked()) && curTab === 'khoang');
+  panBox.dataset.of = of; panBox.dataset.tab = curTab;
+  const list = h('div.tk-list', isStruct ? { role: 'tabpanel', 'aria-labelledby': 'tk-ptab-' + curTab } : {}, isStruct ? body.body : body);
+  if (isStruct) panBox.replaceChildren(...[body.head, body.tabs, list, body.foot].filter(Boolean));
+  else panBox.replaceChildren(list);
   for (const d of panBox.querySelectorAll('details')) if (open.has(d.dataset.k)) d.open = true;
-  if (was === of) list.scrollTop = y;
+  if (was === of && wasTab === curTab) list.scrollTop = y;
   if (key) { const n = panBox.querySelector(`[data-f="${CSS.escape(key)}"]`); if (n) { n.focus({ preventScroll: true }); n.select?.(); } }
 }
 const head = (title, sub) => h('div.tk-head', {}, h('div', {}, h('h3', {}, title), sub && h('small', {}, sub)), h('button.link.tk-x', { onclick: () => toggle('pan', false), 'aria-label': 'Đóng bảng thông số', title: 'Đóng bảng thông số' }, icon('x')));
@@ -921,7 +1039,7 @@ function stylePresetBox(o) {
   styleScope = curScope;
   const targets = () => (curScope === 'combo' ? peers : curScope === 'room' ? inRoom : [o]);
   return h('div.tk-style-box', {},
-    h('div.tk-head', {}, h('h4', {}, 'Đổi phong cách nhanh'), opts.length > 1 && h('div.tk-seg', { role: 'group', 'aria-label': 'Phạm vi đổi phong cách' }, opts.map(([v, t]) => h('button' + (curScope === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(curScope === v), onclick: () => { styleScope = v; panel(); } }, t)))),
+    h('div.tk-style-hd', {}, h('h4', {}, 'Đổi phong cách nhanh'), opts.length > 1 && h('div.tk-seg', { role: 'group', 'aria-label': 'Phạm vi đổi phong cách' }, opts.map(([v, t]) => h('button' + (curScope === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(curScope === v), onclick: () => { styleScope = v; panel(); } }, t)))),
     h('div.tk-style-grid', { role: 'group', 'aria-label': '6 phong cách nội thất' }, C.stylePresets.map(p =>
       h('button.tk-style-btn', { type: 'button', title: p.sub, onclick: () => applyStylePreset(targets(), p) }, swatch2(p.swatches), h('span', {}, p.name.split('·')[0].trim()))
     ))
@@ -930,15 +1048,86 @@ function stylePresetBox(o) {
 function objectPanel(o) {
   const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), r = roomFor(S.d, o);
   const warns = (S.info?.warnings || []).filter(w => w.ids.includes(o.id)).map(w => w.text).concat(row?.notes || []);
-  return [head(nameOf(o), r?.name), S.sizable(o) && h('button.tk-dung', { onclick: () => toDetail(o) }, icon('dung'), 'Xem mặt đứng chi tiết'),
+  const quickBar = h('div.tk-pan-acts', {},
+    h('button', { type: 'button', onclick: () => rotate(o, 90), title: 'Xoay 90° (R)' }, icon('turn'), 'Xoay'),
+    h('button', { type: 'button', onclick: () => duplicate(o), title: 'Nhân bản (Ctrl+D)' }, icon('copy'), 'Nhân bản'),
+    p && h('button', { type: 'button', onclick: () => fillWall(o), title: 'Kéo dài tới tường hoặc tủ hai bên' }, icon('wide'), 'Kín tường'),
+    v3 && h('button', { type: 'button', onclick: () => { if (flat()) setView('both'); v3.faceObject(o); }, title: 'Phóng cận cảnh 3D' }, icon('eye'), 'Cận cảnh'),
+    h('button.danger', { type: 'button', onclick: () => remove(), title: 'Xoá (Delete)' }, icon('trash'), 'Xoá'));
+  if (!p) {
+    return [
+      head(nameOf(o), [r?.name, S.sizable(o) && sizeText(o)].filter(Boolean).join(' · ')),
+      warns.map(w => h('p.tk-warn', {}, w)),
+      comboGroupBox(o),
+      quickBar,
+      S.sizable(o) && sizes(o, null),
+      h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
+      !POINTS.has(o.kind) && colorPicker('Màu', C.finishes, o.color, v => { o.color = v; }),
+      nameField(o, null),
+    ];
+  }
+  const P = parts(o, p), hasCab = cabinet(o), hasBuild = !!(P.ends || P.build || craft.styled(o) || cornerPart(o));
+  const tabsDef = [
+    ['chung', 'Chung'],
+    hasCab && ['khoang', 'Khoang'],
+    hasBuild && ['cautao', 'Cấu tạo'],
+    P.by && ['vattu', 'Vật tư'],
+  ].filter(Boolean);
+  if (!tabsDef.some(t => t[0] === objTab)) objTab = 'chung';
+  const topEl = h('div.tk-pan-hd', {},
+    head(nameOf(o), [r?.name, S.sizable(o) && sizeText(o)].filter(Boolean).join(' · ')),
+    quickBar,
     warns.map(w => h('p.tk-warn', {}, w)),
-    comboGroupBox(o),
-    h('div.tk-row', {}, h('button', { onclick: () => rotate(o, 90) }, 'Xoay 90°'), h('button', { onclick: () => duplicate(o) }, 'Nhân bản'), p && h('button', { onclick: () => fillWall(o), title: 'Kéo dài tới tường hoặc tủ hai bên' }, 'Kéo kín tường'), v3 && h('button', { onclick: () => { if (flat()) setView('both'); v3.faceObject(o); } }, 'Nhìn gần'), h('button.danger', { onclick: () => remove() }, 'Xoá')),
-    S.sizable(o) && sizes(o, p),
-    h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
-    stylePresetBox(o),
-    p ? [cabinet(o) && cabinPanel(o), cornerPanel(o), productPanel(o, p, row)] : !POINTS.has(o.kind) && swatches('Màu', C.finishes, o.color, v => { o.color = v; }),
-    nameField(o, p)];
+    P.notes.map(n => h('div.tk-warn', {}, n.text, n.fix && h('button', { type: 'button', onclick: () => { n.fix(); commit(); } }, n.fixLabel)))
+  );
+  const tabStrip = h('div.tk-ptabs', { role: 'tablist', 'aria-label': 'Mục thông số tủ' }, tabsDef.map(([k, lbl]) =>
+    h('button', {
+      type: 'button', role: 'tab', id: 'tk-ptab-' + k, 'aria-selected': String(objTab === k),
+      onclick: () => { objTab = k; closeColorPop(); panel(); }
+    }, lbl, k === 'khoang' && S.bayOf(o) && h('i.tk-dot', { 'aria-hidden': 'true' }))
+  ));
+  let tabBody;
+  if (objTab === 'khoang') {
+    tabBody = [cabinPanel(o)];
+  } else if (objTab === 'cautao') {
+    tabBody = [
+      P.ends && h('div.tk-wall', {}, h('h4', {}, P.ends.sum), P.ends.body()),
+      craft.styleSection(o),
+      P.build && h('details', { 'data-k': 'chia', open: true }, h('summary', {}, P.title), P.build()),
+      cornerPanel(o),
+    ];
+  } else if (objTab === 'vattu') {
+    tabBody = [
+      craft.panelButton(o),
+      P.mats?.(),
+      h('div.tk-row', {},
+        P.box && h('button', { type: 'button', onclick: () => keepAsProduct(o) }, 'Lưu tủ này thành mẫu'),
+        P.reset && h('button.link', { type: 'button', onclick: P.reset }, 'Trả về mẫu gốc'))
+    ];
+  } else {
+    tabBody = [
+      comboGroupBox(o),
+      S.sizable(o) && sizes(o, p),
+      h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
+      P.frontPicker?.(),
+      P.bodyPicker?.(),
+      stylePresetBox(o),
+      h('div.tk-checks', {},
+        P.box && check('Có mặt đá phía trên', o.stone, v => { o.stone = v; }),
+        P.box && o.stone && C.stoneProducts.length > 1 && select('Loại mặt đá', C.stoneProducts.map(x => [x[0], `${x[1]} (${fmt(x[2])} đ/md)`]), o.stone_id || '', v => { o.stone_id = v; }, 'Mặc định theo bảng giá'),
+        check('Khách tự lo, không báo giá', o.skip, v => { o.skip = v; })),
+      nameField(o, p),
+    ];
+  }
+  const footEl = row && !o.skip ? h('div.tk-pan-foot', {},
+    h('div.tk-cost', {},
+      h('span', {}, `${row.qty} ${row.unit} × ${row.price} đ`), h('b', {}, row.amount + ' đ'),
+      row.from_cost && h('small', {}, 'Tự tính từ giá vốn + lợi nhuận'),
+      row.unit_cost && h('small.noibo' + (row.low ? '.lo' : ''), {}, `Giá vốn ${row.unit_cost} đ/${row.unit}${row.margin ? ` · Lãi ${row.margin}%` : ''}`),
+      row.missing_cost && h('small.lo', {}, '⚠ Thiếu giá nhập vật tư nên chưa tính được giá vốn')),
+    row.bom && bomDrawer(row.bom)
+  ) : null;
+  return { structured: true, tab: objTab, head: topEl, tabs: tabStrip, body: tabBody, foot: footEl };
 }
 /** Phụ kiện gắn thêm trực tiếp vào cấu tạo sản phẩm trong 3D. */
 function extrasUI(o, s) {
@@ -1035,6 +1224,8 @@ function parts(o, p) {
     by, box, s, notes: mismatch(o, s, by),
     front: by && s.front ? () => swatches('Màu cánh / mặt ngoài', C.finishes, o.color, v => pickColor(0, v)) : null,
     body: box ? () => swatches('Màu thùng', C.finishes, o.color2, v => pickColor(1, v)) : null,
+    frontPicker: by && s.front ? () => colorPicker('Màu cánh / mặt ngoài', C.finishes, o.color, v => pickColor(0, v)) : null,
+    bodyPicker: box ? () => colorPicker('Màu thùng', C.finishes, o.color2, v => pickColor(1, v)) : null,
     ends: box && !corner ? endsUI(o, s) : null,
     title: corner ? 'Cấu tạo tủ góc' : mine ? 'Phào chân, đèn LED, tầng kịch trần' : 'Chia nhanh theo số lượng',
     build: box ? () => [corner ? mm('Sâu thân tủ (cả cánh)', arm(o), set('arm'), { min: 200, max: Math.min(o.w, o.d) - 150 }) : [count('Cánh lùa', s.sliding, 8, slide, 'không, cánh mở'), !mine && count('Số khoang', s.modules, 12, set('modules'), 'tự chia'),
@@ -1080,29 +1271,6 @@ function bomDrawer(bom) {
       h('div.tk-bom-tot.noibo', {}, h('span', {}, 'Giá vốn 1 chiếc'), h('b', {}, bom.total + ' đ'))
     )
   );
-}
-function productPanel(o, p, row) {
-  const P = parts(o, p);
-  return [
-    P.front?.(), P.body?.(),
-    P.notes.map(n => h('div.tk-warn', {}, n.text, n.fix && h('button', { type: 'button', onclick: () => { n.fix(); commit(); } }, n.fixLabel))),
-    h('div.tk-checks', {},
-      P.box && check('Có mặt đá phía trên', o.stone, v => { o.stone = v; }),
-      P.box && o.stone && C.stoneProducts.length > 1 && select('Loại mặt đá', C.stoneProducts.map(x => [x[0], `${x[1]} (${fmt(x[2])} đ/md)`]), o.stone_id || '', v => { o.stone_id = v; }, 'Mặc định theo bảng giá'),
-      check('Khách tự lo, không báo giá', o.skip, v => { o.skip = v; })),
-    craft.section(o),
-    P.ends && h('details', { 'data-k': 'hoi', open: P.ends.openDef }, h('summary', {}, P.ends.sum), P.ends.body()),
-    P.build && h('details', { 'data-k': 'chia' }, h('summary', {}, P.title), P.build()),
-    P.mats && h('details', { 'data-k': 'vattu' }, h('summary', {}, 'Vật liệu, phụ kiện'), P.mats()),
-    P.reset && h('button.link', { onclick: P.reset }, 'Trả cấu tạo về mẫu trong Bảng giá'),
-    P.box && h('button', { onclick: () => keepAsProduct(o) }, 'Lưu tủ này thành mẫu'),
-    row && !o.skip && h('div.tk-cost', {},
-      h('span', {}, `${row.qty} ${row.unit} × ${row.price} đ`), h('b', {}, row.amount + ' đ'),
-      row.from_cost && h('small', {}, 'Khác mẫu trong Bảng giá nên giá báo tự tính từ giá vốn + lợi nhuận'),
-      row.unit_cost && h('small.noibo' + (row.low ? '.lo' : ''), {}, `Giá vốn ${row.unit_cost} đ/${row.unit}${row.margin ? ` · Lãi ${row.margin}%` : ''}`),
-      row.missing_cost && h('small.lo', {}, '⚠ Thiếu giá nhập vật tư nên chưa tính được giá vốn')),
-    row?.bom && !o.skip && bomDrawer(row.bom),
-  ];
 }
 // ------------------------------------------------------------- Ghép góc, chia khoang
 function cornerPart(o) {
@@ -1182,7 +1350,7 @@ function bayTools(o, lay, sel, edit) {
   const zExtras = z.extras || [];
   const hasAdv = !!(z.front_color || z.box_color || (z.shelf_ys || []).length || z.shelf_inset > 0 || (z.drawer_hs || []).length || z.slide || z.hinge || zExtras.length);
   return h('div.tk-wall', { 'data-k': 'khoang' },
-    h('div.tk-head', {}, h('h4', {}, `Khoang ${sel.i + 1} trên ${n}`), h('div.tk-row', {},
+    h('div.tk-bay-hd', {}, h('h4', {}, `Khoang ${sel.i + 1}/${n}`), h('div.tk-row', {},
       h('button', { disabled: !sel.i, title: 'Đổi chỗ sang trái', 'aria-label': 'Đổi chỗ sang trái', onclick: edit(r => { r.splice(sel.i - 1, 0, ...r.splice(sel.i, 1)); S.bay.i--; }) }, '←'),
       h('button', { disabled: sel.i === n - 1, title: 'Đổi chỗ sang phải', 'aria-label': 'Đổi chỗ sang phải', onclick: edit(r => { r.splice(sel.i + 1, 0, ...r.splice(sel.i, 1)); S.bay.i++; }) }, '→'),
       h('button', { disabled: b.w < 2 * MIN_CABIN + 100, onclick: edit(r => { const half = Math.floor(b.w / 2), p = copy(r[sel.i]); r[sel.i].w = half; p.w = b.w - half; r.splice(sel.i + 1, 0, p); }) }, 'Chia đôi'),
@@ -1330,6 +1498,7 @@ function doorParts(r, o) {
     size: () => [h('div.tk-3', {}, mm('Rộng', o.w, v => { o.w = Math.min(v, len); o.at = clamp(o.at, 0, len - o.w); }, { min: 100 }), mm('Cao', o.h, v => { o.h = v; }, { min: 100 }), mm('Cách sàn', o.sill, v => { o.sill = v; }, { min: 0 })), chips('Bề rộng hay dùng', SIZES[o.kind].filter(v => v <= len).map(v => [v, fmt(v)]), o.w, width)],
     place: () => [h('div.tk-2', {}, mm('Tới góc đầu tường', o.at, v => { o.at = clamp(v, 0, len - o.w); }, { min: 0 }), mm('Tới góc cuối tường', len - o.at - o.w, v => { o.at = clamp(len - o.w - v, 0, len - o.w); }, { min: 0 })), chips('Vị trí trên tường', [[0, 'Sát đầu'], [Math.round((len - o.w) / 2), 'Giữa tường'], [len - o.w, 'Sát cuối']], o.at, v => { o.at = v; })],
     color: o.kind === 'trong' ? null : () => swatches(o.kind === 'di' ? 'Màu cánh' : 'Màu khung', [['', 'Mặc định', o.kind === 'di' ? '#c8a06c' : '#3a3a3c'], ...C.finishes], o.color || '', v => { o.color = v; }),
+    colorPicker: o.kind === 'trong' ? null : () => colorPicker(o.kind === 'di' ? 'Màu cánh' : 'Màu khung', [['', 'Mặc định', o.kind === 'di' ? '#c8a06c' : '#3a3a3c'], ...C.finishes], o.color || '', v => { o.color = v; }),
   };
 }
 /** Thêm một cửa cùng loại ngay bên cạnh trên cùng bức tường. */
@@ -1345,7 +1514,7 @@ function addDoor(kind, r, i, s) {
 }
 function openingPanel(r, o) {
   const P = doorParts(r, o);
-  return [head(DOORS[o.kind].name, r.a ? 'Tường tự do' : r.name), P.kind(), P.way?.(), P.leaves?.(), P.size(), P.place(), P.color?.(),
+  return [head(DOORS[o.kind].name, r.a ? 'Tường tự do' : r.name), P.kind(), P.way?.(), P.leaves?.(), P.size(), P.place(), P.colorPicker?.(),
     h('div.tk-row', {}, h('button', { onclick: () => twinDoor(r, o) }, 'Nhân bản'), h('button.danger', { onclick: () => remove() }, 'Xoá'))];
 }
 const paints = (cur, set) => h('div.tk-sw', {}, h('span', {}, 'Màu tường'), h('div', {}, PAINTS.map(c => h('button' + (c === cur ? '.on' : ''), { type: 'button', color: c, 'aria-label': 'Màu ' + c, onclick: () => { set(c); commit(); } })), h('input', { type: 'color', value: cur, 'aria-label': 'Màu khác', onchange: e => { set(e.target.value); commit(); } })));
@@ -1504,7 +1673,7 @@ function objectMenu(o) {
     sel && L.bays.length > 0 && menu.sub('khoang', icon('front'), `Khoang ${sel.i + 1}`, `trên ${L.bays.length} khoang`, () => block(bayTools(o, L, sel, editBays(o))), { wide: true, bare: true }),
     S.sizable(o) && menu.item(icon('dung'), p ? 'Mặt đứng, mặt cắt chi tiết' : 'Mặt đứng chi tiết', () => toDetail(o)),
     byParts(o) && !o.skip && menu.item(icon('print'), 'Bản vẽ sản xuất, lỗ khoan', () => goTo(`/thiet-ke/${id}/ban-ve?vat=${o.id}`)),
-    L && menu.item(icon('part'), 'Kéo chia khoang trên mặt đứng', () => { wide = innerWidth > 900; toggle('pan', true); }),
+    L && menu.item(icon('part'), 'Kéo chia khoang trên mặt đứng', () => { objTab = 'khoang'; wide = innerWidth > 900; toggle('pan', true); }),
     corner && menu.sub('goc', icon('corner'), 'Góc giao', corner.good ? 'đã ghép' : 'cần xem', () => block(corner.body()), { bad: !corner.good }),
     P?.front && menu.sub('mau', icon('color'), 'Màu cánh', colorVal(o.color), () => block(P.front())),
     P?.body && menu.sub('thung', icon('box'), 'Màu thùng', colorVal(o.color2), () => block(P.body())),
@@ -1643,10 +1812,15 @@ addEventListener('keydown', e => {
   craft = crafts({ h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own, spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o), hex: c => C.hexes.get(c)?.[2] || '#f3f1ec', panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
     handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); } });
   md = elevations({ h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts, lay: o => layOf(o)?.lay || null, bayBox, hex: c => C.hexes.get(c)?.[2] || '#d8d2c8', finish: c => C.hexes.get(c)?.[1], board: c => C.board.get(c), hardware: c => C.hwMap.get(c), company: () => C.company, print: printPages,
-    setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
+    setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; objTab = 'khoang'; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
     opening: o => { const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0); return { kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''), leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1), leaf: C.hexes.get(q.color || 'soi')?.[2], frame: q.kind === 'di' ? '#f1ede5' : C.hexes.get(q.color)?.[2] || '#55555a', hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s] }; } });
   views.append(P2, P3, md.box); stage.append(views, hintBar, pill); stage.dataset.view = view; root.replaceChildren(bar, libBox, stage, panBox, sheet); document.body.classList.add('tk-page');
-  if (!small()) { if ((recall('tk-lib') ?? (S.d.rooms.length ? '0' : '1')) === '1') root.classList.add('lib'); if (recall('tk-pan') === '1') root.classList.add('pan'); }
+  if (!small()) {
+    const wantPan = recall('tk-pan') === '1';
+    const wantLib = (recall('tk-lib') ?? (S.d.rooms.length ? '0' : '1')) === '1';
+    if (wantPan) root.classList.add('pan');
+    if (wantLib && !(compact() && wantPan)) root.classList.add('lib');
+  }
   // Khi đang đặt đồ, vùng vẽ nhận thao tác trước cả hai khung nhìn.
   for (const t of ['pointerdown', 'pointermove', 'pointerup']) views.addEventListener(t, e => { if (!S.placing || document.body.classList.contains('tk-drag')) return; e.stopPropagation(); if (e.button === 2) { if (t === 'pointerup') cancelPlacing(); return; } if (t !== 'pointerup' || e.pointerType === 'touch') placeAt(e); if (t === 'pointerup' && S.placing?.on) drop(); }, true);
   // Chạm vào bản vẽ thì đóng ngăn kéo trên màn hình nhỏ.
@@ -1654,6 +1828,7 @@ addEventListener('keydown', e => {
   views.addEventListener('contextmenu', e => e.preventDefault());
   views.addEventListener('dblclick', e => {
     if (S.sel && !plan.tool && !v3?.walk && e.target.matches('canvas')) {
+      if (S.bay) objTab = 'khoang';
       toggle('pan', true);
       if (S.bay) setTimeout(() => panBox.querySelector('[data-k=khoang]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 40);
     }

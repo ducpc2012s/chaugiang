@@ -152,7 +152,13 @@ impl Updater {
         crate::log::write(&format!("Cập nhật: {e:#}"));
         let mut s = self.lock();
         s.phase = Phase::Failed;
-        s.error = format!("{e:#}");
+        let full = format!("{e:#}");
+        let lower = full.to_lowercase();
+        s.error = if lower.contains("không kết nối") || lower.contains("dns") || lower.contains("timed out") || lower.contains("connection") || lower.contains("tls") || lower.contains("certificate") || lower.contains("network") || lower.contains("socket") {
+            "Không kết nối được máy chủ cập nhật. Kiểm tra mạng Internet hoặc thử lại sau.".into()
+        } else {
+            e.to_string()
+        };
     }
 
     /// Gọi sau `begin(Checking)`.
@@ -162,8 +168,8 @@ impl Updater {
                 Ok(r) => r,
                 // Chưa phát hành bản nào, hoặc bản mới đang được đóng gói.
                 Err(ureq::Error::StatusCode(404)) => return Ok(None),
-                Err(ureq::Error::StatusCode(c)) => bail!("GitHub trả lỗi {c}, thử lại sau"),
-                Err(e) => return Err(e).context("không kết nối được GitHub, kiểm tra Internet"),
+                Err(ureq::Error::StatusCode(c)) => bail!("Máy chủ cập nhật tạm bận (mã {c}), thử lại sau."),
+                Err(e) => return Err(e).context("Không kết nối được máy chủ cập nhật"),
             };
             let m = Manifest::parse(&res.body_mut().with_config().limit(256 * 1024).read_to_string()?)?;
             Ok(m.newer_than(VERSION).then_some(m))

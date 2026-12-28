@@ -343,99 +343,20 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                             }
                         }
 
-                        div.two.vt-ov-two {
-                            section.card.vt-card {
-                                div.vt-card-hd {
-                                    h2 { (icons::ruler()) "Nẹp dán cạnh" }
-                                    span.vt-card-hint { "Gồm +" (fmt_dec(r.edge_waste_pct)) "% hao hụt dán máy" }
-                                }
-                                @if p.edges.is_empty() {
-                                    p.vt-empty-sub { "Không cần nẹp dán cạnh." }
-                                } @else {
-                                    div.xl-wrap role="region" aria-label="Bảng nẹp dán cạnh" tabindex="0" {
-                                        table.xl.vt-tbl {
-                                            thead {
-                                                tr {
-                                                    th.rn scope="col" { "#" }
-                                                    th scope="col" { "Loại nẹp & Màu" }
-                                                    th.r scope="col" { "Cần mua" }
-                                                    th.r.von-h.noibo scope="col" { "Đơn giá" }
-                                                    th.r.von-h.noibo scope="col" { "Thành tiền" }
-                                                }
-                                            }
-                                            tbody {
-                                                @for (idx, e) in p.edges.iter().enumerate() {
-                                                    @let hex = swatch_hex(&q.book, &e.color_id);
-                                                    @let lbl = e.color.as_deref().unwrap_or(&e.edge.name);
-                                                    tr {
-                                                        td.rn { (idx + 1) }
-                                                        td {
-                                                            span.vt-inline-sw {
-                                                                (icons::color_swatch(hex, lbl))
-                                                                b { (e.title()) }
-                                                            }
-                                                        }
-                                                        td.r { b { (fmt_fixed(e.buy_m(r), 1)) " m" } }
-                                                        td.r.von-c.noibo { (fmt_money(e.unit_price)) }
-                                                        td.r.von-b.noibo { (fmt_money(e.cost(r))) }
-                                                    }
-                                                }
-                                            }
-                                            tfoot {
-                                                tr {
-                                                    td.rn { "Σ" }
-                                                    td { "Tổng cộng nẹp" }
-                                                    td.r { (fmt_fixed(total_edge_m, 1)) " m" }
-                                                    td.r.noibo {}
-                                                    td.r.von-b.noibo { (fmt_money(edges_cost)) " đ" }
-                                                }
-                                            }
-                                        }
+                        section.card.vt-card.vt-sup-card.noprint {
+                            div.vt-sup-bar {
+                                div.vt-sup-stats {
+                                    span.vt-sup-stat {
+                                        (icons::ruler())
+                                        span { "Nẹp dán cạnh: " b { (p.edges.len()) " loại" } " · " b { (fmt_fixed(total_edge_m, 1)) " m" } span.noibo { " (" b.von { (fmt_money(edges_cost)) " đ" } ")" } }
+                                    }
+                                    span.vt-sup-stat {
+                                        (icons::wrench())
+                                        span { "Phụ kiện & liên kết: " b { (p.hardware.len()) " hạng mục" } span.noibo { " (" b.von { (fmt_money(hw_cost)) " đ" } ")" } }
                                     }
                                 }
-                            }
-
-                            section.card.vt-card {
-                                div.vt-card-hd {
-                                    h2 { (icons::wrench()) "Phụ kiện" }
-                                    span.vt-card-hint { (p.hardware.len()) " hạng mục" }
-                                }
-                                @if p.hardware.is_empty() {
-                                    p.vt-empty-sub { "Chưa phát sinh phụ kiện trong các mục bóc tách." }
-                                } @else {
-                                    div.xl-wrap role="region" aria-label="Bảng phụ kiện" tabindex="0" {
-                                        table.xl.vt-tbl {
-                                            thead {
-                                                tr {
-                                                    th.rn scope="col" { "#" }
-                                                    th scope="col" { "Tên phụ kiện" }
-                                                    th.r scope="col" { "SL" }
-                                                    th.r.von-h.noibo scope="col" { "Đơn giá" }
-                                                    th.r.von-h.noibo scope="col" { "Thành tiền" }
-                                                }
-                                            }
-                                            tbody {
-                                                @for (idx, (h, n)) in p.hardware.iter().enumerate() {
-                                                    tr {
-                                                        td.rn { (idx + 1) }
-                                                        td { b { (h.name) } }
-                                                        td.r { b { (n) } " " (h.unit) }
-                                                        td.r.von-c.noibo { (fmt_money(h.price)) }
-                                                        td.r.von-b.noibo { (fmt_money(h.price * *n)) }
-                                                    }
-                                                }
-                                            }
-                                            tfoot {
-                                                tr {
-                                                    td.rn { "Σ" }
-                                                    td { "Tổng cộng phụ kiện" }
-                                                    td.r { (p.hardware.len()) " loại" }
-                                                    td.r.noibo {}
-                                                    td.r.von-b.noibo { (fmt_money(hw_cost)) " đ" }
-                                                }
-                                            }
-                                        }
-                                    }
+                                button.btn type="button" data-go-tab="supplies" {
+                                    (icons::wrench()) "Xem bảng kê & đặt mua →"
                                 }
                             }
                         }
@@ -445,19 +366,29 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                 // ==================== TAB 2: SƠ ĐỒ CẮT & BẢNG CẮT ====================
                 section.vt-panel id="vt-panel-cut" role="tabpanel" aria-labelledby="vt-tab-cut" hidden {
                     div.vt-panel-in {
-                        // Dải chọn loại ván & màu hãng
+                        // Dải chọn loại ván & màu hãng (ưu tiên tên màu lên trước, tự xuống hàng gọn gàng)
                         div.vt-bpills.noprint role="tablist" aria-label="Chọn nhóm ván" {
                             @for (idx, b) in p.boards.iter().enumerate() {
                                 @let hex = swatch_hex(&q.book, &b.color_id);
-                                @let lbl = b.color.as_deref().unwrap_or(&b.board.name);
-                                button.vt-bpill type="button" role="tab" aria-selected=(if idx == 0 { "true" } else { "false" }) data-vt-board=(idx) {
-                                    (icons::color_swatch(hex, lbl))
-                                    span.vt-bpill-t { (b.title()) }
-                                    span.vt-bpill-s {
-                                        @if b.board.by_area { "Theo m²" }
-                                        @else if b.skipped { "Chưa xếp" }
-                                        @else if let Some(e) = b.efficiency_pct() { (b.sheets()) " tấm · " (fmt_dec(e)) "%" }
-                                        @else { (b.sheets()) " tấm" }
+                                @let primary = b.color.as_deref().unwrap_or(&b.board.name);
+                                @let meta = if b.board.by_area {
+                                    format!("{} · Theo m²", b.board.name)
+                                } else if b.skipped {
+                                    format!("{} · Chưa xếp", b.board.name)
+                                } else if let Some(e) = b.efficiency_pct() {
+                                    if b.color.is_some() {
+                                        format!("{} · {} tấm · {}%", b.board.name, b.sheets(), fmt_dec(e))
+                                    } else {
+                                        format!("Dày {} mm · {} tấm · {}%", b.board.thickness, b.sheets(), fmt_dec(e))
+                                    }
+                                } else {
+                                    format!("{} · {} tấm", b.board.name, b.sheets())
+                                };
+                                button.vt-bpill type="button" role="tab" aria-selected=(if idx == 0 { "true" } else { "false" }) data-vt-board=(idx) title=(b.title()) {
+                                    (icons::color_swatch(hex, primary))
+                                    span.vt-bpill-info {
+                                        span.vt-bpill-t { (primary) }
+                                        span.vt-bpill-sub { (meta) }
                                     }
                                 }
                             }
@@ -491,11 +422,11 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                 }
 
                 // ==================== TAB 3: NẸP & PHỤ KIỆN CHI TIẾT ====================
-                section.vt-panel.noprint id="vt-panel-supplies" role="tabpanel" aria-labelledby="vt-tab-supplies" hidden {
+                section.vt-panel id="vt-panel-supplies" role="tabpanel" aria-labelledby="vt-tab-supplies" hidden {
                     div.vt-panel-in {
                         @let join_count = p.hardware.iter().filter(|(h, _)| h.id.starts_with("lk-")).count();
                         @let hw_func_count = p.hardware.len() - join_count;
-                        div.vt-fbar {
+                        div.vt-fbar.noprint {
                             div.vt-cpills role="group" aria-label="Lọc nhóm vật tư phụ" {
                                 button.vt-cpill.active type="button" data-sup-cat="all" { "Tất cả (" (supplies_count) ")" }
                                 @if !p.edges.is_empty() {
@@ -524,7 +455,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                                         thead {
                                             tr {
                                                 th.rn scope="col" { "#" }
-                                                th.c scope="col" { "Đã đặt" }
+                                                th.c.noprint scope="col" { "Đã đặt" }
                                                 th scope="col" { "Nhóm" }
                                                 th scope="col" { "Tên vật tư / Mã màu" }
                                                 th.r scope="col" { "Tinh" }
@@ -541,7 +472,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                                                 @let buy_key = format!("e:{}:{}", e.edge.id, e.color_id);
                                                 tr data-sup-row="edge" {
                                                     td.rn { (idx + 1) }
-                                                    td.c.vt-chk {
+                                                    td.c.vt-chk.noprint {
                                                         input type="checkbox" data-buy-key=(buy_key) aria-label={ "Đã đặt " (e.title()) };
                                                     }
                                                     td { span.pill.pill-edge { "Nẹp cạnh" } }
@@ -551,7 +482,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                                                             b { (e.title()) }
                                                         }
                                                     }
-                                                    td.r { (fmt_fixed(e.net_m(), 1)) " m" }
+                                                    td.r { (fmt_fixed(e.net_m(), 1)) }
                                                     td.r { b { (fmt_fixed(e.buy_m(r), 1)) } }
                                                     td.c { "m" }
                                                     td.r.von-c.noibo { (fmt_money(e.unit_price)) }
@@ -564,7 +495,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                                                 @let buy_key = format!("h:{}", h.id);
                                                 tr data-sup-row=(cat) {
                                                     td.rn { (p.edges.len() + idx + 1) }
-                                                    td.c.vt-chk {
+                                                    td.c.vt-chk.noprint {
                                                         input type="checkbox" data-buy-key=(buy_key) aria-label={ "Đã đặt " (h.name) };
                                                     }
                                                     td {
@@ -583,7 +514,7 @@ pub fn page_of(q: &Quote, p: &Production) -> Html {
                                         tfoot {
                                             tr {
                                                 td.rn { "Σ" }
-                                                td {}
+                                                td.noprint {}
                                                 td colspan="5" { "Tổng cộng Nẹp dán cạnh & Phụ kiện (" (supplies_count) " mục)" }
                                                 td.r.noibo {}
                                                 td.r.von-b.noibo { (fmt_money(edges_cost + hw_cost)) " đ" }

@@ -219,9 +219,18 @@ export function crafts(x) {
   const sizeOf = c => (c.kind === 'tron' ? `Ø${fmt(c.a)}` : c.kind === 'bo' ? `R${fmt(c.a)}` : c.kind === 'vong' ? `cong ${fmt(c.b)}` : `${fmt(c.a)} × ${fmt(c.b)}`);
 
   function frame(p) {
-    const across = p.ax[0] === 0 || (p.ax[0] === 2 && p.ax[1] === 1) ? 0 : 1, up = 1 - across, sw = p.size[across], sh = p.size[up], room = Math.min(innerWidth < 760 ? innerWidth - 56 : Math.min(innerWidth - 460, 680), 680), k = Math.min((room - 90) / sw, (Math.min(innerHeight - (innerWidth < 760 ? 420 : 250), 540) - 70) / sh, 1), pad = [46, 30], flip = p.ax[up] === 1;
+    const across = p.ax[0] === 0 || (p.ax[0] === 2 && p.ax[1] === 1) ? 0 : 1, up = 1 - across, sw = p.size[across], sh = p.size[up], room = Math.min(innerWidth < 760 ? innerWidth - 56 : Math.min(innerWidth - 480, 680), 680), k = Math.min((room - 108) / sw, (Math.min(innerHeight - (innerWidth < 760 ? 420 : 250), 540) - 76) / sh, 1), pad = [54, 32], flip = p.ax[up] === 1;
     const P = (a, b) => { const v = [a, b], u = v[across] / 10, t = v[up] / 10; return [pad[0] + u * k, pad[1] + (flip ? sh - t : t) * k]; };
     const back = (X, Y) => { const v = [0, 0]; v[across] = (X - pad[0]) / k; const t = (Y - pad[1]) / k; v[up] = flip ? sh - t : t; return v; }; return { k, P, back, across, up, sw, sh, pad, W: sw * k + pad[0] * 2, H: sh * k + pad[1] * 2 };
+  }
+  function edgeInfo(p) {
+    const lblL = NAMES[p.ax[0]] || ['đầu', 'cuối'], lblW = NAMES[p.ax[1]] || ['sau', 'trước'];
+    return [
+      { idx: 0, name: cap(lblW[0]), len: p.size[0] },
+      { idx: 1, name: cap(lblW[1]), len: p.size[0] },
+      { idx: 2, name: cap(lblL[0]), len: p.size[1] },
+      { idx: 3, name: cap(lblL[1]), len: p.size[1] },
+    ];
   }
   function ghost(p, c, F) {
     const [l, w] = p.size, e = along(c.at), q = (a, b) => F.P(a * 10, b * 10), box = (a, b, r) => { const [x0, y0] = q(a[0], a[1]), [x1, y1] = q(b[0], b[1]); return E('rect', { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0), rx: r * F.k }); };
@@ -241,7 +250,7 @@ export function crafts(x) {
     const F = frame(p), svg = E('svg', { viewBox: `0 0 ${F.W} ${F.H}`, width: F.W, height: F.H, class: 'kh-tam', role: 'group', 'aria-label': `Hình tấm ${p.name}` }), form = p.form || {}, solid = form.o?.length ? form.o : p.ell?.[0] ? [[0, 0, 0], [p.size[0] * 10, 0, 0], [p.size[0] * 10, (p.size[1] - p.ell[1]) * 10, 0], [(p.size[0] - p.ell[0]) * 10, (p.size[1] - p.ell[1]) * 10, 0], [(p.size[0] - p.ell[0]) * 10, p.size[1] * 10, 0], [0, p.size[1] * 10, 0]] : rectPath(p.size.map(v => v * 10));
     const fillHex = x.hex(p.color || (p.role === 'canh' ? dlgObj().color : dlgObj().color2));
     svg.append(E('rect', { x: F.pad[0], y: F.pad[1], width: F.sw * F.k, height: F.sh * F.k, class: 'kho' }), E('path', { d: [solid, ...(form.h || [])].map(q => svgPath(q, F.P, F.k / 10)).join(''), 'fill-rule': 'evenodd', class: 'van', fill: fillHex }));
-    // Vẽ đường cam đậm biểu thị các cạnh đang dán nẹp.
+    // Vẽ đường cam đậm và nhãn đồng bộ cả 4 cạnh khớp 1-1 với 4 nút dán cạnh.
     const [L10, W10] = [p.size[0] * 10, p.size[1] * 10];
     const segs = [
       [F.P(0, 0), F.P(L10, 0)],
@@ -249,14 +258,21 @@ export function crafts(x) {
       [F.P(0, 0), F.P(0, W10)],
       [F.P(L10, 0), F.P(L10, W10)],
     ];
-    (p.band || []).forEach((on, idx) => {
-      if (!on) return;
-      const [[x1, y1], [x2, y2]] = segs[idx];
-      svg.append(E('line', { x1, y1, x2, y2, class: 'kh-nep' }));
+    const cx = F.pad[0] + F.sw * F.k / 2, cy = F.pad[1] + F.sh * F.k / 2, y1 = F.pad[1] + F.sh * F.k, x1 = F.pad[0] + F.sw * F.k;
+    const T = (X, Y, t, turn, cls) => E('text', { x: X, y: Y, class: cls, transform: turn ? `rotate(-90 ${X} ${Y})` : undefined }, t);
+    const edges = edgeInfo(p), band = p.band || [];
+    segs.forEach(([[ax, ay], [bx, by]], idx) => {
+      const on = !!band[idx], e = edges[idx];
+      if (on) svg.append(E('line', { x1: ax, y1: ay, x2: bx, y2: by, class: 'kh-nep' }));
+      const horiz = Math.abs(ay - by) < 1, mx = (ax + bx) / 2, my = (ay + by) / 2;
+      const lbl = `${e.name} · ${fmt(e.len)}`;
+      if (horiz) {
+        svg.append(T(cx, my < cy ? F.pad[1] - 12 : y1 + 19, lbl, false, on ? 'on' : undefined));
+      } else {
+        svg.append(T(mx < cx ? F.pad[0] - 16 : x1 + 19, cy, lbl, true, on ? 'on' : undefined));
+      }
     });
     for (const m of form.c || []) for (const r of [m[0], m[1]]) if (r) { const [a, b] = [F.P(r[0], r[1]), F.P(r[2], r[3])]; svg.append(E('rect', { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]), class: 'phay' })); }
-    const T = (X, Y, t, turn) => E('text', { x: X, y: Y, transform: turn ? `rotate(-90 ${X} ${Y})` : undefined }, t), nm = NAMES[p.ax[F.across]], nu = NAMES[p.ax[F.up]], cx = F.pad[0] + F.sw * F.k / 2, cy = F.pad[1] + F.sh * F.k / 2, y1 = F.pad[1] + F.sh * F.k;
-    svg.append(T(cx, F.pad[1] - 12, fmt(F.sw)), T(F.pad[0] - 12, cy, fmt(F.sh), true), T(cx, y1 + 18, p.ax[F.up] === 1 ? nu[0] : nu[1]), T(F.pad[0] + F.sw * F.k + 16, cy, nm[1], true));
     list.forEach((c, i) => {
       const g = ghost(p, c, F); g.setAttribute('class', 'net' + (i === dlg.sel ? ' on' : '')); g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button'); g.setAttribute('aria-label', `${labelOf(C.cuts, c.kind)} ${sizeOf(c)}`); g.addEventListener('focus', () => { if (dlg.sel !== i && !dlg.drag) { dlg.sel = i; render(); } });
       g.addEventListener('pointerdown', e => grab(e, i, p, F, svg)); svg.append(g);
@@ -278,15 +294,10 @@ export function crafts(x) {
   function spread() { const o = dlgObj(), p = dlgPiece(), l = copy(cutsOf(o, dlg.key)), to = cuttable(o).filter(q => q.key !== p.key && q.name === p.name && q.ax.join() === p.ax.join()); to.forEach(q => write(o, q.key, l)); commit(); render(); toast(`Đã chép sang ${to.length} tấm ${nice(p).toLowerCase()} khác`, true); }
 
   function editTabBody(o, p) {
-    const ed = panelEditsOf(o)[p.key] || {}, hasEdit = !isEmptyEdit(ed);
+    const ed = panelEditsOf(o)[p.key] || {};
     const pad = ed.pad || [0, 0, 0, 0], sh = ed.shift || [0, 0, 0], curBand = ed.band || p.band || [false, false, false, false];
     const lblL = NAMES[p.ax[0]] || ['đầu', 'cuối'], lblW = NAMES[p.ax[1]] || ['sau', 'trước'];
-    const bandLabels = [
-      `Cạnh ${lblW[0]} (dài)`,
-      `Cạnh ${lblW[1]} (dài)`,
-      `Cạnh ${lblL[0]} (rộng)`,
-      `Cạnh ${lblL[1]} (rộng)`,
-    ];
+    const edges = edgeInfo(p);
     const selBox = (label, list, val, onSet, emptyLabel) => h('label.f', {}, h('span', {}, label),
       h('select', { onchange: e => onSet(e.target.value) },
         emptyLabel !== undefined && h('option', { value: '', selected: !val }, emptyLabel),
@@ -300,12 +311,16 @@ export function crafts(x) {
       h('h4', {}, 'Vật liệu & Màu sắc riêng'),
       selBox('Loại ván', C.boards, ed.board || '', v => mutatePanelEdit(o, p.key, q => { q.board = v; }), `Mặc định (${C.board.get(p.board) || p.board})`),
       selBox('Mã màu ván', colorOpts, ed.color || '', v => mutatePanelEdit(o, p.key, q => { q.color = v; }), 'Theo màu tủ / ô'),
-      h('h4', {}, 'Dán cạnh 4 mép (đường cam trên hình)'),
+      h('div.kh-nep-hd', {},
+        h('h4', {}, 'Dán cạnh 4 mép (đường cam)'),
+        h('div.tk-row', {},
+          h('button', { type: 'button', onclick: () => mutatePanelEdit(o, p.key, q => { q.band = [true, true, true, true]; }) }, '4 cạnh'),
+          h('button', { type: 'button', onclick: () => mutatePanelEdit(o, p.key, q => { q.band = [false, false, false, false]; }) }, 'Bỏ hết'))),
       selBox('Loại nẹp', C.edges, ed.edge || '', v => mutatePanelEdit(o, p.key, q => { q.edge = v; }), `Mặc định (${labelOf(C.edges, p.edge) || p.edge || 'không'})`),
-      h('div.kh-nep-grid', {}, bandLabels.map((txt, idx) => h('button' + (curBand[idx] ? '.on' : ''), {
-        type: 'button', 'aria-pressed': String(!!curBand[idx]),
-        onclick: () => mutatePanelEdit(o, p.key, q => { const b = [...(q.band || p.band || [false, false, false, false])]; b[idx] = !b[idx]; q.band = b; })
-      }, (curBand[idx] ? '✓ ' : '') + txt))),
+      h('div.kh-nep-grid', {}, edges.map(e => h('button' + (curBand[e.idx] ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(!!curBand[e.idx]),
+        onclick: () => mutatePanelEdit(o, p.key, q => { const b = [...(q.band || p.band || [false, false, false, false])]; b[e.idx] = !b[e.idx]; q.band = b; })
+      }, `${curBand[e.idx] ? '✓ ' : ''}${e.name} (${fmt(e.len)})`))),
       h('h4', {}, 'Nới rộng / Cắt bớt 4 mép (±mm)'),
       h('div.tk-2', {},
         signedNum(`Mép ${lblL[0]}`, pad[0], v => mutatePanelEdit(o, p.key, q => { q.pad[0] = v; }), 'pe-p0'),
@@ -321,8 +336,7 @@ export function crafts(x) {
       h('label.f', {}, h('span', {}, 'Ghi chú cho thợ (in bản vẽ)'),
         h('input', { value: ed.note || '', placeholder: 'Vd: cắt chéo tại công trình, dán nẹp 45mm…', 'data-f': 'pe-note', onchange: e => mutatePanelEdit(o, p.key, q => { q.note = e.target.value.trim(); }) })),
       h('div.tk-row', {},
-        h('button.danger', { type: 'button', onclick: () => { mutatePanelEdit(o, p.key, q => { q.omit = true; }); toast(`Đã ẩn tấm ${place(p)} khỏi tủ & bảng cắt`, true); } }, 'Ẩn / Bỏ tấm này'),
-        hasEdit && h('button', { type: 'button', onclick: () => { resetPanelEdit(o, p.key); toast('Đã khôi phục tấm về mặc định', true); } }, 'Khôi phục tấm')),
+        h('button.danger', { type: 'button', onclick: () => { mutatePanelEdit(o, p.key, q => { q.omit = true; }); toast(`Đã ẩn tấm ${place(p)} khỏi tủ & bảng cắt`, true); } }, 'Ẩn / Bỏ tấm này')),
       omittedKeys.length > 0 && h('div.kh-so', {},
         h('h4', {}, `Tấm đã ẩn (${omittedKeys.length})`),
         omittedKeys.map(ok => h('div.tk-row', {}, h('small', {}, ok), h('button', { type: 'button', onclick: () => { mutatePanelEdit(o, ok, q => { q.omit = false; }); dlg.key = ok; } }, 'Hiện lại')))),
@@ -400,8 +414,8 @@ export function crafts(x) {
     if (live) { const old = dlg.el.querySelector('.kh-tam'); if (old) { old.replaceWith(board(p, list)); return; } }
     const lost = [...(S.info?.objects[o.id]?.notes || [])].filter(t => t.startsWith(p.name) && t.includes('đã bỏ')), groups = new Map();
     for (const q of all) { const k = readKey(q.key), g = !k || k.at === 's' ? 'Chung & hồi kết thúc' : k.at === 'ex' ? 'Tấm rời thêm mới' : `Khoang ${k.i + 1}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(q); }
-    const roll = ['.kh-than', '.kh-ben'].map(q => dlg.el.querySelector(q)?.scrollTop || 0);
-    const edits = panelEditsOf(o);
+    const roll = ['.kh-than', '.kh-ben-scroll'].map(q => dlg.el.querySelector(q)?.scrollTop || 0);
+    const edits = panelEditsOf(o), hasEdit = !isEmptyEdit(edits[p.key]);
     const canCut = !p.out && !/ô chai|ô chéo|Vách chéo/.test(p.name);
     const tabBar = h('div.tk-seg', { role: 'tablist', 'aria-label': 'Chế độ sửa tấm' }, [
       ['sua', 'Sửa tấm'],
@@ -438,8 +452,14 @@ export function crafts(x) {
           h('div.kh-khung', {}, board(p, list)),
           h('small.mute', {}, `Ván: ${C.board.get(p.board) || p.board} · Nẹp: ${labelOf(C.edges, p.edge) || 'Không'} · Dán ${(p.band || []).filter(Boolean).length}/4 cạnh`),
           lost.map(t => h('p.tk-warn', {}, t))),
-        h('div.kh-ben', {}, tabBar, rightBody, h('button.primary', { type: 'button', onclick: closeCut }, 'Xong')))));
-    ['.kh-than', '.kh-ben'].forEach((q, i) => { dlg.el.querySelector(q).scrollTop = roll[i]; });
+        h('div.kh-ben', {},
+          h('div.kh-ben-top', {}, tabBar),
+          h('div.kh-ben-scroll', {}, rightBody),
+          h('div.kh-ben-foot', {},
+            h('div.kh-ben-foot-l', {},
+              hasEdit && h('button', { type: 'button', onclick: () => { resetPanelEdit(o, p.key); toast('Đã khôi phục tấm về mặc định', true); } }, 'Khôi phục tấm')),
+            h('button.primary', { type: 'button', onclick: closeCut }, 'Xong'))))));
+    ['.kh-than', '.kh-ben-scroll'].forEach((q, i) => { const el = dlg.el.querySelector(q); if (el) el.scrollTop = roll[i]; });
     if (key) { const n = dlg.el.querySelector(`[data-f="${CSS.escape(key)}"]`); n?.focus({ preventScroll: true }); if (n?.matches('input')) n.select(); }
   }
 
@@ -452,14 +472,23 @@ export function crafts(x) {
       st && menu.sub('kieu', x.icon('canh'), 'Kiểu cánh', lookText(o, 'style'), () => block(stylePart(o)), { wide: true }), st && menu.sub('nam', x.icon('nam'), 'Tay nắm', lookText(o, 'pull'), () => block(pullPart(o)), { wide: true }),
       split(o) && menu.sub('dau', x.icon('bo'), 'Bo đầu tủ', [0, 1].some(k => tipOf(o, k)) ? 'có bo' : '', () => block(tipPart(o))), st && menu.sub('bo', x.icon('decor'), 'Bộ phong cách', '', () => block(setPart(o)), { wide: true }), menu.sep()];
   }
-  /** Các mục trong bảng thông số. */
-  function section(o) {
-    if (!x.byParts(o)) return null; const st = styled(o), cnt = editedCount(o);
+  /** Các phần dùng trong tab Cấu tạo & Vật tư của bảng thông số 4 tab. */
+  function panelButton(o) {
+    if (!x.byParts(o) || !editablePanels(o).length) return null;
+    const cnt = editedCount(o);
+    return h('button.tk-cta-panel', { type: 'button', onclick: () => openCut(o, part(o)?.key, 'sua') }, x.icon('khoet'), cnt > 0 ? `Chỉnh từng tấm ván & CNC (${cnt} đã sửa)` : 'Chỉnh từng tấm ván & Khoét CNC');
+  }
+  function styleSection(o) {
+    if (!x.byParts(o)) return null; const st = styled(o);
     return [
-      editablePanels(o).length > 0 && h('button.tk-dung', { type: 'button', onclick: () => openCut(o, part(o)?.key, 'sua') }, x.icon('khoet'), cnt > 0 ? `Chỉnh từng tấm ván & CNC (${cnt} đã sửa)` : 'Chỉnh từng tấm ván & Khoét CNC'),
-      st && h('details', { 'data-k': 'kieu' }, h('summary', {}, `Kiểu cánh: ${labelOf(C.styles, spec(o).style)}`), stylePart(o)), st && h('details', { 'data-k': 'nam' }, h('summary', {}, `Tay nắm: ${labelOf(C.pulls, spec(o).pull).replace(/ \(.*/, '')}`), pullPart(o)), st && h('details', { 'data-k': 'bo' }, h('summary', {}, 'Bộ phong cách'), setPart(o)),
+      st && h('details', { 'data-k': 'kieu' }, h('summary', {}, `Kiểu cánh: ${labelOf(C.styles, spec(o).style)}`), stylePart(o)),
+      st && h('details', { 'data-k': 'nam' }, h('summary', {}, `Tay nắm: ${labelOf(C.pulls, spec(o).pull).replace(/ \(.*/, '')}`), pullPart(o)),
       split(o) && h('details', { 'data-k': 'dau' }, h('summary', {}, 'Bo đầu tủ'), tipPart(o)),
+      st && h('details', { 'data-k': 'bo' }, h('summary', {}, 'Bộ phong cách chi tiết (12 mẫu)'), setPart(o)),
     ];
   }
-  return { reset: () => { seenKey = ''; }, items, section, part, rackPart, openCut, refresh: () => render(), get isOpen() { return !!dlg; }, styled, tipOf };
+  function section(o) {
+    return [panelButton(o), styleSection(o)].filter(Boolean);
+  }
+  return { reset: () => { seenKey = ''; }, items, section, panelButton, styleSection, part, rackPart, openCut, refresh: () => render(), get isOpen() { return !!dlg; }, styled, tipOf };
 }

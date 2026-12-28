@@ -68,13 +68,12 @@ pub fn library(l: &Library, tab: &str, g: &Group, stale_drafts: usize) -> Html {
                     }
                 }
             }
-            div.actions {
-                @if stale_drafts > 0 {
+            @if stale_drafts > 0 {
+                div.actions {
                     span.sync-pill.noibo title="Báo giá đang soạn chưa cập nhật theo giá mới" {
                         (icons::sync()) (stale_drafts) " báo giá nháp"
                     }
                 }
-                (cost_toggle_icon())
             }
         }
         @if stale_drafts > 0 {
@@ -109,7 +108,7 @@ pub fn library(l: &Library, tab: &str, g: &Group, stale_drafts: usize) -> Html {
             "loi-nhuan" => section.card { (profits(l)) },
             _ => (products(l, g)),
         } }
-        @if tab != "san-pham" { p.empty.khi-an { "Giá vốn đang được ẩn. Bấm biểu tượng con mắt để hiện lại phần này." } }
+        @if tab != "san-pham" { p.empty.khi-an { "Giá vốn đang được ẩn. Bấm nút “Khách xem” ở góc dưới thanh điều hướng bên trái để hiện lại." } }
         p.mute.foot { "Thay đổi ở đây áp dụng ngay cho Thiết kế 3D và báo giá lập mới. Báo giá đã gửi giữ nguyên giá cũ; báo giá đang soạn có thể đồng bộ bất cứ lúc nào." }
     };
     page("Bảng giá", Tab::Library, body)
@@ -137,13 +136,16 @@ fn zero_price_used(l: &Library) -> Vec<String> {
     out
 }
 
-/// Quy cách ghép và khoan: không phải giá nên nằm ở phần Cài đặt.
+/// Quy cách ghép và khoan: đã tích hợp vào Cài đặt → Liên kết & khoan CNC (giữ đường dẫn cũ tương thích).
 fn joinery(l: &Library) -> Html {
     page("Liên kết & khoan", Tab::Settings, html! {
         div.bar {
             div.titled {
-                a.btn.icon-btn href="/cai-dat" title="Quay lại Cài đặt" aria-label="Quay lại Cài đặt" { (icons::arrow_left()) }
+                a.btn.icon-btn href="/cai-dat?muc=lien-ket" title="Mở trong Cài đặt" aria-label="Mở trong Cài đặt" { (icons::arrow_left()) }
                 h1 { "Liên kết & khoan" }
+            }
+            div.actions {
+                a.btn href="/cai-dat?muc=lien-ket" { (icons::settings()) "Mở trong Cài đặt" }
             }
         }
         section.card #lib-lien-ket {
@@ -161,8 +163,8 @@ fn tools(kind: &str, add: &str, what: &str, primary_von: bool, left: Html, extra
             div.lt-left { (left) }
             div.actions {
                 button.primary.von-btn[primary_von] data-act={ "add:" (kind) } { (icons::plus()) (add) }
-                details.menu {
-                    summary title={ "Tăng / giảm hàng loạt " (what) } aria-label="Thao tác hàng loạt" { (icons::percent()) }
+                details.menu.menu-labeled {
+                    summary title={ "Tăng / giảm hàng loạt " (what) } { (icons::percent()) "Đổi % loạt" }
                     div.bulk {
                         label for={ "bulk-" (kind) } { "Tăng / giảm mọi " (what) }
                         span.box { input.num id={ "bulk-" (kind) } placeholder="5 hoặc -3"; i { "%" } }
@@ -209,17 +211,17 @@ fn boards(l: &Library) -> Html {
                 tr.xl-row {
                     td.rn { (idx + 1) }
                     td.name { (input(&k("name"), &b.name, "Tên ván").bare()) }
-                    td { (select_bare(&k("surface"), b.surface_kind().code(), "Bề mặt ván", BoardSurface::ALL.iter().map(|s| (s.code(), s.label())))) }
-                    td { (select_bare(&k("default_edge"), &b.default_edge, "Nẹp mặc định", edges())) }
+                    td.col-surf { (select_bare(&k("surface"), b.surface_kind().code(), "Bề mặt ván", BoardSurface::ALL.iter().map(|s| (s.code(), s.label())))) }
+                    td.col-edge { (select_bare(&k("default_edge"), &b.default_edge, "Nẹp mặc định", edges())) }
                     td.gia {
                         (input(&k("price"), &fmt_money(b.price), "Giá nhập").num().bare())
                         @if b.price == 0 { small.lo.pad { "chưa có giá" } }
                     }
-                    td { (select_bare(&k("by_area"), if b.by_area { "1" } else { "0" }, "Mua theo", [("0", "tấm"), ("1", "m²")])) }
+                    td.col-mode { (select_bare(&k("by_area"), if b.by_area { "1" } else { "0" }, "Mua theo", [("0", "tấm"), ("1", "m²")])) }
                     td.r.pad.mute { (fmt_money(if b.by_area { b.price } else { to_vnd(rust_decimal::Decimal::from(b.price) / m2(b.sheet_l * b.sheet_w)) })) }
-                    td { (input(&k("thickness"), &b.thickness.to_string(), "Độ dày").num().bare()) }
-                    td { (input(&k("sheet_l"), &b.sheet_l.to_string(), "Dài tấm").num().bare()) }
-                    td { (input(&k("sheet_w"), &b.sheet_w.to_string(), "Rộng tấm").num().bare()) }
+                    td.col-dim { (input(&k("thickness"), &b.thickness.to_string(), "Độ dày").num().bare()) }
+                    td.col-dim { (input(&k("sheet_l"), &b.sheet_l.to_string(), "Dài tấm").num().bare()) }
+                    td.col-dim { (input(&k("sheet_w"), &b.sheet_w.to_string(), "Rộng tấm").num().bare()) }
                     td.c { input type="checkbox" id=(k("grain")) data-k=(k("grain")) checked[b.grain] aria-label="Có vân, không xoay khi cắt"; }
                     td.c { (del("board", &b.id, &b.name)) }
                 }
@@ -305,16 +307,19 @@ fn colors(l: &Library, g: &Group) -> Html {
                 tbody { @for (idx, c) in l.book.colors.iter().filter(shown).enumerate() {
                     @let k = |f: &str| format!("color.{}.{f}", c.id);
                     @let gval = match c.grain { None => "", Some(true) => "1", Some(false) => "0" };
+                    @let is_brand_group = c.group == "Mã màu hãng";
+                    @let brand_hint = if is_brand_group { "An Cường" } else { "—" };
+                    @let sku_hint = if is_brand_group { "MS 388 EV" } else { "—" };
                     tr.xl-row {
                         td.rn { (idx + 1) }
                         td.c { input.swatch type="color" id=(k("hex")) data-k=(k("hex")) value=(c.hex) aria-label={ "Màu hiển thị " (c.name) }; }
-                        td { (input(&k("brand"), &c.brand, "Hãng").hint("An Cường").list("dshangs").bare()) }
-                        td { input.sku-in id=(k("sku")) data-k=(k("sku")) value=(c.sku) placeholder="MS 388 EV" aria-label="Mã hãng" autocomplete="off"; }
+                        td.cbrand { (input(&k("brand"), &c.brand, "Hãng").hint(brand_hint).list("dshangs").bare()) }
+                        td.csku { input.sku-in id=(k("sku")) data-k=(k("sku")) value=(c.sku) placeholder=(sku_hint) aria-label="Mã hãng" autocomplete="off"; }
                         td.cname { (input(&k("name"), &c.name, "Tên màu").bare()) }
                         td.cgroup { (input(&k("group"), &c.group, "Nhóm màu").list("dsnhommau").bare()) }
-                        td { (select_bare(&k("pattern"), &c.pattern, "Kiểu vân", patterns)) }
-                        td { (select_bare(&k("board"), &c.board, "Ván mặc định", board_opts())) }
-                        td { (select_bare(&k("edge"), &c.edge, "Nẹp mặc định", edge_opts())) }
+                        td.cpat { (select_bare(&k("pattern"), &c.pattern, "Kiểu vân", patterns)) }
+                        td.cboard { (select_bare(&k("board"), &c.board, "Ván mặc định", board_opts())) }
+                        td.cedge { (select_bare(&k("edge"), &c.edge, "Nẹp mặc định", edge_opts())) }
                         td.gia { (input(&k("price"), &mm(c.price), "Giá nhập riêng").num().hint("theo ván").bare()) }
                         td.gia { (input(&k("edge_price"), &mm(c.edge_price), "Giá nẹp riêng").num().hint("theo nẹp").bare()) }
                         td.cgrain { (select_bare(&k("grain"), gval, "Chiều vân", grain_opts)) }
@@ -343,9 +348,9 @@ fn edges(l: &Library) -> Html {
             tbody { @for (idx, b) in l.book.edges.iter().enumerate() { tr.xl-row {
                 td.rn { (idx + 1) }
                 td.name { (input(&format!("edge.{}.name", b.id), &b.name, "Tên nẹp").bare()) }
-                td { (input(&format!("edge.{}.width", b.id), &mm(b.width), "Khổ rộng nẹp: 21 mm (ván đơn), 45 mm (ván đôi)").num().bare()) }
-                td { (input(&format!("edge.{}.thick", b.id), &fmt_dec(rust_decimal::Decimal::new(b.thick, 1)), "Độ dày nẹp, trừ vào khổ cắt").num().bare()) }
-                td { @if b.width < 35 { (select_bare(&format!("edge.{}.wide_id", b.id), &b.wide_id, "Nẹp ván đôi", wide_opts())) } @else { span.mute.nho { "Nẹp khổ lớn" } } }
+                td.col-dim { (input(&format!("edge.{}.width", b.id), &mm(b.width), "Khổ rộng nẹp: 21 mm (ván đơn), 45 mm (ván đôi)").num().bare()) }
+                td.col-dim { (input(&format!("edge.{}.thick", b.id), &fmt_dec(rust_decimal::Decimal::new(b.thick, 1)), "Độ dày nẹp, trừ vào khổ cắt").num().bare()) }
+                td.col-edge { @if b.width < 35 { (select_bare(&format!("edge.{}.wide_id", b.id), &b.wide_id, "Nẹp ván đôi", wide_opts())) } @else { span.mute.nho.pad { "Nẹp khổ lớn" } } }
                 td.gia { (input(&format!("edge.{}.price", b.id), &fmt_money(b.price), "Giá nhập mỗi mét").num().bare()) }
                 td.c { (del("edge", &b.id, &b.name)) }
             } } }
@@ -370,8 +375,8 @@ fn hardware(l: &Library) -> Html {
                 tr.xl-row {
                     td.rn { (idx + 1) }
                     td.name { (input(&k("name"), &b.name, "Tên phụ kiện").bare()) }
-                    td { (select_bare(&k("kind"), b.kind.code(), "Loại", HwKind::ALL.iter().map(|k| (k.code(), k.label())))) }
-                    td { (input(&k("unit"), &b.unit, "Đơn vị").bare()) }
+                    td.col-surf { (select_bare(&k("kind"), b.kind.code(), "Loại", HwKind::ALL.iter().map(|k| (k.code(), k.label())))) }
+                    td.col-mode { (input(&k("unit"), &b.unit, "Đơn vị").bare()) }
                     td.gia { (input(&k("price"), &fmt_money(b.price), "Giá nhập").num().bare()) }
                     td.c { (del("hwd", &b.id, &b.name)) }
                 }

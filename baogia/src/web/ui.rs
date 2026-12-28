@@ -17,10 +17,25 @@ pub fn page(title: &str, tab: Tab, body: Html) -> Html {
     page_with(title, tab, body, None)
 }
 
+/// Gợi ý ngắn ở thanh trạng thái cuối trang, phù hợp đúng ngữ cảnh từng màn hình.
+fn status_hint(tab: Tab, title: &str) -> &'static str {
+    match tab {
+        Tab::Settings => "Thay đổi được tự động lưu tức thì · Dữ liệu lưu cục bộ trên máy",
+        Tab::Design => "Kéo thả mẫu vào phòng · Chuột phải để tuỳ chỉnh · Tự động lưu",
+        Tab::Library => "↑↓ chuyển dòng · Enter xác nhận · Để trống Giá báo để tự tính theo giá vốn + lãi",
+        Tab::Quotes if title == "Báo giá" => "Bấm thẻ thống kê để lọc nhanh · Gõ tên khách, SĐT hoặc số báo giá để tìm",
+        Tab::Quotes if title.starts_with("Vật tư") => "Bấm chi tiết trên sơ đồ hoặc dòng bảng cắt để đối chiếu · Phóng to để xem kích thước xưởng",
+        Tab::Quotes if title.starts_with("Bản vẽ") => "Chọn từng tủ ở thanh trên để xem gọn · Bấm Xem tất cả khi cần in trọn bộ",
+        Tab::Quotes => "↑↓ chuyển dòng · Enter xác nhận · Tab sang cột · Chuột phải mở menu · Esc đóng bảng chi tiết",
+        Tab::None => "",
+    }
+}
+
 /// `module`: trang có giao diện vẽ riêng nạp thêm một mô-đun JavaScript.
 pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Html {
     let on = |t| if t == tab { Some("page") } else { None };
     let has_shell = tab != Tab::None;
+    let hint = status_hint(tab, title);
     html! {
         (DOCTYPE)
         html lang="vi" {
@@ -42,16 +57,16 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
                             img src="/static/favicon.svg" alt="" width="30" height="30";
                         }
                         nav aria-label="Chính" {
-                            a href="/" aria-current=[on(Tab::Quotes)] title="Báo giá" data-tip="Báo giá" {
+                            a href="/" aria-current=[on(Tab::Quotes)] title="Danh sách báo giá" {
                                 (icons::quote()) span.nav-t { "Báo giá" }
                             }
-                            a href="/thiet-ke" aria-current=[on(Tab::Design)] title="Thiết kế 3D" data-tip="Thiết kế 3D" {
+                            a href="/thiet-ke" aria-current=[on(Tab::Design)] title="Thiết kế nội thất 3D" {
                                 (icons::cube()) span.nav-t { "3D" }
                             }
-                            a href="/bang-gia" aria-current=[on(Tab::Library)] title="Bảng giá" data-tip="Bảng giá" {
+                            a href="/bang-gia" aria-current=[on(Tab::Library)] title="Bảng giá vật tư & sản phẩm" {
                                 (icons::pricebook()) span.nav-t { "Bảng giá" }
                             }
-                            a href="/cai-dat" aria-current=[on(Tab::Settings)] title="Cài đặt" data-tip="Cài đặt" {
+                            a href="/cai-dat" aria-current=[on(Tab::Settings)] title="Cài đặt xưởng & hệ thống" {
                                 (icons::settings()) span.nav-t { "Cài đặt" }
                             }
                         }
@@ -66,7 +81,7 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
                         span.sb-left {
                             b { "Châu Giang" }
                             span.sb-sep { "·" }
-                            span.sb-hint { "↑↓ chuyển dòng · Enter xác nhận · Tab sang cột · Chuột phải mở menu" }
+                            span.sb-hint { (hint) }
                         }
                         span.sb-right {
                             span #upd-slot {}
@@ -176,12 +191,12 @@ pub fn mm(v: i64) -> String {
     if v == 0 { String::new() } else { fmt_money(v) }
 }
 
-/// Nút icon-only che giá vốn và lãi (dùng trên thanh rail và thanh công cụ).
+/// Nút che giá vốn và lãi trên thanh rail (hiện trên mọi màn hình, kể cả 3D).
 pub fn cost_toggle_icon() -> Html {
     html! {
-        button.icon-btn.cost-btn data-toggle="an-gia-von" title="Ẩn / hiện giá vốn khi ngồi cạnh khách" aria-label="Ẩn hoặc hiện giá vốn" data-tip="Ẩn/hiện giá vốn" {
-            span.khi-hien { (icons::eye()) }
-            span.khi-an { (icons::eye_off()) }
+        button.icon-btn.cost-btn type="button" data-toggle="an-gia-von" title="Ẩn / hiện giá vốn khi ngồi cạnh khách" aria-label="Ẩn hoặc hiện giá vốn" data-tip="Ẩn/hiện giá vốn khi ngồi cạnh khách" {
+            span.khi-hien { (icons::eye()) span.nav-t { "Giá vốn" } }
+            span.khi-an { (icons::eye_off()) span.nav-t { "Khách xem" } }
         }
     }
 }

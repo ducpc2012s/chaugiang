@@ -59,10 +59,27 @@ function morph(a, b) {
   if (val !== null && a.value !== val && !keep(a)) a.value = val;
 }
 
+let bomTab = 'gia';
+function syncBomSheet() {
+  const sheet = $('#bom-sheet');
+  if (!sheet) return;
+  const tabs = [...sheet.querySelectorAll('[data-bom-tab]')];
+  if (!tabs.length) return;
+  if (!tabs.some(t => t.dataset.bomTab === bomTab)) bomTab = tabs[0].dataset.bomTab;
+  for (const t of tabs) {
+    const on = t.dataset.bomTab === bomTab;
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+    t.tabIndex = on ? 0 : -1;
+  }
+  for (const p of sheet.querySelectorAll('[data-bom-pane]')) {
+    p.hidden = p.dataset.bomPane !== bomTab;
+  }
+}
+
 function show(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const next = $('#app', doc);
-  if (next) { morph($('#app'), next); grow(); veCapNhat(); } else location.reload();
+  if (next) { morph($('#app'), next); grow(); syncBomSheet(); veCapNhat(); } else location.reload();
 }
 
 function selUrl(id) {
@@ -126,10 +143,13 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('click', e => {
-  const b = e.target.closest('button, a');
+  const b = e.target.closest('button, a, [data-sel]');
   document.querySelectorAll('details.menu[open]').forEach(d => { if (!d.contains(e.target) || (b && b.dataset.act)) d.open = false; });
   if (!b) return;
-  if (b.dataset.act) {
+  if (b.dataset.bomTab) {
+    bomTab = b.dataset.bomTab;
+    syncBomSheet();
+  } else if (b.dataset.act) {
     const act = () => {
       const from = b.dataset.from ? document.getElementById(b.dataset.from) : null;
       send('act', b.dataset.act + (from ? from.value : ''), '', null, b.dataset.done);
@@ -155,7 +175,7 @@ const rowMenu = e => (e.target.closest?.('tr.xl-row, tr.xl-sec, .item:not(.head)
 let editing = null;
 document.addEventListener('mousedown', e => { if (e.button !== 2) return; editing = document.activeElement === e.target && e.target.matches('input, textarea, select') ? e.target : null; if (!editing && rowMenu(e)) e.preventDefault(); });
 document.addEventListener('contextmenu', e => {
-  const m = rowMenu(e); if (!m || editing === e.target || e.target.closest('.detail, tr.xl-detail, details.menu') || m.closest('fieldset:disabled')) return;
+  const m = rowMenu(e); if (!m || editing === e.target || e.target.closest('.detail, tr.xl-detail, #bom-sheet, details.menu') || m.closest('fieldset:disabled')) return;
   e.preventDefault(); document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
   m.classList.add('tai-cho'); m.open = true; const b = m.querySelector('div');
   b.style.left = Math.max(8, Math.min(e.clientX, innerWidth - b.offsetWidth - 8)) + 'px'; b.style.top = Math.max(8, Math.min(e.clientY, innerHeight - b.offsetHeight - 8)) + 'px';
@@ -190,8 +210,10 @@ function excelMove(t, dir) {
 document.addEventListener('keydown', e => {
   const t = e.target;
   if (e.key === 'Escape') {
-    document.querySelectorAll('details.menu[open]').forEach(d => { d.open = false; });
-    if (t.matches?.('table.xl input, table.xl select, table.xl textarea')) t.blur();
+    const openMenus = [...document.querySelectorAll('details.menu[open]')];
+    if (openMenus.length) { openMenus.forEach(d => { d.open = false; }); return; }
+    if (t.matches?.('table.xl input, table.xl select, table.xl textarea')) { t.blur(); return; }
+    if ($('#bom-sheet')) { selUrl(''); run(() => call(location.href)); return; }
     return;
   }
   if (e.isComposing || !t.dataset?.k) return;
@@ -211,7 +233,7 @@ document.addEventListener('focusin', e => { if (e.target.matches('input.num')) e
 // Khung nhập nhiều dòng tự cao theo nội dung.
 function fit(t) { t.style.height = 'auto'; t.style.height = Math.max(22, t.scrollHeight) + 'px'; }
 function grow() { document.querySelectorAll('textarea').forEach(fit); }
-grow();
+grow(); syncBomSheet();
 
 // ------------------------------------------------------------- Đóng cửa sổ và cập nhật
 // Cửa sổ ứng dụng gọi trước khi đóng: ghi nốt ô đang gõ. Ném lỗi nếu chưa lưu được.
@@ -238,7 +260,7 @@ function veCapNhat() {
   if (!banMoi) return;
   const { phase, release: m, percent, error, installable, page } = banMoi, slot = $('#upd-slot'), top = $('.top nav'), box = $('#cap-nhat');
   if (m && !$('#ban-moi')) {
-    const a = document.createElement('a'); a.id = 'ban-moi'; a.href = '/cai-dat#cap-nhat'; a.textContent = 'Có bản mới ' + m.version;
+    const a = document.createElement('a'); a.id = 'ban-moi'; a.href = '/cai-dat?muc=he-thong#cap-nhat'; a.textContent = 'Có bản mới ' + m.version;
     if (slot) slot.replaceChildren(a);
     else if (top) top.after(a);
   }
@@ -246,7 +268,7 @@ function veCapNhat() {
   const line = (t, c) => { const p = document.createElement('p'); p.textContent = t; if (c) p.className = c; return p; };
   const button = (t, f, c) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (c) b.className = c; b.onclick = f; return b; };
   const row = document.createElement('div'), out = []; row.className = 'actions';
-  const say = { checking: 'Đang hỏi bản mới…', latest: 'Đây là bản mới nhất.', downloading: `Đang tải bộ cài: ${percent}%`, installing: 'Đã tải xong. Phần mềm sẽ đóng, cài bản mới rồi tự mở lại.', failed: 'Chưa xong: ' + error }[phase];
+  const say = { checking: 'Đang kiểm tra bản mới…', latest: 'Đang dùng bản mới nhất.', downloading: `Đang tải bộ cài: ${percent}%`, installing: 'Đã tải xong. Phần mềm sẽ đóng, cài bản mới rồi tự mở lại.', failed: error || 'Không kiểm tra được bản cập nhật.' }[phase];
   if (m && !['downloading', 'installing'].includes(phase)) {
     out.push(line(`Có bản mới ${m.version} (${(m.size / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB).`, 'co-ban-moi'));
     if (m.notes) out.push(line(m.notes, 'ghi-chu'));
@@ -261,7 +283,7 @@ function veCapNhat() {
   }
   box.replaceChildren(...out);
 }
-if ($('.top')) capNhat();
+if ($('.top') || $('#cap-nhat') || $('#upd-slot')) capNhat();
 
 // ------------------------------------------------------------- Bàn làm việc Vật tư & cắt ván
 (function initVatTu() {
@@ -269,6 +291,7 @@ if ($('.top')) capNhat();
   if (!root) return;
   const NS = 'http://www.w3.org/2000/svg';
   const $$ = (s, r = root) => [...r.querySelectorAll(s)];
+  const kpisEl = $('.vt-kpis', root);
   const tabs = $$('[data-vt-tab]');
   const panels = {
     overview: $('#vt-panel-overview', root),
@@ -294,6 +317,7 @@ if ($('.top')) capNhat();
       if (on) t.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
     Object.entries(panels).forEach(([k, el]) => { if (el) el.hidden = k !== name; });
+    kpisEl?.classList.toggle('vt-compact-kpi', name === 'cut');
   }
 
   function setBoard(idx) {
@@ -567,6 +591,7 @@ if ($('.top')) capNhat();
     el.addEventListener('click', e => { if (e.target.closest('button') && el.tagName === 'TR') return; go(); });
     if (el.tagName === 'TR') el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
+  $$('[data-go-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.goTab)));
 
   boardBtns.forEach(b => b.addEventListener('click', () => setBoard(Number(b.dataset.vtBoard))));
   cabBtns.forEach(b => b.addEventListener('click', () => {

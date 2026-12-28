@@ -1181,7 +1181,17 @@ pub fn items(d: &Design, lib: &Library) -> Vec<RoomItems> {
         Some(Item { w: 0, d: 0, h: 0, qty: Some(qty), src, ..edit::item_from(p, 0) })
     };
     for ((at, pid), (w, src)) in stone {
-        out[at].items.extend(direct(&pid, Decimal::from(w) / Decimal::ONE_THOUSAND, src));
+        if let Some(mut item) = direct(&pid, Decimal::from(w) / Decimal::ONE_THOUSAND, src) {
+            if pid == STONE
+                && out.get(at).is_some_and(|r| {
+                    let lo = r.name.to_lowercase();
+                    lo.contains("vệ sinh") || lo.contains("tắm") || lo.contains("wc")
+                })
+            {
+                item.name = "Mặt đá lavabo".into();
+            }
+            out[at].items.push(item);
+        }
     }
     for (n, r) in d.rooms.iter().enumerate() {
         for (key, pid, qty) in finishing(d, n, &lib.book) {
@@ -1616,9 +1626,18 @@ pub fn sample(lib: &Library) -> Design {
         } else {
             let Some(p) = lib.products.iter().find(|p| p.id == kind) else { return };
             let [w, dd, h] = size.unwrap_or([p.w, p.d, p.h]);
+            let col = if color.is_empty() { "soi" } else { color };
+            let is_solid = lib.book.color(col).is_some_and(|c| !matches!(c.pattern.as_str(), "go" | "goth"));
+            let spec = if is_solid && p.spec.front == "mdf17v" && lib.book.board("mdf17t").is_some() {
+                let mut s = p.spec.clone();
+                s.front = "mdf17t".into();
+                Some(s)
+            } else {
+                None
+            };
             Object {
-                kind: PRODUCT.into(), w, d: dd, h, z: z.unwrap_or(p.elev), color: if color.is_empty() { "soi".into() } else { color.into() }, color2: "trang".into(),
-                product: Some(Box::new(p.clone())), stone: p.spec.top_rails, ..Object::default()
+                kind: PRODUCT.into(), w, d: dd, h, z: z.unwrap_or(p.elev), color: col.into(), color2: "trang".into(),
+                product: Some(Box::new(p.clone())), spec, stone: p.spec.top_rails, ..Object::default()
             }
         };
         d.objects.push(Object { id: oid, x, y, rot, ..o });

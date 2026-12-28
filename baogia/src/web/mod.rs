@@ -265,7 +265,10 @@ struct Filter {
 fn home_view(app: &App, f: &Filter) -> Res<Html> {
     let trash = f.tt == "rac";
     let status = Status::from_code(&f.tt).ok();
-    Ok(editor::list(&app.store().list(&f.q, status, trash)?, &f.q, status, trash))
+    let store = app.store();
+    let summary = store.status_summary()?;
+    let rows = store.list(&f.q, status, trash)?;
+    Ok(editor::list(&rows, &summary, &f.q, status, trash))
 }
 
 async fn home(State(app): S, Query(f): Query<Filter>) -> Res<Html> {
@@ -521,31 +524,50 @@ async fn library_edit(State(app): S, Query(mut g): Query<Group>, Form(e): Form<E
     })
 }
 
-fn settings_view(app: &App, s: &Settings, peer: SocketAddr) -> Html {
-    settings::settings(s, &app.dir.display().to_string(), peer.ip().to_canonical().is_loopback(), &app.lan_urls)
+#[derive(Deserialize, Default)]
+struct SetTab {
+    #[serde(default)]
+    muc: String,
 }
 
-async fn settings_page(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Res<Html> {
-    let s = app.store().settings()?;
-    Ok(settings_view(&app, &s, peer))
+fn settings_view(app: &App, s: &Settings, lib: &Library, tab: &str, peer: SocketAddr) -> Html {
+    settings::settings(s, lib, tab, &app.dir.display().to_string(), peer.ip().to_canonical().is_loopback(), &app.lan_urls)
 }
 
-async fn settings_edit(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, Form(e): Form<Edit>) -> Res<Html> {
+async fn settings_page(State(app): S, Query(t): Query<SetTab>, ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Res<Html> {
+    let store = app.store();
+    let (s, lib) = (store.settings()?, store.library()?);
+    drop(store);
+    Ok(settings_view(&app, &s, &lib, &t.muc, peer))
+}
+
+async fn settings_edit(State(app): S, Query(t): Query<SetTab>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Form(e): Form<Edit>) -> Res<Html> {
     let store = app.store();
     let mut s = store.settings()?;
+    let mut lib = store.library()?;
     match (e.op.as_str(), e.k.split(':').collect::<Vec<_>>().as_slice()) {
-        ("act", ["payadd"]) => s.payments.push(Payment { label: "Đợt thanh toán".into(), pct: Default::default() }),
+        ("act", ["payadd"]) => {
+            s.payments.push(Payment { label: "Đợt thanh toán".into(), pct: Default::default() });
+            store.save_settings(&s)?;
+        }
         ("act", ["paydel", i]) => {
             if let Some(i) = i.parse().ok().filter(|i: &usize| *i < s.payments.len()) {
                 s.payments.remove(i);
             }
+            store.save_settings(&s)?;
         }
-        ("set", _) => edit::set_settings(&mut s, &e.k, &e.v)?,
+        ("set", _) if e.k.starts_with("join.") => {
+            edit::set_library(&mut lib, &e.k, &e.v)?;
+            store.save_library(&lib)?;
+        }
+        ("set", _) => {
+            edit::set_settings(&mut s, &e.k, &e.v)?;
+            store.save_settings(&s)?;
+        }
         _ => return Err(Err::User("Lệnh không xác định".into())),
     }
-    store.save_settings(&s)?;
     drop(store);
-    Ok(settings_view(&app, &s, peer))
+    Ok(settings_view(&app, &s, &lib, &t.muc, peer))
 }
 
 #[derive(Deserialize)]
@@ -563,6 +585,7 @@ async fn settings_lan(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>,
     only_local(peer)?;
     let store = app.store();
     let mut s = store.settings()?;
+    let lib = store.library()?;
     s.lan = f.lan == "1";
     if s.lan {
         if f.password.chars().count() < 8 {
@@ -574,7 +597,7 @@ async fn settings_lan(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>,
     drop(store);
     // Đổi mật khẩu hoặc tắt: các máy đang đăng nhập phải vào lại.
     app.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    Ok(settings_view(&app, &s, peer))
+    Ok(settings_view(&app, &s, &lib, "he-thong", peer))
 }
 
 async fn backup(State(app): S) -> Res {

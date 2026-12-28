@@ -22,6 +22,7 @@ pub struct Row {
     pub total: i64,
     pub before_vat: i64,
     pub margin: Option<String>,
+    pub design: Option<i64>,
 }
 
 pub struct DesignRow {
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS designs(
 ";
 /// Tăng khi thư viện sản phẩm mẫu có thêm mẫu mới cần bổ sung vào dữ liệu cũ.
 const LIBRARY_VERSION: i64 = 9;
-const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin";
+const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin, json_extract(body,'$.design')";
 
 /// Bỏ dấu tiếng Việt để "chi hoa" tìm được "Chị Hoà".
 pub fn fold(s: &str) -> String {
@@ -232,6 +233,22 @@ impl Store {
         Ok(())
     }
 
+    pub fn status_summary(&self) -> Result<[(Status, i64, i64); 4]> {
+        let mut out = [(Status::Draft, 0, 0), (Status::Sent, 0, 0), (Status::Won, 0, 0), (Status::Lost, 0, 0)];
+        let mut st = self.db.prepare("SELECT status, COUNT(*), COALESCE(SUM(total), 0) FROM quotes WHERE deleted=0 GROUP BY status")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?;
+        for row in rows {
+            let (code, cnt, sum) = row?;
+            if let Ok(s) = Status::from_code(&code)
+                && let Some(slot) = out.iter_mut().find(|(st, _, _)| *st == s)
+            {
+                slot.1 = cnt;
+                slot.2 = sum;
+            }
+        }
+        Ok(out)
+    }
+
     pub fn list(&self, search: &str, status: Option<Status>, deleted: bool) -> Result<Vec<Row>> {
         let mut st = self.db.prepare(&format!(
             "SELECT {COLS} FROM quotes WHERE deleted=?1 AND (?2='' OR status=?2) AND instr(search,?3)>0 ORDER BY date DESC, id DESC LIMIT 500"
@@ -248,6 +265,7 @@ impl Store {
                 total: r.get(7)?,
                 before_vat: r.get(8)?,
                 margin: r.get(9)?,
+                design: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

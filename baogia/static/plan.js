@@ -158,12 +158,17 @@ export class Plan {
   }
   roomName(g, r, sel) {
     const [x, y] = labelPoint(r, blocks(this.st.d, r)), i = this.st.info?.rooms[r.id], b = bounds(poly(r)), room = (b[2] - b[0]) * this.s;
-    if (room < 46) return;
-    const f = sel?.type === 'object' ? 0.35 : 1, free = room - (this.dims && f === 1 ? 62 : 12); g.globalAlpha = f;
-    let name = r.name || 'Phòng'; g.font = '600 13px "Segoe UI", system-ui, "Noto Sans", sans-serif';
+    if (room < 40) return;
+    const f = sel?.type === 'object' ? 0.35 : 1, free = Math.max(24, room - (this.dims && f === 1 ? 42 : 10)); g.globalAlpha = f;
+    let name = r.name || 'Phòng', sz = 13;
+    for (const s of [13, 11.5, 10.5]) {
+      sz = s;
+      g.font = `600 ${sz}px "Segoe UI", system-ui, "Noto Sans", sans-serif`;
+      if (g.measureText(name).width <= free) break;
+    }
     if (g.measureText(name).width > free) { while (name.length > 2 && g.measureText(name + '…').width > free) name = name.slice(0, -1); name = name.trimEnd() + '…'; }
-    if (free > 22) this.text(g, name, this.X(x), this.Y(y) - 8, { size: 13, bold: true, bg: 'rgba(253,252,250,.82)', hit: { act: 'room', r } });
-    if (i && free > 48) this.text(g, i.area + ' m²', this.X(x), this.Y(y) + 10, { size: 12, fg: '#5c544b', bg: 'rgba(253,252,250,.82)' });
+    if (free > 22) this.text(g, name, this.X(x), this.Y(y) - 8, { size: sz, bold: true, bg: 'rgba(253,252,250,.85)', hit: { act: 'room', r } });
+    if (i && free > 38) this.text(g, i.area + ' m²', this.X(x), this.Y(y) + 9, { size: Math.min(11.5, sz), fg: '#5c544b', bg: 'rgba(253,252,250,.85)' });
     g.globalAlpha = 1;
   }
   wallDims(g, r, clean) {

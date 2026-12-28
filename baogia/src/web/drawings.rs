@@ -6,13 +6,15 @@ use crate::{calc::*, form::{MillKind, bounds}, joinery::*, model::*, production:
 use maud::{Html, html};
 use std::fmt::Write;
 
-/// Chỉ xem một phần: một tủ theo số hiệu, hoặc tủ chứa một vật của thiết kế 3D.
+/// Chỉ xem một phần: một tủ theo số hiệu, tủ chứa vật 3D, hoặc toàn bộ khi in (`all=1`).
 #[derive(Default, serde::Deserialize)]
 pub struct Only {
     #[serde(default)]
     pub tu: String,
     #[serde(default)]
     pub vat: String,
+    #[serde(default)]
+    pub all: Option<u8>,
 }
 
 impl Only {
@@ -22,6 +24,9 @@ impl Only {
     fn any(&self) -> bool {
         !self.tu.is_empty() || !self.vat.is_empty()
     }
+    fn show_all(&self) -> bool {
+        self.all == Some(1)
+    }
     fn query(&self) -> String {
         match (self.tu.as_str(), self.vat.as_str()) {
             ("", "") => String::new(),
@@ -29,6 +34,12 @@ impl Only {
             (t, _) => format!("?tu=T{}", t.trim_start_matches('T').parse::<u32>().unwrap_or(0)),
         }
     }
+}
+
+fn short_cab_name(u: &Cabinet) -> String {
+    let name = u.item.split(" · ").nth(1).unwrap_or(&u.item);
+    let clean = name.split_once(". ").map_or(name, |(_, rest)| rest);
+    format!("{} · {}", u.code, clean)
 }
 
 fn home(q: &Quote) -> String {
@@ -44,7 +55,12 @@ fn frame(q: &Quote, title: &str, body: Html) -> Html {
 
 pub fn page_of(q: &Quote, p: &Production, only: &Only) -> Html {
     let (base, query) = (home(q), only.query());
-    let units: Vec<&Cabinet> = p.units.iter().filter(|u| only.has(u)).collect();
+    let default_first = !only.any() && !only.show_all() && p.units.len() > 1;
+    let units: Vec<&Cabinet> = if default_first {
+        p.units.iter().take(1).collect()
+    } else {
+        p.units.iter().filter(|u| only.has(u)).collect()
+    };
     let clash: Vec<String> = units.iter().flat_map(|u| u.drilled.clashes.iter().map(|(k, c)| format!("{} {}: {c}", u.code_of(*k), u.drilled.blanks[*k].name))).collect();
     let cuts = p.units.iter().filter(|u| u.drilled.blanks.iter().any(|b| !b.holes.is_empty() || !b.slots.is_empty())).count();
     frame(q, "Bản vẽ sản xuất", html! {
@@ -61,14 +77,19 @@ pub fn page_of(q: &Quote, p: &Production, only: &Only) -> Html {
             }
         }
         @if units.is_empty() {
-            div.empty { p { "Chưa có tủ, kệ, giường, bàn nào có “Bóc tách cấu tạo” nên chưa có gì để vẽ." } @if only.any() { p { a href={ (base) "/ban-ve" } { "Xem tất cả" } } } }
+            div.empty { p { "Chưa có tủ, kệ, giường, bàn nào có “Bóc tách cấu tạo” nên chưa có gì để vẽ." } @if only.any() { p { a href={ (base) "/ban-ve" } { "Xem tủ đầu tiên" } } } }
         } @else {
             div.noprint {
                 @if !clash.is_empty() { div.note.lo { "Có " (clash.len()) " chỗ lỗ đụng nhau, cần sửa cỡ tủ hoặc quy cách khoan trước khi sản xuất: " (clash.join("; ")) "." } }
                 @if !p.without_spec.is_empty() && !only.any() { p.mute { "Không có bản vẽ vì không bóc tách: " (p.without_spec.join("; ")) "." } }
-                @if p.units.len() > 1 { nav.tabs aria-label="Chọn tủ" {
-                    a href={ (base) "/ban-ve" } aria-current=[(!only.any()).then_some("page")] { "Tất cả " (p.units.len()) }
-                    @for u in &p.units { a href={ (base) "/ban-ve?tu=" (u.code) } title=(u.item) aria-current=[(only.any() && only.has(u)).then_some("page")] { (u.code) } }
+                @if p.units.len() > 1 { nav.tabs.bv-tabs aria-label="Chọn tủ" {
+                    @for (idx, u) in p.units.iter().enumerate() {
+                        @let active = if default_first { idx == 0 } else { only.any() && only.has(u) };
+                        a href={ (base) "/ban-ve?tu=" (u.code) } title=(u.item) aria-current=[active.then_some("page")] { (short_cab_name(u)) }
+                    }
+                    a.bv-all href={ (base) "/ban-ve?all=1" } aria-current=[only.show_all().then_some("page")] title="Hiển thị toàn bộ các tủ cùng lúc để in một lượt" {
+                        (icons::printer()) "Xem tất cả (" (p.units.len()) ") để in"
+                    }
                 } }
                 details.card.doc open[cuts > 0 && units.len() == 1] {
                     summary { "Cách đọc bản vẽ và những việc phải kiểm trước khi khoan" }
@@ -76,7 +97,7 @@ pub fn page_of(q: &Quote, p: &Production, only: &Only) -> Html {
                         li { "Góc 0 ở " b { "góc trái dưới" } " của hình, đo trên tấm " b { "đã dán nẹp" } ". Cạnh vẽ nét đậm là cạnh dán nẹp, thường là mép trước của tủ." }
                         li { "Hình nhìn thẳng vào mặt có nhiều lỗ. Lỗ nét liền ở mặt này; lỗ nét đứt ở mặt sau hoặc ở cạnh tấm, tọa độ vẫn đo từ cùng góc 0." }
                         li { "Khổ cắt đã trừ độ dày nẹp" @if q.book.join.premill > 0 { " và cộng phần máy dán cạnh phay bớt " (mm10(q.book.join.premill)) " mm mỗi cạnh" } ". Độ dày nẹp chỉnh ở Bảng giá → Nẹp." }
-                        li { "Quy cách khoan đang dùng: " (rules(&q.book.join)) ". Đổi ở " @if q.id == 0 { "Cài đặt → Liên kết & khoan" } @else { "“Thiết lập riêng cho báo giá này” trong báo giá" } "." }
+                        li { "Quy cách khoan đang dùng: " (rules(&q.book.join)) ". Đổi ở " @if q.id == 0 { "Cài đặt → Liên kết & khoan CNC" } @else { "“Thiết lập riêng cho báo giá này” trong báo giá" } "." }
                         li { b { "Trước khi khoan hàng loạt" } ": đối chiếu với dưỡng của đúng loại ốc cam, bản lề, ray đang dùng và cắt thử một tủ." }
                     }
                 }
@@ -124,7 +145,9 @@ fn unit(q: &Quote, u: &Cabinet) -> Html {
             table.rows.ds {
                 thead { tr { th { "Mã" } th { "Chi tiết" } th.r { "SL" } th { "Ván" } th.r { "Thành phẩm" } th.r { "Khổ cắt (dài theo vân × rộng)" } th { "Dán nẹp" } th.r { "Lỗ" } } }
                 tbody { @for (k, b) in r.blanks.iter().enumerate() { tr {
-                    td.ma { (u.code_of(k)) } td { (b.name) } td.r { (b.qty * u.count) }
+                    td.ma { (u.code_of(k)) }
+                    td { (b.name) @if !b.note.is_empty() { small.mute { " · " (b.note) } } }
+                    td.r { (b.qty * u.count) }
                     td { (board_title(q, u, b)) }
                     td.r { (b.size[0]) " × " (b.size[1]) " × " (b.size[2]) } td.r { b { (mm10(b.cut[0])) " × " (mm10(b.cut[1])) } }
                     td { (bands(q, b)) }
@@ -136,11 +159,24 @@ fn unit(q: &Quote, u: &Cabinet) -> Html {
     }
 }
 
+fn blank_color_id<'a>(u: &'a Cabinet, b: &'a Blank) -> &'a str {
+    if !b.color.is_empty() {
+        b.color.as_str()
+    } else {
+        u.color_ids[if b.front { 0 } else { 1 }].as_str()
+    }
+}
+
 fn board_title(q: &Quote, u: &Cabinet, b: &Blank) -> String {
     q.book.board(&b.board).map_or("⚠ chưa chọn ván".into(), |v| {
-        let cid = &u.color_ids[if b.front { 0 } else { 1 }];
+        let cid = blank_color_id(u, b);
         let show_color = !v.by_area && !q.book.color(cid).is_some_and(|col| !col.board.is_empty() && col.board != v.id);
-        title(&v.name, if show_color { u.colors[if b.front { 0 } else { 1 }].as_deref() } else { None })
+        let cname = if !b.color.is_empty() {
+            q.book.color(&b.color).map(|c| c.short_label())
+        } else {
+            u.colors[if b.front { 0 } else { 1 }].clone()
+        };
+        title(&v.name, if show_color { cname.as_deref() } else { None })
     })
 }
 
@@ -233,10 +269,10 @@ fn card(q: &Quote, u: &Cabinet, k: usize) -> Html {
     html! {
         div.tam {
             h3 { b.sxc { (u.code_of(k)) } " " (b.name) span { "làm " b { (b.qty * u.count) } " tấm · " (board_title(q, u, b)) } }
-            p { "Thành phẩm " b { (b.size[0]) " × " (b.size[1]) " × " (b.size[2]) } " · cắt " b { (mm10(b.cut[0])) " × " (mm10(b.cut[1])) } " · nẹp: " (bands(q, b)) }
+            p { "Thành phẩm " b { (b.size[0]) " × " (b.size[1]) " × " (b.size[2]) } " · cắt " b { (mm10(b.cut[0])) " × " (mm10(b.cut[1])) } " · nẹp: " (bands(q, b)) @if !b.note.is_empty() { " · ghi chú: " b { (b.note) } } }
             @if !bad.is_empty() { p.lo { "Cần sửa trước khi khoan: " (bad.join("; ")) } }
             div.tamin {
-                (Html::from_already_escaped(drill_svg(b, &rows, q.book.effective_board_grain(&b.board, &u.color_ids[if b.front { 0 } else { 1 }]))))
+                (Html::from_already_escaped(drill_svg(b, &rows, q.book.effective_board_grain(&b.board, blank_color_id(u, b)))))
                 table.lo-khoan { thead { tr { th {} th { "Lỗ" } th.r { "Φ" } th.r { "Sâu" } th { "X từ trái" } th { "Y từ dưới" } } }
                     tbody {
                         @for (n, r) in rows.iter().enumerate() { tr {
@@ -341,13 +377,13 @@ fn drill_svg(b: &Blank, rows: &[Row], grain: bool) -> String {
     };
     let xs = uniq(&|h| h.x, b.size[0] * 10, marks(0));
     let ys = uniq(&|h| h.y, b.size[1] * 10, marks(1));
-    const GAP: f64 = 2.7;
+    const GAP: f64 = 3.2;
     // Tấm hẹp mà nhiều cao độ thì chữ cần chỗ cao hơn chính tấm.
     let room = (ys.len() as f64 - 1.0) * GAP;
     let pad = ((room - ph) / 2.0).max(0.0) + 2.5;
-    let total_w = LEFT + pw.max((xs.len() as f64 - 1.0) * GAP) + 5.0;
+    let total_w = LEFT + pw.max((xs.len() as f64 - 1.0) * GAP) + 5.5;
     let (ox, oy) = (LEFT, pad + ph); // góc 0 trên giấy
-    let high = oy + pad.max(5.0) + 8.5;
+    let high = oy + pad.max(5.5) + 9.0;
     let (px, py) = (|v: i64| ox + v as f64 * s, |v: i64| oy - v as f64 * s);
     let mut o = format!(r#"<svg class="khoan" viewBox="0 0 {total_w:.1} {high:.1}" width="{total_w:.1}mm" height="{high:.1}mm" role="img" aria-label="Bản khoan">"#);
 
@@ -676,7 +712,7 @@ fn square_views(u: &Cabinet) -> Vec<(String, String)> {
         }
     }
     let list = |v: &[usize]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-    let mut out = vec![("Cả dãy (số trong vòng tròn là số thùng, đếm từ trái sang)".to_string(), iso_svg(whole, 128.0, 80.0, "Cả dãy"))];
+    let mut out = vec![("Hình lắp ráp cả dãy (số trong vòng tròn là số thùng, đếm từ trái sang)".to_string(), iso_svg(whole, 128.0, 80.0, "Hình lắp ráp cả dãy"))];
     out.extend(groups.into_iter().map(|(_, n, ids)| (format!("Thùng {}", list(&n)), iso_svg(blocks(u, &ids, true, ids.len() <= 40), 128.0, 92.0, "Thùng tách rời"))));
     let rest: Vec<usize> = solid.iter().copied().filter(|i| x.panels[*i].unit == 0).collect();
     if !rest.is_empty() {
