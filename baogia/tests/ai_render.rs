@@ -376,10 +376,12 @@ async fn end_to_end_settings_security_render_gallery_and_refine() {
     assert_eq!(r.status(), StatusCode::OK);
     assert!(String::from_utf8(b).unwrap().contains("Chưa cấu hình Gemini API Key"));
 
-    // 11. Asset render_ai.js & camera_director.js phục vụ chuẩn, lọc tóm tắt theo phòng hoạt động
+    // 11. Asset render_ai.js, camera_director.js & camera_pad.js phục vụ chuẩn, lọc tóm tắt theo phòng hoạt động
     let (r, _) = call(&e.local, "GET", "/static/render_ai.js", "text/plain", "").await;
     assert_eq!(r.status(), StatusCode::OK);
     let (r, _) = call(&e.local, "GET", "/static/camera_director.js", "text/plain", "").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let (r, _) = call(&e.local, "GET", "/static/camera_pad.js", "text/plain", "").await;
     assert_eq!(r.status(), StatusCode::OK);
     let (r, b) = call(&e.local, "GET", "/thiet-ke/1/render?room=1", "text/plain", "").await;
     assert_eq!(r.status(), StatusCode::OK);

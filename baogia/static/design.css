@@ -283,13 +283,13 @@ button.tk-warn:hover { background: #f3d8d2; }
 .tk-aid button.tk-ai-btn:hover { background: linear-gradient(135deg, #1f1914, #634227); color: #fff; }
 .tk-aid button.tk-ai-btn svg { color: #f6c978; }
 
-dialog.rai-dlg { padding: 0; border: 1px solid var(--line); border-radius: 14px; width: min(1180px, calc(100vw - 2rem)); height: min(710px, calc(100vh - 2rem)); max-width: none; max-height: none; background: var(--paper); color: var(--ink); box-shadow: 0 24px 64px -12px #14110f7a; overflow: hidden; }
+dialog.rai-dlg { padding: 0; border: 1px solid var(--line); border-radius: 14px; width: min(1220px, calc(100vw - 2rem)); height: min(720px, calc(100vh - 2rem)); max-width: none; max-height: none; background: var(--paper); color: var(--ink); box-shadow: 0 24px 64px -12px #14110f7a; overflow: hidden; }
 dialog.rai-dlg[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 dialog.rai-dlg:modal { overscroll-behavior: contain; }
 dialog.rai-dlg::backdrop { background: #14110f7a; backdrop-filter: blur(3px); overflow: hidden; overscroll-behavior: contain; }
 dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-.rai-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .65rem 1rem; border-bottom: 1px solid var(--line); background: var(--paper); }
+.rai-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .62rem 1rem; border-bottom: 1px solid var(--line); background: var(--paper); }
 .rai-title-wrap { display: flex; align-items: center; gap: .55rem; min-width: 0; }
 .rai-title-wrap svg { color: var(--oak-deep); width: 20px; height: 20px; }
 .rai-head h1 { margin: 0; font-size: 1.02rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -301,26 +301,29 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 .rai-close { min-width: 34px; min-height: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--ink2); }
 .rai-close:hover { background: var(--surface); color: var(--ink); }
 
-.rai-body { display: grid; grid-template-columns: minmax(0, 1fr) 336px; min-height: 0; overflow: hidden; }
-.rai-stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: .55rem; padding: .7rem .85rem; background: #f3f0ea; min-height: 0; overflow: hidden; }
-.rai-stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; }
-.rai-stage-left { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-.rai-room-sel { min-height: 32px; padding: .18rem .55rem; font-size: .82rem; font-weight: 600; max-width: 210px; background: var(--paper); border: 1px solid var(--line2); border-radius: 8px; }
-.rai-stage-acts { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem; }
-.rai-stage-acts button { min-height: 32px; padding: .2rem .65rem; font-size: .82rem; }
+.rai-body { display: grid; grid-template-columns: minmax(0, 1fr) 354px; min-height: 0; overflow: hidden; }
+.rai-stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: .52rem; padding: .68rem .82rem; background: #f3f0ea; min-height: 0; overflow: hidden; }
+.rai-stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .42rem; }
+.rai-stage-left { display: flex; flex-wrap: wrap; align-items: center; gap: .42rem; }
+.rai-room-sel { min-height: 32px; padding: .18rem .55rem; font-size: .82rem; font-weight: 600; max-width: 215px; background: var(--paper); border: 1px solid var(--line2); border-radius: 8px; }
+.rai-stage-acts { display: flex; flex-wrap: wrap; align-items: center; gap: .36rem; }
+.rai-stage-acts button { min-height: 32px; padding: .2rem .62rem; font-size: .82rem; }
 .rai-stage-acts button.on { background: var(--oak-tint); border-color: var(--oak); color: var(--oak-deep); font-weight: 600; }
 .rai-pill-src { font-size: .8rem; font-weight: 600; color: var(--ink2); background: var(--paper); border: 1px solid var(--line); border-radius: 99px; padding: .2rem .65rem; }
 
 .rai-view { position: relative; min-height: 0; background: #1e1b18; border-radius: 10px; overflow: hidden; display: grid; place-items: center; border: 1px solid #d7cfc2; }
 .rai-single, .rai-compare { position: relative; width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+.rai-single.can-drag { cursor: grab; touch-action: none; }
+.rai-single.can-drag.dragging { cursor: grabbing; }
 .rai-img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-select: none; pointer-events: none; }
 .rai-single > .rai-img, .rai-compare > .rai-img-after { position: absolute; inset: 0; width: 100%; height: 100%; }
 .rai-before-clip { position: absolute; inset: 0; width: 100%; height: 100%; clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0); pointer-events: none; }
 .rai-divider { position: absolute; top: 0; bottom: 0; left: var(--split, 50%); width: 2px; background: #ffffffeb; box-shadow: 0 0 0 1px #0004; transform: translateX(-1px); pointer-events: none; display: grid; place-items: center; }
 .rai-handle { width: 32px; height: 32px; border-radius: 50%; background: #fff; color: #1f1b18; font-weight: 700; font-size: .85rem; display: grid; place-items: center; box-shadow: 0 2px 10px #0006; border: 1px solid #0002; }
 .rai-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; z-index: 3; }
-.rai-tag { position: absolute; top: 10px; z-index: 2; font-size: .74rem; font-weight: 600; color: #fff; background: #1a1714b8; backdrop-filter: blur(4px); padding: .18rem .58rem; border-radius: 99px; pointer-events: none; }
+.rai-tag { position: absolute; top: 10px; z-index: 2; font-size: .74rem; font-weight: 600; color: #fff; background: #1a1714bd; backdrop-filter: blur(4px); padding: .18rem .58rem; border-radius: 99px; pointer-events: none; max-width: calc(100% - 20px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rai-tag.left { left: 10px; } .rai-tag.right { right: 10px; }
+.rai-drag-tip { position: absolute; left: 10px; bottom: 9px; z-index: 2; font-size: .71rem; color: #f1ebe3; background: #1a1714a6; backdrop-filter: blur(3px); padding: .15rem .52rem; border-radius: 99px; pointer-events: none; opacity: .86; }
 .rai-empty { color: #d6cfc5; font-size: .9rem; }
 
 .rai-busy { position: absolute; inset: 0; z-index: 5; background: #161412bf; backdrop-filter: blur(4px); color: #fff; display: grid; place-content: center; justify-items: center; gap: .55rem; padding: 1.2rem; text-align: center; }
@@ -330,37 +333,63 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 .rai-spinner { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #ffffff38; border-top-color: #f6c978; animation: rai-spin .85s linear infinite; }
 @keyframes rai-spin { to { transform: rotate(360deg); } }
 
-.rai-tweaks { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: .4rem .75rem; align-items: center; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: .48rem .7rem; }
-.rai-tw { display: grid; gap: .18rem; font-size: .74rem; color: var(--ink2); }
-.rai-tw > span { display: flex; justify-content: space-between; align-items: baseline; gap: .3rem; }
-.rai-tw b { color: var(--oak-deep); font-weight: 650; }
-.rai-tw input[type="range"] { width: 100%; margin: 0; accent-color: var(--oak-deep); cursor: pointer; }
-.rai-tw-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem; border-top: 1px solid var(--line); padding-top: .38rem; margin-top: .08rem; }
-.rai-tw-acts button { min-height: 26px; padding: .12rem .55rem; font-size: .76rem; }
-.rai-tw-chk { display: inline-flex; align-items: center; gap: .35rem; margin-right: auto; font-size: .77rem; color: var(--ink2); cursor: pointer; }
-.rai-tw-chk input { width: auto; min-height: auto; accent-color: var(--oak-deep); }
-
 .rai-note { margin: 0; font-size: .78rem; color: var(--ink2); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: .35rem .6rem; max-height: 3.4rem; overflow: auto; }
 
-.rai-strip { display: grid; gap: .38rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .45rem .6rem; }
+.rai-strip { display: grid; gap: .36rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .42rem .58rem; }
 .rai-strip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .6rem; font-size: .78rem; }
 .rai-dock-tabs { padding: 2px; }
 .rai-dock-tabs button { min-height: 24px !important; padding: .12rem .52rem !important; font-size: .76rem !important; }
 .rai-strip-empty { margin: 0; font-size: .8rem; }
-.rai-thumbs { display: flex; gap: .45rem; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.rai-thumbs { display: flex; gap: .44rem; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
 .rai-thumb-wrap { position: relative; flex: none; width: 108px; border: 1.5px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
-.rai-thumb-wrap.rai-shot-card { width: 126px; }
+.rai-thumb-wrap.rai-shot-card { width: 124px; }
 .rai-thumb-wrap.on { border-color: var(--oak-deep); box-shadow: 0 0 0 1px var(--oak-deep); background: var(--oak-tint); }
+.rai-thumb-wrap.custom:not(.on) { border-color: #c9ab88; }
 .rai-thumb { width: 100%; border: 0; background: none; padding: 0; display: grid; gap: 0; text-align: left; border-radius: 0; min-height: 0; }
-.rai-thumb img { width: 100%; height: 60px; object-fit: cover; display: block; background: #221f1c; }
-.rai-shot-ph { width: 100%; height: 60px; display: grid; place-items: center; background: #2a2520; color: #bbb; }
-.rai-thumb strong { display: block; padding: .2rem .34rem 0; font-size: .73rem; font-weight: 650; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rai-thumb span { display: block; padding: .08rem .34rem .22rem; font-size: .68rem; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rai-thumb-del { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; min-height: 20px; padding: 0; border-radius: 50%; border: 0; background: #1a1714b8; color: #fff; font-size: .85rem; line-height: 1; justify-content: center; opacity: 0; transition: opacity .15s; }
+.rai-thumb img { width: 100%; height: 58px; object-fit: cover; display: block; background: #221f1c; }
+.rai-shot-ph { width: 100%; height: 58px; display: grid; place-items: center; background: #2a2520; color: #bbb; }
+.rai-thumb strong { display: block; padding: .18rem .32rem 0; font-size: .72rem; font-weight: 650; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rai-thumb span { display: block; padding: .06rem .32rem .2rem; font-size: .67rem; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rai-thumb-del { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; min-height: 20px; padding: 0; border-radius: 50%; border: 0; background: #1a1714c4; color: #fff; font-size: .85rem; line-height: 1; justify-content: center; opacity: 0; transition: opacity .15s; }
 .rai-thumb-wrap:hover .rai-thumb-del, .rai-thumb-del:focus-visible { opacity: 1; }
 
-.rai-side { display: grid; grid-template-rows: minmax(0, 1fr) auto; border-left: 1px solid var(--line); background: var(--paper); min-height: 0; }
-.rai-side-body { overflow-y: auto; overscroll-behavior: contain; padding: .75rem .85rem; display: grid; gap: .72rem; align-content: start; }
+.rai-side { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border-left: 1px solid var(--line); background: var(--paper); min-height: 0; }
+.rai-side-tabs { padding: .55rem .82rem .48rem; border-bottom: 1px solid var(--line); background: var(--paper); }
+.rai-side-tabs button { gap: .34rem; font-size: .8rem; }
+.rai-side-tabs svg { width: 15px; height: 15px; }
+.rai-side-body { overflow-y: auto; overscroll-behavior: contain; padding: .68rem .82rem; display: grid; gap: .68rem; align-content: start; }
+
+/* Bảng điều khiển Đặt máy & Mặt cắt 3D */
+.rai-cam-sec { display: grid; gap: .42rem; padding-bottom: .62rem; border-bottom: 1px solid var(--line); }
+.rai-cam-sec:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.rai-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
+.rai-sec-h strong { font-size: .8rem; font-weight: 700; color: var(--ink); }
+.rai-pad-box { border: 1px solid var(--line2); border-radius: 9px; overflow: hidden; background: #faf8f4; }
+canvas.rai-pad { display: block; width: 100%; height: 184px; touch-action: none; }
+.rai-pad-legend { display: flex; align-items: center; gap: .7rem; font-size: .72rem; color: var(--ink2); }
+.rai-pad-legend > span { display: inline-flex; align-items: center; gap: .28rem; }
+.rai-pad-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.rai-pad-legend i.dot-cam { background: #5a351c; }
+.rai-pad-legend i.dot-tgt { background: #1d6fa5; }
+.rai-pad-legend i.dot-cut { width: 8px; height: 8px; border-radius: 1px; background: #d9481f; transform: rotate(45deg); }
+.rai-pad-hint { font-size: .71rem; line-height: 1.35; }
+.rai-cam-slider { display: grid; gap: .2rem; font-size: .76rem; color: var(--ink2); }
+.rai-cam-slider > span { display: flex; justify-content: space-between; align-items: baseline; gap: .35rem; }
+.rai-cam-slider b { color: var(--oak-deep); font-weight: 650; font-variant-numeric: tabular-nums; }
+.rai-cam-slider input[type="range"] { width: 100%; margin: 0; accent-color: var(--oak-deep); cursor: pointer; }
+.rai-cam-slider input[type="range"]:disabled { opacity: .45; cursor: not-allowed; }
+.rai-lens-chips { display: flex; flex-wrap: wrap; gap: .26rem; }
+.rai-mchip { flex: 1; min-width: 0; min-height: 25px; padding: .1rem .32rem; font-size: .73rem; justify-content: center; border-radius: 6px; background: var(--surface); border-color: var(--line); color: var(--ink2); }
+.rai-mchip.on { background: var(--oak-tint); border-color: var(--oak); color: var(--oak-deep); font-weight: 650; }
+.rai-chk-row { display: flex; align-items: center; gap: .42rem; font-size: .78rem; color: var(--ink); cursor: pointer; padding-top: .12rem; }
+.rai-chk-row input { width: auto; min-height: auto; accent-color: var(--oak-deep); margin: 0; }
+.rai-cut-grid { gap: .3rem; }
+.rai-cam-acts { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: .32rem; padding-top: .1rem; }
+.rai-cam-acts button { min-height: 30px; padding: .18rem .4rem; font-size: .76rem; justify-content: center; gap: .28rem; }
+.rai-cam-acts svg { width: 14px; height: 14px; }
+.rai-save-cam { background: var(--oak-tint); border-color: var(--oak); color: var(--oak-deep); font-weight: 600; }
+.rai-save-cam:hover:not(:disabled) { background: #f2dfca; }
+
 .rai-setup { background: var(--warn-tint); border: 1px solid #e5cd89; border-radius: 10px; padding: .68rem .75rem; display: grid; gap: .38rem; }
 .rai-setup b { font-size: .86rem; color: #6e4a00; }
 .rai-setup p { margin: 0; font-size: .8rem; color: #6e4a00; line-height: 1.4; }
@@ -371,7 +400,7 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 .rai-field label, .rai-lbl { font-size: .78rem; font-weight: 600; color: var(--ink2); }
 .rai-field select { min-height: 34px; font-size: .84rem; }
 .rai-dlg .tk-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); }
-.rai-dlg .tk-seg button { min-height: 28px; padding: .2rem .6rem; font-size: .79rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink2); justify-content: center; }
+.rai-dlg .tk-seg button { min-height: 28px; padding: .2rem .55rem; font-size: .79rem; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink2); justify-content: center; }
 .rai-dlg .tk-seg button:hover:not(:disabled) { color: var(--ink); background: #ffffff80; }
 .rai-dlg .tk-seg button.on { background: var(--paper); color: var(--oak-deep); border-color: var(--oak); font-weight: 650; box-shadow: 0 1px 2px #00000014; }
 .rai-seg { display: flex; width: 100%; }
@@ -387,13 +416,13 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 .rai-ctx summary { cursor: pointer; font-weight: 600; color: var(--ink2); }
 .rai-ctx pre { margin: .42rem 0 0; font: inherit; font-size: .75rem; white-space: pre-wrap; color: var(--ink2); max-height: 130px; overflow: auto; line-height: 1.42; }
 
-.rai-foot { padding: .68rem .85rem; border-top: 1px solid var(--line); background: var(--paper); display: grid; gap: .45rem; }
+.rai-foot { padding: .62rem .82rem; border-top: 1px solid var(--line); background: var(--paper); display: grid; gap: .42rem; }
 .rai-err { font-size: .8rem; line-height: 1.4; color: var(--bad); background: #fdf2f0; border: 1px solid #edc6bf; border-radius: 8px; padding: .45rem .6rem; }
 .rai-go { width: 100%; min-height: 40px; justify-content: center; font-size: .9rem; font-weight: 650; }
 
 @media (max-width: 960px) {
   dialog.rai-dlg { width: calc(100vw - 1rem); height: calc(100vh - 1rem); }
-  .rai-body { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 1fr) minmax(240px, 44%); }
+  .rai-body { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 1fr) minmax(240px, 46%); }
   .rai-side { border-left: 0; border-top: 1px solid var(--line); }
 }
 

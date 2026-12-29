@@ -300,6 +300,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
         badge: 'Cắt mái',
         roomId: null,
         mode: 'cutaway',
+        cutMode: 'cutaway',
+        cutDist: 0,
+        cutAngleDeg: 0,
+        cutCeiling: true,
+        twoPoint: false,
+        pitchDeg: -32,
         pos: [cx - rDist * 0.48, span * 0.62, cy + rDist * 0.88].map(v => v * M),
         target: [cx * M, 0.85, cy * M],
         lensMm: 34,
@@ -314,6 +320,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
         badge: 'Cắt mái',
         roomId: null,
         mode: 'cutaway',
+        cutMode: 'cutaway',
+        cutDist: 0,
+        cutAngleDeg: 0,
+        cutCeiling: true,
+        twoPoint: false,
+        pitchDeg: -32,
         pos: [cx + rDist * 0.56, span * 0.62, cy - rDist * 0.82].map(v => v * M),
         target: [cx * M, 0.85, cy * M],
         lensMm: 34,
@@ -352,6 +364,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
       badge: `${lens}mm · 2 điểm tụ`,
       roomId: room.id,
       mode: 'interior',
+      cutMode: heroCorner.virtualBack ? 'auto_back' : 'closed',
+      cutDist: 0,
+      cutAngleDeg: 0,
+      cutCeiling: false,
+      twoPoint: true,
+      pitchDeg: 0,
       pos: [heroCorner.xy[0] * M, eyeH * M, heroCorner.xy[1] * M],
       target: [focus[0] * M, eyeH * M, focus[1] * M],
       lensMm: lens,
@@ -398,11 +416,17 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
       badge: `${lens}mm · Đối xứng`,
       roomId: room.id,
       mode: 'interior',
+      cutMode: virtualBack ? 'auto_back' : 'closed',
+      cutDist: 0,
+      cutAngleDeg: 0,
+      cutCeiling: false,
+      twoPoint: true,
+      pitchDeg: 0,
       pos: [cx * M, symH * M, cy * M],
       target: [tx * M, symH * M, ty * M],
       lensMm: lens,
       heightMm: symH,
-      shift: -0.05,
+      shift: -0.04,
       virtualBack,
       promptHint: `Symmetrical one-point architectural interior elevation photo facing the main cabinetry wall, ${lens}mm tilt-shift lens, dead-level horizon, perfectly straight vertical joints`,
     });
@@ -423,11 +447,17 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
       badge: `${lens}mm · Điện ảnh`,
       roomId: room.id,
       mode: 'interior',
+      cutMode: secondCorner.virtualBack ? 'auto_back' : 'closed',
+      cutDist: 0,
+      cutAngleDeg: 0,
+      cutCeiling: false,
+      twoPoint: true,
+      pitchDeg: 0,
       pos: [secondCorner.xy[0] * M, (eyeH + 40) * M, secondCorner.xy[1] * M],
       target: [focus[0] * M, (eyeH + 40) * M, focus[1] * M],
       lensMm: lens,
       heightMm: eyeH + 40,
-      shift: -0.03,
+      shift: -0.02,
       virtualBack: secondCorner.virtualBack,
       promptHint: hasLight
         ? `Cinematic 3/4 interior perspective with soft natural side cross-lighting from windows raking across wood grain and stone, ${lens}mm full-frame architectural lens, straight verticals`
@@ -460,6 +490,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
       badge: `${lens}mm · Tạp chí`,
       roomId: room.id,
       mode: 'interior',
+      cutMode: bestSide.inRoom ? 'closed' : 'auto_back',
+      cutDist: 0,
+      cutAngleDeg: 0,
+      cutCeiling: false,
+      twoPoint: true,
+      pitchDeg: 0,
       pos: [bestSide.cx * M, detailH * M, bestSide.cy * M],
       target: [detailObj.x * M, detailH * M, detailObj.y * M],
       lensMm: lens,
@@ -483,6 +519,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
         badge: `${lens}mm · Tầm mắt`,
         roomId: room.id,
         mode: 'interior',
+        cutMode: 'closed',
+        cutDist: 0,
+        cutAngleDeg: 0,
+        cutCeiling: false,
+        twoPoint: true,
+        pitchDeg: 0,
         pos: [start[0] * M, walkH * M, start[1] * M],
         target: [focus[0] * M, walkH * M, focus[1] * M],
         lensMm: lens,
@@ -504,6 +546,12 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
     badge: 'Cắt mái',
     roomId: room.id,
     mode: 'cutaway',
+    cutMode: 'cutaway',
+    cutDist: 0,
+    cutAngleDeg: 0,
+    cutCeiling: true,
+    twoPoint: false,
+    pitchDeg: -34,
     pos: [rcx - cDist * 0.45, Math.max(2900, rSpan * 0.68), rcy + cDist * 0.88].map(v => v * M),
     target: [rcx * M, 0.85, rcy * M],
     lensMm: 34,
@@ -516,31 +564,111 @@ export function suggestShots(d, roomId, aspect = 16 / 10) {
   return shots;
 }
 
-/** Áp dụng tinh chỉnh nhẹ của người dùng (tiêu cự, độ cao máy, xoay ngang, dịch khung Tilt-Shift) lên một góc gợi ý. */
-export function applyShotTweaks(shot, tweaks = {}) {
-  if (!shot || shot.mode === 'current') return shot;
-  const lensMm = Math.max(18, Math.min(55, Number(tweaks.lensMm ?? shot.lensMm) || 28));
-  const heightMm = shot.mode === 'cutaway'
-    ? shot.heightMm
-    : Math.max(850, Math.min(1850, Number(tweaks.heightMm ?? shot.heightMm) || 1220));
-  const yawDeg = Number(tweaks.yawDeg || 0);
-  const shift = Math.max(-0.18, Math.min(0.18, Number(tweaks.shift ?? shot.shift ?? 0)));
-  const virtualBack = tweaks.virtualBack !== undefined ? !!tweaks.virtualBack : !!shot.virtualBack;
-
+/** Chuyển 1 góc (kể cả góc đang có của khung 3D) thành bản chỉnh sửa đầy đủ thông số đặt máy, góc máy và góc cắt. */
+export function normalizeCameraSpec(shot, fallbackCam = null) {
+  if (!shot || shot.mode === 'current') {
+    const pos = fallbackCam?.pos ? [...fallbackCam.pos] : [2.5, 1.35, 4.5];
+    const target = fallbackCam?.target ? [...fallbackCam.target] : [2.5, 1.0, 2.0];
+    const dx = target[0] - pos[0], dy = target[1] - pos[1], dz = target[2] - pos[2];
+    const hDist = Math.max(0.2, Math.hypot(dx, dz));
+    const pitchDeg = Math.round(Math.atan2(dy, hDist) * 180 / Math.PI);
+    return {
+      id: shot?.id || 'current',
+      name: shot?.name || 'Góc 3D hiện tại',
+      badge: 'Tuỳ chỉnh',
+      roomId: shot?.roomId ?? null,
+      mode: 'interior',
+      cutMode: pos[1] > 2.6 ? 'cutaway' : 'auto_back',
+      cutDist: 0,
+      cutAngleDeg: 0,
+      cutCeiling: pos[1] > 2.6,
+      twoPoint: Math.abs(pitchDeg) <= 4,
+      pitchDeg: Math.max(-55, Math.min(35, pitchDeg)),
+      pos,
+      target,
+      lensMm: Math.max(16, Math.min(70, Math.round(fallbackCam?.lensMm || 32))),
+      heightMm: Math.round(Math.max(300, Math.min(5000, pos[1] * 1000))),
+      shift: 0,
+      virtualBack: pos[1] <= 2.6,
+      promptHint: shot?.promptHint || '',
+    };
+  }
   const pos = [...shot.pos];
   const target = [...shot.target];
-  if (shot.mode === 'interior') {
-    pos[1] = heightMm * M;
-    target[1] = heightMm * M; // luôn giữ ngang tuyệt đối -> phối cảnh 2 điểm tụ chuẩn
-  }
+  const dx = target[0] - pos[0], dy = target[1] - pos[1], dz = target[2] - pos[2];
+  const hDist = Math.max(0.2, Math.hypot(dx, dz));
+  const defPitch = Math.round(Math.atan2(dy, hDist) * 180 / Math.PI);
+  const cutMode = shot.cutMode || (shot.mode === 'cutaway' ? 'cutaway' : shot.virtualBack ? 'auto_back' : 'closed');
+  return {
+    ...shot,
+    pos,
+    target,
+    cutMode,
+    cutDist: Number(shot.cutDist || 0),
+    cutAngleDeg: Number(shot.cutAngleDeg || 0),
+    cutCeiling: shot.cutCeiling !== undefined ? !!shot.cutCeiling : cutMode === 'cutaway',
+    twoPoint: shot.twoPoint !== undefined ? !!shot.twoPoint : shot.mode === 'interior',
+    pitchDeg: shot.pitchDeg !== undefined ? Number(shot.pitchDeg) : defPitch,
+    lensMm: Math.max(16, Math.min(70, Number(shot.lensMm) || 28)),
+    heightMm: Math.round(Math.max(300, Math.min(5000, Number(shot.heightMm ?? pos[1] * 1000)))),
+    shift: Number(shot.shift || 0),
+    virtualBack: cutMode === 'auto_back',
+  };
+}
 
-  if (Math.abs(yawDeg) > 0.1) {
-    // Xoay hướng nhìn nhẹ quanh vị trí camera (dễ kiểm soát như lia chân máy ảnh).
+/** Áp dụng toàn bộ tuỳ chỉnh vị trí đặt máy (X/Y/cao), góc ngắm (target X/Y, pitch, 2 điểm tụ, ống kính, Tilt-Shift) và góc cắt (cutMode, cutDist, cutAngleDeg, cutCeiling). */
+export function applyShotTweaks(shot, tweaks = {}, fallbackCam = null) {
+  const hasCustom = tweaks && Object.entries(tweaks).some(([k, v]) => v !== null && v !== undefined && (k !== 'yawDeg' || Math.abs(Number(v)) > 0.05));
+  if (!shot || (shot.mode === 'current' && !hasCustom)) return shot;
+
+  const base = normalizeCameraSpec(shot, fallbackCam);
+  const lensMm = Math.max(16, Math.min(70, Number(tweaks.lensMm ?? base.lensMm) || 28));
+  const cutMode = ['auto_back', 'section', 'cutaway', 'closed'].includes(tweaks.cutMode) ? tweaks.cutMode : base.cutMode;
+  const cutDist = Math.max(0, Math.min(6, Number(tweaks.cutDist ?? base.cutDist) || 0));
+  const cutAngleDeg = Math.max(-60, Math.min(60, Number(tweaks.cutAngleDeg ?? base.cutAngleDeg) || 0));
+  const cutCeiling = tweaks.cutCeiling !== undefined && tweaks.cutCeiling !== null
+    ? !!tweaks.cutCeiling
+    : (cutMode === 'cutaway' ? true : base.cutCeiling);
+  const twoPoint = tweaks.twoPoint !== undefined && tweaks.twoPoint !== null ? !!tweaks.twoPoint : base.twoPoint;
+  const pitchDeg = Math.max(-55, Math.min(35, Number(tweaks.pitchDeg ?? base.pitchDeg) || 0));
+  const shift = twoPoint ? Math.max(-0.22, Math.min(0.22, Number(tweaks.shift ?? base.shift ?? 0))) : 0;
+
+  const pos = tweaks.pos ? [...tweaks.pos] : [...base.pos];
+  const target = tweaks.target ? [...tweaks.target] : [...base.target];
+
+  const heightMm = Math.round(Math.max(400, Math.min(4500, Number(tweaks.heightMm ?? pos[1] * 1000) || 1220)));
+  pos[1] = heightMm * M;
+
+  const yawDeg = Number(tweaks.yawDeg || 0);
+  if (Math.abs(yawDeg) > 0.05) {
     const dx = target[0] - pos[0], dz = target[2] - pos[2];
     const a = rad(yawDeg), c = Math.cos(a), s = Math.sin(a);
     target[0] = pos[0] + dx * c - dz * s;
     target[2] = pos[2] + dx * s + dz * c;
   }
 
-  return { ...shot, pos, target, lensMm, heightMm, shift, virtualBack };
+  const hDist = Math.max(0.25, Math.hypot(target[0] - pos[0], target[2] - pos[2]));
+  if (twoPoint) {
+    target[1] = pos[1]; // giữ trục quang nằm ngang tuyệt đối -> 2 điểm tụ chuẩn kiến trúc
+  } else {
+    target[1] = pos[1] + hDist * Math.tan(rad(pitchDeg));
+  }
+
+  return {
+    ...base,
+    mode: cutMode === 'cutaway' ? 'cutaway' : 'interior',
+    pos,
+    target,
+    lensMm,
+    heightMm,
+    twoPoint,
+    pitchDeg: twoPoint ? 0 : pitchDeg,
+    shift,
+    cutMode,
+    cutDist,
+    cutAngleDeg,
+    cutCeiling,
+    virtualBack: cutMode === 'auto_back',
+  };
 }
+

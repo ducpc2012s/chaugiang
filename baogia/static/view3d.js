@@ -622,13 +622,30 @@ export class View3D {
     this.marks.visible = true; this.r.setPixelRatio(ratio); this.r.setSize(ow / ratio, oh / ratio, false); this.cam.aspect = ow / oh; this.cam.updateProjectionMatrix(); this.size();
     return url;
   }
-  /** Chụp ảnh sạch theo góc máy kiến trúc tự động (phối cảnh 2 điểm tụ Tilt-Shift, giữ trần, ẩn tường sau lưng khi phòng hẹp). */
+  /** Trả về trạng thái camera hiện tại của khung nhìn 3D (để chỉnh tiếp từ góc đang xoay tay). */
+  currentCamera() {
+    const p = this.cam.position, t = this.ctl.target;
+    let tgt = [t.x, t.y, t.z];
+    if (this.walk) {
+      const dir = new Vector3(0, 0, -1).applyQuaternion(this.cam.quaternion);
+      tgt = [p.x + dir.x * 3, p.y + dir.y * 3, p.z + dir.z * 3];
+    }
+    const lensMm = Math.round(12 / Math.tan(rad(this.cam.fov) / 2));
+    return { pos: [p.x, p.y, p.z], target: tgt, lensMm };
+  }
+  /** Chụp ảnh sạch theo góc máy kiến trúc (2 điểm tụ Tilt-Shift, mặt phẳng cắt 3D theo khoảng cách & góc xoay, cắt trần, xuyên tường sau lưng). */
   shotWith(camSpec, w = 1280, h = 800) {
     if (!camSpec || camSpec.mode === 'current' || !camSpec.pos || !camSpec.target) return this.shot(w, h);
     const [ow, oh] = [this.el.width, this.el.height], ratio = this.r.getPixelRatio();
     const oldPos = this.cam.position.clone(), oldQuat = this.cam.quaternion.clone(), oldFov = this.cam.fov, oldSky = this.sky.intensity;
+    const oldClips = this.r.clippingPlanes;
     const hiddenItems = [];
-    const interior = camSpec.mode === 'interior';
+    const hiddenCeils = [];
+    const cutMode = camSpec.cutMode || (camSpec.mode === 'cutaway' ? 'cutaway' : camSpec.virtualBack ? 'auto_back' : 'closed');
+    const interior = cutMode !== 'cutaway';
+    const hideCeiling = !!camSpec.cutCeiling || cutMode === 'cutaway';
+    const cutDist = Math.max(0, Number(camSpec.cutDist || 0));
+    const cutAngle = rad(Number(camSpec.cutAngleDeg || 0));
     try {
       this.marks.visible = false;
       this.r.setPixelRatio(1);
@@ -637,17 +654,34 @@ export class View3D {
       this.cam.fov = lensToFov(camSpec.lensMm);
       this.cam.position.set(camSpec.pos[0], camSpec.pos[1], camSpec.pos[2]);
       this.cam.lookAt(camSpec.target[0], camSpec.target[1], camSpec.target[2]);
-      const shiftPx = Math.round((camSpec.shift || 0) * h);
+      const shiftPx = camSpec.twoPoint === false ? 0 : Math.round((camSpec.shift || 0) * h);
       if (shiftPx !== 0) this.cam.setViewOffset(w, h, 0, shiftPx, w, h);
       else this.cam.clearViewOffset();
       this.cam.updateProjectionMatrix();
       this.cam.updateMatrixWorld();
-      this.sky.intensity = interior ? 1.48 : 0.95;
+      this.sky.intensity = interior && !hideCeiling ? 1.48 : 0.98;
 
       const c = this.cam.position, v = new Vector3(), seen = new Set();
-      // Khi lùi máy ra sau tường của phòng hẹp (`virtualBack`), gom các bức tường sau lưng của phòng mục tiêu để ẩn sạch vật chắn ở phòng kế bên.
+
+      // Mặt phẳng cắt 3D thật (Section / Near Clipping Plane) đặt trước ống kính `cutDist` mét, xoay góc `cutAngle`.
+      if (cutDist > 0.05) {
+        const fx = camSpec.target[0] - c.x, fz = camSpec.target[2] - c.z;
+        const fl = Math.hypot(fx, fz) || 1;
+        const ux = fx / fl, uz = fz / fl;
+        const ca = Math.cos(cutAngle), sa = Math.sin(cutAngle);
+        const nx = ux * ca - uz * sa, nz = ux * sa + uz * ca;
+        const cutOrigin = new Vector3(c.x + ux * cutDist, c.y, c.z + uz * cutDist);
+        const cutNormal = new Vector3(nx, 0, nz).normalize();
+        const clipPlane = new Plane().setFromNormalAndCoplanarPoint(cutNormal, cutOrigin);
+        this.r.clippingPlanes = [clipPlane];
+      } else {
+        this.r.clippingPlanes = [];
+      }
+
+      // Chế độ xuyên tường sau lưng: gom các tường sau lưng của phòng mục tiêu để ẩn sạch vật chắn ở phòng kế bên.
+      const useAutoBack = cutMode === 'auto_back' && !!camSpec.roomId;
       const backWalls = [];
-      if (interior && camSpec.virtualBack && camSpec.roomId) {
+      if (useAutoBack) {
         const targetRoom = this.rooms.get(camSpec.roomId);
         if (targetRoom) {
           for (const part of targetRoom.parts) {
@@ -657,23 +691,32 @@ export class View3D {
       }
       const behindBack = pt => backWalls.some(bw => v.copy(pt).sub(bw.a).dot(bw.n) < -0.02);
 
-      for (const [rid, { parts }] of this.rooms) {
+      for (const [rid, { root, parts }] of this.rooms) {
         const isTarget = camSpec.roomId && rid === camSpec.roomId;
+        if (hideCeiling) {
+          for (const ch of root.children) {
+            if (ch.userData?.ceiling && ch.visible) {
+              ch.visible = false;
+              hiddenCeils.push(ch);
+            }
+          }
+        }
         for (const part of parts) {
           let on;
-          if (!interior) {
+          if (cutMode === 'cutaway') {
             on = part.always || v.copy(c).sub(part.a).dot(part.n) > 0;
+          } else if (cutMode === 'closed' || cutMode === 'section') {
+            on = true;
           } else if (isTarget) {
-            on = part.always || !camSpec.virtualBack || v.copy(c).sub(part.a).dot(part.n) > 0.02;
+            on = part.always || v.copy(c).sub(part.a).dot(part.n) > 0.02;
           } else if (backWalls.length) {
-            // Ẩn tường phòng khác / tường rời nằm phía sau bức tường vừa ẩn (che ống kính).
             on = !behindBack(part.a) && (part.always || v.copy(c).sub(part.a).dot(part.n) > 0);
           } else {
-            on = part.always || true;
+            on = true;
           }
           part.grp.visible = on;
-          part.stub.visible = !interior && !on;
-          if (part.cut) part.cut.visible = !interior;
+          part.stub.visible = cutMode === 'cutaway' && !on;
+          if (part.cut) part.cut.visible = cutMode === 'cutaway';
           if (on) {
             part.doors.forEach(d => seen.add(d.userData.opening));
             (part.see || []).forEach(id => seen.add(id));
@@ -681,7 +724,12 @@ export class View3D {
         }
       }
       for (const { parts } of this.rooms.values()) for (const part of parts) for (const d of part.doors) d.visible = seen.has(d.userData.opening);
-      for (const { tray: t } of this.rooms.values()) if (t) { t.risers.visible = c.y < t.y; t.line.visible = c.y >= t.y; }
+      for (const { tray: t } of this.rooms.values()) {
+        if (t) {
+          t.risers.visible = !hideCeiling && c.y < t.y;
+          t.line.visible = hideCeiling || c.y >= t.y;
+        }
+      }
 
       if (backWalls.length) {
         for (const o of this.st.d.objects) {
@@ -700,6 +748,8 @@ export class View3D {
       return this.el.toDataURL('image/png');
     } finally {
       for (const g of hiddenItems) g.visible = true;
+      for (const ch of hiddenCeils) ch.visible = true;
+      this.r.clippingPlanes = oldClips;
       this.cam.clearViewOffset();
       this.cam.fov = oldFov;
       this.cam.position.copy(oldPos);
@@ -713,13 +763,13 @@ export class View3D {
       this.size();
     }
   }
-  /** Đưa một góc máy tự động ra khung nhìn 3D chính để người dùng xem hoặc xoay thêm bằng tay. */
+  /** Đưa một góc máy tuỳ chỉnh ra khung nhìn 3D chính để người dùng xem hoặc xoay thêm bằng tay. */
   applyShot(camSpec) {
     if (!camSpec || !camSpec.pos || !camSpec.target) return;
     this.stopWalk();
     this.auto = null;
     this.cam.clearViewOffset();
-    this.cam.fov = camSpec.mode === 'interior' ? Math.max(38, Math.min(58, lensToFov(camSpec.lensMm))) : 42;
+    this.cam.fov = Math.max(22, Math.min(72, lensToFov(camSpec.lensMm)));
     this.cam.position.set(camSpec.pos[0], camSpec.pos[1], camSpec.pos[2]);
     this.ctl.target.set(camSpec.target[0], camSpec.target[1], camSpec.target[2]);
     this.cam.updateProjectionMatrix();

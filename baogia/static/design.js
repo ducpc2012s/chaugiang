@@ -2123,6 +2123,7 @@ addEventListener('keydown', e => {
     getDesign: () => S.d,
     getSel: () => S.sel,
     isWalkMode: () => !!v3?.walk,
+    getCurrentCam: () => (v3 ? v3.currentCamera() : null),
     captureShot: (camSpec, w, hPx) => (v3 ? (v3.sync(), v3.shotWith(camSpec, w, hPx)) : ''),
     applyCamera3D: camSpec => { if (v3) { if (flat()) setView('both'); v3.applyShot(camSpec); } },
     flushDesign: flush,
