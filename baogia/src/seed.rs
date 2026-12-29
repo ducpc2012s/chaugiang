@@ -1,7 +1,7 @@
 //! Dữ liệu khởi tạo. Đơn giá là GIÁ MẪU để chạy thử, xưởng phải thay bằng giá
 //! nhập thực tế (xem README, mục "Nguồn của giá mẫu").
 
-use crate::cabin::{Cabin, Zone, ZoneKind};
+use crate::cabin::{Cabin, End, EndFinish, Zone, ZoneKind};
 use crate::model::*;
 use crate::style::*;
 use chrono::NaiveDate;
@@ -323,6 +323,42 @@ pub fn library() -> Library {
     add("tu-cau-thang", khach, "Khoang tủ gầm cầu thang", MEL, Unit::Cai, 0, z, (600, 600, 1400), Some(&Spec {
         modules: 0, shelves: 2, plinth: 60, pull: P::Push, ..base.clone()
     }));
+    // Mẫu mở rộng bản 10: tủ bao tủ lạnh, khoang chờ máy rửa bát, tủ cột giặt sấy, tủ lavabo đôi & tủ gương LED phòng tắm.
+    let gable = End { finish: EndFinish::Clad, wide_edge: Some(false), ..End::default() };
+    let tower_void = |upper_h, shelves| Spec {
+        plinth: 0, upper_h, pull: P::Push,
+        ends: [gable, gable],
+        cabins: vec![Cabin { void: true, up: vec![Zone { shelves, ..z0(Door, 0, 2) }], ..Cabin::default() }],
+        ..base.clone()
+    };
+    add("tu-tu-lanh", bep, "Tủ cao đặt tủ lạnh 2 cánh", MEL, Unit::Cai, 0, z, (1000, 700, 2400), Some(&tower_void(540, 0)));
+    add("tu-tu-lanh-nho", bep, "Tủ cao đặt tủ lạnh tiêu chuẩn", MEL, Unit::Cai, 0, z, (700, 680, 2400), Some(&tower_void(600, 1)));
+    add("cab-mrb", le, "Khoang tủ chờ máy rửa bát", MEL, Unit::Cai, 0, z, (640, 600, 810), Some(&Spec {
+        plinth: 0, top_rails: true, ends: [gable, gable],
+        cabins: vec![Cabin { void: true, ..Cabin::default() }],
+        ..base.clone()
+    }));
+    add("tu-may-giat", "Vệ sinh", "Tủ cột máy giặt + máy sấy", MEL, Unit::Cai, 0, z, (700, 680, 2400), Some(&tower_void(550, 1)));
+    add("tu-lavabo-doi", "Vệ sinh", "Tủ lavabo đôi treo tường", MEL, Unit::Cai, 0, z, (1400, 500, 500), Some(&Spec {
+        pull: P::Slope,
+        cabins: vec![
+            Cabin { repeat: true, zones: vec![z0(Drawer, 0, 2)], ..Cabin::default() },
+            Cabin { repeat: true, zones: vec![z0(Drawer, 0, 2)], ..Cabin::default() },
+        ],
+        ..vanity.clone()
+    }));
+    add("tu-guong-led", "Vệ sinh", "Tủ gương LED phòng tắm", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh dán gương soi; ngăn hở LED phía dưới; hậu MDF 9mm", Unit::Cai, 0, z, (800, 160, 750), Some(&Spec {
+        wall_mount: true, pull: P::Push, led: true,
+        cabins: vec![Cabin {
+            repeat: true,
+            zones: vec![
+                Zone { shelves: 2, style: Some(K::Mirror), ..z0(Door, 0, 2) },
+                Zone { led: true, ..z0(Open, 180, 0) },
+            ],
+            ..Cabin::default()
+        }],
+        ..base.clone()
+    }));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("san-gach", ht, "Gạch lát nền", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
@@ -358,8 +394,8 @@ fn elevation(id: &str) -> i64 {
         "bep-kt" => 2_250,
         "kinh-op" => 850,
         "ke-treo" => 1_400,
-        "tu-lavabo" | "tu-lavabo-lam" => 300,
-        "tu-guong" => 1_300,
+        "tu-lavabo" | "tu-lavabo-lam" | "tu-lavabo-doi" => 300,
+        "tu-guong" | "tu-guong-led" => 1_300,
         _ => 0,
     }
 }
@@ -385,6 +421,11 @@ const V7_PRODUCTS: [&str; 1] = ["san-gach"];
 const V8_PRODUCTS: [&str; 10] = [
     "bep-duoi-may", "bep-tren-may", "bep-tren-kinh", "dao-bep-lam", "tu-ao-kinh",
     "tu-ao-am", "dao-ao", "tu-giay-ghe", "tu-lavabo-lam", "tu-cau-thang",
+];
+
+/// Mẫu thêm ở bản 10 (tủ bao tủ lạnh, khoang chờ máy rửa bát, tủ cột giặt sấy, tủ lavabo đôi, tủ gương LED).
+const V10_PRODUCTS: [&str; 6] = [
+    "tu-tu-lanh", "tu-tu-lanh-nho", "cab-mrb", "tu-may-giat", "tu-lavabo-doi", "tu-guong-led",
 ];
 
 /// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
@@ -478,6 +519,7 @@ pub fn upgrade(l: &mut Library, from: i64) {
     }
     for p in new.products {
         if from >= 2
+            && !(from < 10 && V10_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 8 && V8_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 7 && V7_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 6 && V6_PRODUCTS.contains(&p.id.as_str()))
@@ -543,5 +585,7 @@ pub fn settings() -> Settings {
         lan: false,
         password_hash: String::new(),
         auto_update: true,
+        gemini_api_key: String::new(),
+        gemini_image_model: "gemini-nano-banana-3".into(),
     }
 }

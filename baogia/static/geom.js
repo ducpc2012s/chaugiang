@@ -240,7 +240,7 @@ function cornerSpot(d, o, x, y) {
 }
 const facing = n => Math.round((Math.atan2(-n[0], n[1]) * 180 / Math.PI + 360) % 360 * 1000) / 1000;
 const zHit = (a, b) => a.z < top(b) - 2 && b.z < top(a) - 2;
-const ghost = k => ['tham', 'den-tha', 'den-op', 'rem', 'o-dien', 'cong-tac', 'tu-dien', 'cap-nuoc', 'thoat-nuoc', 'ong-gas', 'tranh'].includes(k);
+const ghost = k => ['tham', 'den-tha', 'den-op', 'quat-tran', 'rem', 'o-dien', 'cong-tac', 'tu-dien', 'cap-nuoc', 'thoat-nuoc', 'ong-gas', 'tranh', 'guong-led', 'guong-tron', 'den-tuong', 'gia-khan', 'sen-am', 'binh-nong-lanh', 'hut-mui-am'].includes(k);
 
 /** Vị trí tốt nhất khi kéo vật tới (x, y): áp lưng vào tường, khít cạnh nhau, vào góc. */
 export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) {

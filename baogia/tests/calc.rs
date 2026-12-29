@@ -345,7 +345,9 @@ fn drawing_and_cut_list_are_the_same_boards() {
         let side = s.end_panels * 20;
         for b in x.placed.iter().filter(|p| !p.board.is_empty()).map(turned) {
             // Thùng 1 khoang không cánh vẫn đủ sâu; tủ ngăn kéo sâu 420 trở lên luôn chứa được ray 250.
-            let out = if s.shape == Shape::Corner { side } else { 0 };
+            // Gương dán nổi lên mặt trước cánh dày thêm đúng bề dày tấm gương (~5 mm).
+            let mirror = if b.role == Role::Insert && b.board == "guong" { b.d[2] } else { 0 };
+            let out = if s.shape == Shape::Corner { side } else { 0 } + mirror;
             // Nẹp viền tủ âm tường phủ ra ngoài miệng hốc.
             let (side, g) = (side.max(s.recess), s.recess);
             assert!(b.o[0] >= -side && b.o[0] + b.d[0] <= w + side && b.o[1] >= -g && b.o[2] >= 0 && b.o[2] + b.d[2] <= d.max(20) + out, "{} {b:?} ngoài {w}×{d}×{h}", p.name);

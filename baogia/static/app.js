@@ -188,6 +188,44 @@ document.addEventListener('submit', e => {
     e.preventDefault();
     const body = new URLSearchParams(new FormData(e.target, e.submitter));
     run(() => call('/cai-dat/mang', { method: 'POST', body }, null, body.get('lan') === '1' ? 'Đã lưu. Hãy tắt và mở lại phần mềm.' : 'Đã tắt. Có hiệu lực khi mở lại phần mềm.'));
+  } else if (e.target.dataset.ai) {
+    e.preventDefault();
+    const body = new URLSearchParams(new FormData(e.target, e.submitter));
+    const act = body.get('act') || 'save';
+    const go = () => run(() => call('/cai-dat/ai', { method: 'POST', body }, null, act === 'clear' ? 'Đã xoá Gemini API Key khỏi máy này.' : 'Đã lưu cài đặt Render AI.'));
+    if (act === 'clear') hoi('Xoá Gemini API Key đã lưu trên máy này?', { ok: 'Xoá khóa' }).then(ok => { if (ok) go(); });
+    else go();
+  }
+});
+
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-ai-test]');
+  if (!btn) return;
+  const form = btn.closest('form[data-ai]');
+  const out = $('#ai-test-msg');
+  if (!form || !out) return;
+  btn.disabled = true;
+  out.className = 'ai-test-msg pending';
+  out.textContent = 'Đang kiểm tra kết nối tới Google Gemini API…';
+  try {
+    const body = new URLSearchParams(new FormData(form));
+    const r = await fetch('/cai-dat/ai-test', { method: 'POST', body });
+    const txt = await r.text();
+    if (!r.ok) {
+      out.className = 'ai-test-msg err';
+      out.textContent = txt || 'Không kiểm tra được API Key.';
+      toast(txt || 'Kiểm tra kết nối thất bại.');
+    } else {
+      const data = JSON.parse(txt);
+      out.className = 'ai-test-msg ok';
+      out.textContent = data.message || 'Kết nối thành công!';
+      toast('Kết nối Gemini API thành công!', true);
+    }
+  } catch {
+    out.className = 'ai-test-msg err';
+    out.textContent = 'Không kết nối được với phần mềm. Hãy thử lại.';
+  } finally {
+    btn.disabled = false;
   }
 });
 

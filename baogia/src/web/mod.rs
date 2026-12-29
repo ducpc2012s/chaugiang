@@ -123,9 +123,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/thiet-ke/{id}/vat-tu/excel", get(design::materials_xlsx))
         .route("/thiet-ke/{id}/ban-ve", get(design::drawings_page))
         .route("/thiet-ke/{id}/tem", get(design::labels_page))
+        .route("/thiet-ke/{id}/render", get(design::render_list).post(design::render_run).layer(DefaultBodyLimit::max(32 * 1024 * 1024)))
+        .route("/thiet-ke/{id}/render/{rid}", get(design::render_image))
+        .route("/thiet-ke/{id}/render/{rid}/xoa", post(design::render_delete))
         .route("/bang-gia", get(library_page).post(library_edit))
         .route("/cai-dat", get(settings_page).post(settings_edit))
         .route("/cai-dat/mang", post(settings_lan))
+        .route("/cai-dat/ai", post(settings_ai))
+        .route("/cai-dat/ai-test", post(settings_ai_test))
         .route("/sao-luu", get(backup))
         .route("/phuc-hoi", post(restore).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
         .route("/dang-nhap", get(|| async { settings::login(false) }).post(login))
@@ -153,6 +158,7 @@ async fn asset(Path(file): Path<String>) -> Response {
         "plan.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/plan.js")),
         "view3d.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/view3d.js")),
         "geom.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/geom.js")),
+        "render_ai.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/render_ai.js")),
         "design.css" => ("text/css; charset=utf-8", include_bytes!("../../static/design.css")),
         "three.js" => ("text/javascript; charset=utf-8", include_bytes!("../../static/three.js")),
         "favicon.svg" => ("image/svg+xml", include_bytes!("../../static/favicon.svg")),
@@ -598,6 +604,71 @@ async fn settings_lan(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>,
     // Đổi mật khẩu hoặc tắt: các máy đang đăng nhập phải vào lại.
     app.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(settings_view(&app, &s, &lib, "he-thong", peer))
+}
+
+#[derive(Deserialize)]
+struct AiSettingsForm {
+    #[serde(default)]
+    act: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    model: String,
+}
+
+async fn settings_ai(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, Form(f): Form<AiSettingsForm>) -> Res<Html> {
+    only_local(peer)?;
+    let store = app.store();
+    let mut s = store.settings()?;
+    let lib = store.library()?;
+    match f.act.as_str() {
+        "clear" => {
+            s.gemini_api_key.clear();
+        }
+        _ => {
+            if !f.model.trim().is_empty() {
+                s.gemini_image_model = crate::ai_render::normalize_model(&f.model).to_string();
+            }
+            if !f.api_key.trim().is_empty() {
+                s.gemini_api_key = crate::ai_render::validate_api_key(&f.api_key)?;
+            }
+        }
+    }
+    store.save_settings(&s)?;
+    drop(store);
+    Ok(settings_view(&app, &s, &lib, "ai", peer))
+}
+
+async fn settings_ai_test(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, Form(f): Form<AiSettingsForm>) -> Res<axum::Json<serde_json::Value>> {
+    only_local(peer)?;
+    let (key, model) = {
+        let store = app.store();
+        let s = store.settings()?;
+        let model = if f.model.trim().is_empty() {
+            crate::ai_render::normalize_model(&s.gemini_image_model).to_string()
+        } else {
+            crate::ai_render::normalize_model(&f.model).to_string()
+        };
+        let key = if !f.api_key.trim().is_empty() {
+            f.api_key.trim().to_string()
+        } else {
+            crate::ai_render::resolve_key(&s).0
+        };
+        (key, model)
+    };
+    if key.is_empty() {
+        return Err(Err::User("Chưa có Gemini API Key. Hãy dán khóa vào ô phía trên trước khi kiểm tra.".into()));
+    }
+    let res = tokio::task::spawn_blocking(move || crate::ai_render::test_key(&key, &model))
+        .await
+        .map_err(|e| Err::Internal(e.into()))?
+        .map_err(Err::User)?;
+    Ok(axum::Json(serde_json::json!({
+        "ok": res.ok,
+        "model": res.model,
+        "display_name": res.display_name,
+        "message": format!("Kết nối thành công tới {} ({}). Sẵn sàng Render AI!", res.display_name, res.model),
+    })))
 }
 
 async fn backup(State(app): S) -> Res {

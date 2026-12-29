@@ -1,12 +1,13 @@
 // Trang thiết kế: thư viện, thao tác, khung thông số, tự lưu. Số liệu và tiền do lõi Rust trả về.
 import { View3D, Thumbs, Materials } from './view3d.js';
 import { Plan } from './plan.js';
-import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, roomAt, roomFor, setSink, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, setCut, tray, arm, area2, toLocal } from './geom.js';
+import { walls, poly, outer, bounds, snap, gaps, resize, setWallLength, setClear, setThick, setRoomThick, setArc, arcOf, arcInfo, arcFor, halfArc, closeLoop, moveEnd, pushWall, slideWall, attached, clear, closing, chainPoints, corners, depth, top, roomAt, roomFor, setSink, readMm, fmt, clamp, isProduct, hosts, cargo, ceilingOver, setArm, setCut, tray, arm, area2, toLocal, toPlan } from './geom.js';
 import { Menu, typing } from './menu.js';
 import { elevations } from './elevation.js';
 import { crafts } from './craft.js';
 import { chip, isWood } from './texture.js';
 import { joiner, elevation, layout, tiersOf, lead, endsOf, mini, zone, cabin, PRESETS, KINDS, TRIM, MIN_CABIN, MIN_ZONE } from './cabin.js';
+import { createRenderAI } from './render_ai.js';
 
 const root = document.getElementById('tk'), id = root.dataset.id;
 const copy = v => structuredClone(v);
@@ -32,6 +33,7 @@ const ICON = {
   turn: 'M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', wide: 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3', eye: 'M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   color: 'M12 3s6 6.500 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z', box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', front: 'M3 5h18v14H3zM9 5v14M15 5v14M7 11v2M17 11v2', part: 'M4 4h16v5H4zM4 12h7v8H4zM14 12h6v8h-6z', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5', swap: 'M4 8h14l-4-4M20 16H6l4 4', corner: 'M4 4v16h16M4 12h8v8',
   canh: 'M5 3h14v18H5zM8 6h8v12H8z', nam: 'M6 3h12v18H6zM15 9v6', khoet: 'M4 5h16v14H4zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0', sua: 'M4 5h16v14H4zM4 10h16M10 10v9', bo: 'M4 4v16h5A11 11 0 0 0 20 9V4z', floor: 'M3 17l9 4 9-4-9-4zM12 3v7', ceil: 'M3 5h18M6 5v4h12V5', bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', more: 'M6 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M13 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0M20 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0', side: 'M4 5h16v14H4zM15 5v14', burger: 'M4 7h16M4 12h16M4 17h16', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', dung: 'M3 20V5h18v15M3 20h18M6 20v-7h7v7M9.500 13v7M15 8h4v5h-4z', save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', reset: 'M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5', check: 'M5 12.500l4.500 4.500L19 7.500', decor: 'M8 21h8l1-7H7zM12 14V8M12 8c0-3 2-5 5-5 0 3-2 5-5 5zM12 10c0-2-2-4-5-4 0 2 2 4 5 4z', home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', text: 'M5 6V4h14v2M12 4v16M9 20h6', x: 'M6 6l12 12M18 6L6 18',
+  sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM19 3v3M17.5 4.5h3M5 17v3M3.5 18.5h3',
 };
 const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICON[n]); s.append(p); return s; };
 let toastT;
@@ -88,7 +90,11 @@ const S = {
       for (const q of peers) { q.x = Math.round((q.x + dx) * 100) / 100; q.y = Math.round((q.y + dy) * 100) / 100; }
       S.live(); return;
     }
-    const own = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall; Object.assign(o, pos(snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: own }))); S.live();
+    const ownW = o.kind === 'sp' ? true : C.decor.get(o.kind)?.item.wall;
+    const sn = snap(S.d, o, x, y, { tol: snapTol(), free: e.shiftKey, wall: ownW });
+    Object.assign(o, pos(sn));
+    adaptPlacement(o, { free: !!e.shiftKey, wall: sn.wall || null });
+    S.live();
   },
   stretch(o, side, size, e) {
     let v = e.shiftKey ? size : Math.round(size / 10) * 10;
@@ -214,6 +220,7 @@ function applyCatalog(D) {
     extras: D.extras || [], bindings: D.bindings || {}, stoneProducts: D.stoneProducts || [], finishProducts: D.finishProducts || [],
     styles: D.styles, pulls: D.pulls, racks: D.racks, cuts: D.cuts, milled: D.milled, thick: D.thick,
     cornerHinge: D.cornerHinge, diagHinge: D.diagHinge, company: D.company,
+    ai: D.ai || { configured: false, model: 'gemini-nano-banana-3', models: [] },
     product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])),
     combo: new Map((D.combos || []).map(c => [c.combo.id, c])), stylePreset: new Map((D.stylePresets || []).map(p => [p.id, p])),
     board: new Map(D.boards), hexes: new Map(D.finishes.map(f => [f[0], f])),
@@ -610,12 +617,249 @@ function rotatePlacing() {
   paint();
 }
 const lastColor = { color: 'soi', color2: 'trang' };
-/** Đặt lên mặt tủ / dưới gầm: chỉnh cao độ theo thứ đang có tại chỗ đó. */
-function restOn(o) {
-  if (!['chau', 'bep-tu', 'lavabo', 'lo-nuong', 'may-tinh', 'den-ban', 'cay-nho', 'tv'].includes(o.kind)) return;
-  const under = S.d.objects.filter(q => q !== o && q.kind !== 'tham' && !POINTS.has(q.kind) && q.z < 500 && q.h > 300 && q.h < 1100 && Math.abs((o.x - q.x) * Math.cos(q.rot * Math.PI / 180) + (o.y - q.y) * Math.sin(q.rot * Math.PI / 180)) < q.w / 2 && Math.abs(-(o.x - q.x) * Math.sin(q.rot * Math.PI / 180) + (o.y - q.y) * Math.cos(q.rot * Math.PI / 180)) < depth(q) / 2 + 60);
-  const t = under.map(q => q.z + q.h + (q.stone ? 40 : 0)).sort((a, b) => b - a)[0]; if (t && !(o.kind === 'tv' && t < 600)) o.z = t;
+const round2 = v => Math.round(v * 100) / 100;
+const sameFacing = (a, b) => { const dr = ((a.rot - b.rot) % 360 + 360) % 360; return Math.min(dr, 360 - dr) < 15; };
+const COUNTER_FIT = new Set(['bep-tu', 'chau', 'chau-don', 'lavabo', 'lavabo-tron', 'lavabo-am', 'lavabo-doi']);
+
+/** Tìm khoang tủ thích hợp nhất gần thiết bị (khoang trống `void`, ô thiết bị `tb`, hoặc khoang có thể khoét trống). */
+function findCabinetMatch(o, { allowCarve = false } = {}) {
+  const dec = C.decor.get(o.kind)?.item;
+  if (!dec || (dec.mount !== 'khoang' && dec.mount !== 'lo')) return null;
+  let best = null;
+  const pick = (cand, score) => { if (!best || score < best.score) best = { ...cand, score }; };
+  for (const q of S.d.objects) {
+    if (q === o || q.id === o.id || !boxed(q)) continue;
+    const [lx, lz] = toLocal(q, o.x, o.y);
+    if (Math.abs(lx) > q.w / 2 + 140 || Math.abs(lz) > depth(q) / 2 + 280) continue;
+    const L = layOf(q);
+    const lay = L?.lay, s = specOf(q);
+    if (!lay?.bays?.length || !s) continue;
+    if (dec.mount === 'khoang') {
+      const clearH = s.plinth + (lay.tiers[0] || 0);
+      lay.bays.forEach((b, i) => {
+        const bayCx = b.x + b.w / 2 - q.w / 2;
+        const dx = Math.abs(lx - bayCx);
+        if (dx > Math.max(b.w / 2 + 120, 280)) return;
+        if (b.cabin.void && o.h <= clearH + 60 && o.w <= b.w + 90) {
+          pick({ kind: 'void', q, s, lay, i, b, bayCx, clearH }, dx + Math.abs(lz) * 0.25);
+        } else if (allowCarve && !b.cabin.void && !(s.sliding > 0) && q.z <= 120 && clearH >= o.h - 40) {
+          pick({ kind: 'carve', q, s, lay, i, b, bayCx, clearH }, 10000 + dx + Math.abs(lz) * 0.25);
+        }
+      });
+    } else if (dec.mount === 'lo') {
+      lay.bays.forEach((b, i) => {
+        const bayCx = b.x + b.w / 2 - q.w / 2;
+        const dx = Math.abs(lx - bayCx);
+        if (dx > Math.max(b.w / 2 + 140, 300)) return;
+        b.tiers.forEach((slots, ti) => {
+          slots.forEach((slot, zi) => {
+            if (slot.zone.kind !== 'tb') return;
+            const score = dx + Math.abs(slot.h - o.h) * 0.45 + Math.abs(lz) * 0.2;
+            pick({ kind: 'device', q, s, lay, i, ti, zi, b, slot, bayCx }, score);
+          });
+        });
+      });
+    }
+  }
+  return best;
 }
+
+/** Đưa thiết bị vào đúng vị trí trong khoang tủ / ô thiết bị đã tìm được. */
+function seatInMatch(o, m, { resize = false } = {}) {
+  const q = m.q, s = m.s, t = m.lay.t || C.thick[s.carcass] || 17;
+  if (m.kind === 'void') {
+    if (resize) {
+      o.w = clamp(m.b.w - 16, 200, Math.max(200, m.b.w - 6));
+      if (o.h > m.clearH) o.h = Math.max(200, m.clearH - 10);
+    }
+    const maxLz = depth(q) / 2 - depth(o) / 2;
+    const minLz = -depth(q) / 2 + depth(o) / 2;
+    const lz = minLz <= maxLz ? clamp(maxLz - 10, minLz, maxLz) : maxLz;
+    const [nx, ny] = toPlan(q, m.bayCx, lz);
+    o.x = round2(nx); o.y = round2(ny); o.rot = q.rot; o.z = q.z;
+    return true;
+  }
+  if (m.kind === 'device') {
+    if (resize) {
+      o.w = clamp(m.b.w - 2 * t, 280, Math.max(280, m.b.w - 6));
+      o.h = clamp(m.slot.h - 2 * t, 240, Math.max(240, m.slot.h - 6));
+    }
+    const lz = depth(q) / 2 - depth(o) / 2;
+    const [nx, ny] = toPlan(q, m.bayCx, lz);
+    o.x = round2(nx); o.y = round2(ny); o.rot = q.rot;
+    o.z = Math.max(0, Math.round(q.z + s.plinth + m.slot.y + Math.max(0, (m.slot.h - o.h) / 2)));
+    return true;
+  }
+  return false;
+}
+
+/** Khoét khoang tủ đang chọn thành khoang trống (`void`) để đặt máy rửa bát / máy giặt / tủ lạnh, rồi khớp thiết bị vào. */
+function carveBayFor(o, m) {
+  const q = m.q, c = own(q);
+  if (!c || !c[m.i]) return false;
+  c[m.i].void = true;
+  if (m.b.w < o.w + 16 && c.length > 1) {
+    const need = o.w + 20, total = m.lay.bays.reduce((a, x) => a + x.w, 0);
+    if (need <= total - (c.length - 1) * MIN_CABIN) {
+      c[m.i].w = need;
+      if (c.every(x => x.w)) {
+        const other = c.findIndex((_, idx) => idx !== m.i);
+        if (other >= 0) c[other].w = 0;
+      }
+    }
+  }
+  const fresh = layOf(q)?.lay;
+  const bay = fresh?.bays?.[m.i] || m.b;
+  const bayCx = bay.x + bay.w / 2 - q.w / 2;
+  const clearH = specOf(q).plinth + (fresh?.tiers?.[0] || m.lay.tiers[0] || 0);
+  seatInMatch(o, { ...m, kind: 'void', b: bay, bayCx, clearH }, { resize: o.w > bay.w - 6 });
+  commit([q.id, o.id]);
+  toast(`Đã tạo khoang trống trong ${nameOf(q)} và khớp ${nameOf(o)} vào gọn gàng.`, true);
+  return true;
+}
+
+/** Tìm bề mặt tủ / bàn phía dưới để đặt thiết bị lên trên (`bep-tu`, `chau`, `lavabo*`, `may-tinh`…). */
+function findSurfaceUnder(o) {
+  const list = S.d.objects.filter(q => {
+    if (q === o || q.id === o.id || q.kind === 'tham' || POINTS.has(q.kind)) return false;
+    const dm = C.decor.get(q.kind)?.item?.mount;
+    if (dm && ['mat', 'tuong', 'guong-lavabo', 'tren-bep', 'tran'].includes(dm)) return false;
+    if (q.z >= 520 || q.h < 300 || q.h > 1100) return false;
+    const [lx, lz] = toLocal(q, o.x, o.y);
+    return Math.abs(lx) <= q.w / 2 + 50 && Math.abs(lz) <= depth(q) / 2 + 120;
+  });
+  return list.sort((a, b) => top(b) - top(a))[0] || null;
+}
+
+/** Đặt thích ứng vào tủ, mặt bàn, khoang trống, ô thiết bị, tường và trần (giữ Shift để đặt tự do). */
+function adaptPlacement(o, { free = false } = {}) {
+  if (free || isProduct(o)) return;
+  const dec = C.decor.get(o.kind)?.item;
+  if (!dec) return;
+  const mount = dec.mount || 'san';
+
+  if (mount === 'tran') {
+    const r = roomFor(S.d, o);
+    if (r) o.z = Math.max(0, Math.round(ceilingOver(r, o) - o.h));
+    return;
+  }
+
+  if (mount === 'khoang') {
+    // Máy sấy kéo lại gần máy giặt -> tự xếp chồng gọn gàng lên trên máy giặt.
+    if (o.kind === 'may-say') {
+      const washer = S.d.objects.find(q => q !== o && q.id !== o.id && q.kind === 'may-giat' && q.z < 200 && Math.hypot(o.x - q.x, o.y - q.y) < 320);
+      if (washer) {
+        o.x = washer.x; o.y = washer.y; o.rot = washer.rot; o.z = washer.z + washer.h;
+        return;
+      }
+    }
+    const m = findCabinetMatch(o, { allowCarve: false });
+    if (m) { seatInMatch(o, m); return; }
+    o.z = dec.z;
+    return;
+  }
+
+  if (mount === 'lo') {
+    const m = findCabinetMatch(o, { allowCarve: false });
+    if (m) { seatInMatch(o, m); return; }
+    const under = findSurfaceUnder(o);
+    if (under) {
+      const [lx, lz] = toLocal(under, o.x, o.y);
+      const maxLz = Math.max(0, depth(under) / 2 - depth(o) / 2);
+      const [nx, ny] = toPlan(under, clamp(lx, -under.w / 2 + o.w / 2, under.w / 2 - o.w / 2), clamp(lz, -maxLz, maxLz));
+      o.x = round2(nx); o.y = round2(ny); o.rot = under.rot; o.z = top(under);
+      return;
+    }
+    o.z = dec.z;
+    return;
+  }
+
+  if (mount === 'mat') {
+    const under = findSurfaceUnder(o);
+    if (!under) { o.z = dec.z; return; }
+    let [lx, lz] = toLocal(under, o.x, o.y);
+    const maxLx = Math.max(0, under.w / 2 - o.w / 2);
+    lx = maxLx > 0 ? clamp(lx, -maxLx, maxLx) : 0;
+    if (COUNTER_FIT.has(o.kind)) {
+      // Căn giữa theo tâm tủ hoặc tâm khoang gần nhất trên mặt đá.
+      const cands = [0];
+      const lay = boxed(under) ? layOf(under)?.lay : null;
+      if (lay?.bays?.length) for (const b of lay.bays) cands.push(b.x + b.w / 2 - under.w / 2);
+      let nearC = null, bestD = 110;
+      for (const c of cands) { const d = Math.abs(lx - c); if (d < bestD && Math.abs(c) <= maxLx + 20) { bestD = d; nearC = c; } }
+      if (nearC !== null) lx = clamp(nearC, -maxLx, maxLx);
+      const targetLz = under.stone ? Math.min(10, Math.max(0, depth(under) / 2 - depth(o) / 2)) : 0;
+      lz = targetLz;
+    } else {
+      const limZ = Math.max(0, depth(under) / 2 - depth(o) / 2);
+      lz = clamp(lz, -limZ, limZ);
+    }
+    const [nx, ny] = toPlan(under, lx, lz);
+    o.x = round2(nx); o.y = round2(ny); o.rot = under.rot; o.z = top(under);
+    return;
+  }
+
+  if (mount === 'guong-lavabo') {
+    // Gương LED phòng tắm: tự căn giữa ngang theo tủ lavabo hoặc chậu lavabo bên dưới và giữ cao độ thoáng trên vòi.
+    let best = null;
+    for (const q of S.d.objects) {
+      if (q === o || q.id === o.id || !sameFacing(q, o)) continue;
+      const isVanity = (isProduct(q) && (q.product?.id || '').startsWith('tu-lavabo')) || q.kind.startsWith('lavabo');
+      if (!isVanity) continue;
+      const [lx, lz] = toLocal(q, o.x, o.y);
+      if (Math.abs(lx) < 260 && Math.abs(lz) < depth(q) / 2 + 260) {
+        const sc = Math.abs(lx) + (isProduct(q) ? 0 : 40);
+        if (!best || sc < best.sc) best = { q, sc };
+      }
+    }
+    if (best) {
+      const q = best.q;
+      const [, lz] = toLocal(q, o.x, o.y);
+      const [nx, ny] = toPlan(q, 0, lz);
+      o.x = round2(nx); o.y = round2(ny); o.rot = q.rot;
+      const minZ = isProduct(q) ? top(q) + 400 : Math.max(dec.z, top(q) + 100);
+      o.z = Math.max(dec.z, Math.round(minZ / 10) * 10);
+    }
+    return;
+  }
+
+  if (mount === 'tren-bep') {
+    // Hút mùi áp tường / âm tủ: căn thẳng tâm bếp từ bên dưới và khớp cao độ tủ bếp trên.
+    const hob = S.d.objects.find(q => q !== o && q.id !== o.id && q.kind === 'bep-tu' && sameFacing(q, o) && Math.abs(toLocal(q, o.x, o.y)[0]) < 260 && Math.abs(toLocal(q, o.x, o.y)[1]) < 450);
+    if (hob) {
+      const [, lz] = toLocal(hob, o.x, o.y);
+      const [nx, ny] = toPlan(hob, 0, lz);
+      o.x = round2(nx); o.y = round2(ny); o.rot = hob.rot;
+    }
+    const upper = S.d.objects.find(q => q !== o && q.id !== o.id && isProduct(q) && q.z >= 1200 && q.z <= 1750 && sameFacing(q, o) && Math.abs(toLocal(q, o.x, o.y)[0]) <= q.w / 2 + 40 && Math.abs(toLocal(q, o.x, o.y)[1]) <= depth(q) / 2 + 220);
+    if (upper) {
+      if (o.kind === 'hut-mui-am') {
+        const [lx] = toLocal(upper, o.x, o.y);
+        const [nx, ny] = toPlan(upper, lx, -depth(upper) / 2 + depth(o) / 2);
+        o.x = round2(nx); o.y = round2(ny); o.rot = upper.rot; o.z = upper.z;
+      } else {
+        o.z = Math.max(hob ? top(hob) + 650 : dec.z, upper.z);
+      }
+    } else if (hob) {
+      o.z = Math.max(dec.z, top(hob) + 650);
+    }
+    return;
+  }
+
+  if (o.kind === 'tv') {
+    const under = findSurfaceUnder(o);
+    if (under && top(under) >= 600) o.z = top(under);
+    else if (under) {
+      // Kệ tivi thấp: căn giữa tivi treo tường phía trên kệ.
+      const [, lz] = toLocal(under, o.x, o.y);
+      if (sameFacing(under, o) && Math.abs(toLocal(under, o.x, o.y)[0]) < 220) {
+        const [nx, ny] = toPlan(under, 0, lz);
+        o.x = round2(nx); o.y = round2(ny);
+      }
+    }
+  }
+}
+
 function placeAt(e) {
   const P = S.placing, over = document.elementFromPoint(e.clientX, e.clientY); let p = null;
   if (over === plan.el) p = plan.at(e); else if (v3 && over === v3.el) p = v3.floor(e);
@@ -627,7 +871,10 @@ function placeAt(e) {
   } else if (P.combo) {
     placeComboAt(P, p[0], p[1], !!e.shiftKey);
   } else {
-    const o = P.o; Object.assign(o, pos(snap(S.d, o, p[0], p[1], { tol: snapTol(), free: !!e.shiftKey, wall: P.wall }))); restOn(o);
+    const o = P.o;
+    const sn = snap(S.d, o, p[0], p[1], { tol: snapTol(), free: !!e.shiftKey, wall: P.wall });
+    Object.assign(o, pos(sn));
+    adaptPlacement(o, { free: !!e.shiftKey, wall: sn.wall || null });
     if (!P.on) { S.d.objects.push(o); P.on = true; }
   }
   paint();
@@ -683,7 +930,7 @@ function dragCard(el, card) {
 }
 
 // ------------------------------------------------------------- Khung trang
-let craft = null;
+let craft = null, renderAI = null;
 const menu = new Menu(h), savedBox = document.getElementById('saved');
 let view = 'both', plan, v3 = null, tab = 'phong', find = '';
 const small = () => innerWidth < 900, compact = () => innerWidth <= 1440;
@@ -696,7 +943,7 @@ function paint() { plan?.draw(); if (view === 'md') md?.redraw(); if (v3 && !wai
 const flat = () => view === '2d' || view === 'md';
 function fit() { plan.fit(); v3?.fit(); }
 function setView(v) { view = v; stage.dataset.view = v; try { localStorage.setItem('tk-view', v); } catch { /* bỏ qua */ } toolbar(); if (v === 'md') { md.follow(); drawPill(); } requestAnimationFrame(() => { plan.size(); v3?.size(); fit(); paint(); }); }
-const btn = (ic, text, onclick, o = {}) => h('button' + (o.on ? '.on' : ''), { onclick, title: o.title || text, disabled: o.off, 'aria-pressed': o.on === undefined ? undefined : String(!!o.on), 'aria-label': text }, icon(ic), o.wide && h('span', {}, text));
+const btn = (ic, text, onclick, o = {}) => h('button' + (o.on ? '.on' : '') + (o.cls ? '.' + o.cls : ''), { onclick, title: o.title || text, disabled: o.off, 'aria-pressed': o.on === undefined ? undefined : String(!!o.on), 'aria-label': text }, icon(ic), o.wide && h('span', {}, text));
 /** Mở, đóng thư viện (`lib`) và bảng thông số (`pan`). Trên màn hình <= 1440px tự thu ngăn đối diện để giữ vùng 2D/3D rộng rãi. */
 function toggle(k, on = !root.classList.contains(k)) {
   root.classList.toggle(k, on);
@@ -729,14 +976,19 @@ function toolbar() {
   aid2.replaceChildren(tick('dims', 'Số đo', 'dims', 'Hiện số đo'),
     tick('magnet', 'Bắt điểm', 'magnet', 'Bắt điểm vào góc, trung điểm, giao điểm, cạnh tường (F3)', ['Đã bật bắt điểm: góc, trung điểm, giao điểm, cạnh tường', 'Đã tắt bắt điểm']),
     tick('keep', 'Giữ góc', 'keep', 'Giữ nguyên góc giữa các tường khi kéo chấm tròn. Giữ Alt để tạm đổi.', ['Kéo góc phòng, đầu tường: các tường giữ nguyên hướng', 'Kéo góc phòng, đầu tường: tường được phép xiên']), btn('fit', 'Vừa màn hình', () => plan.fit()));
-  if (v3) aid3.replaceChildren(btn('open', 'Mở cánh', () => { v3.setOpen(!v3.open); toolbar(); }, { on: v3.open, wide: true }), btn('walk', 'Đi trong phòng', walk, { on: !!v3.walk, wide: true }), btn('cam', 'Lưu ảnh 3D', photo), btn('home', 'Toàn cảnh', () => v3.fit()));
+  if (v3) aid3.replaceChildren(
+    btn('sparkle', 'Render AI', openRenderAI, { wide: true, cls: 'tk-ai-btn', title: 'Render phối cảnh siêu thực bằng Nano Banana (Gemini API)' }),
+    btn('open', 'Mở cánh', () => { v3.setOpen(!v3.open); toolbar(); }, { on: v3.open, wide: true }),
+    btn('walk', 'Đi trong phòng', walk, { on: !!v3.walk, wide: true }),
+    btn('cam', 'Lưu ảnh 3D', photo),
+    btn('home', 'Toàn cảnh', () => v3.fit()));
   aid3.hidden = !!v3?.walk;
 }
 const quoteText = q => (!q ? 'Tạo báo giá' : !q.stale ? 'Mở báo giá' : q.locked ? 'Lập bản điều chỉnh' : 'Cập nhật báo giá');
 /** Menu thả xuống từ một nút; bấm lại nút khi đang mở thì đóng. */
 const under = (el, build, label) => { if (menu.from === el) { menu.from = null; return; } const r = el.getBoundingClientRect(); menu.open(r.left, r.bottom + 6, build, label); };
 const goTo = url => flush().then(() => { location = url; }).catch(e => toast(e.message));
-const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt ván', () => goTo(`/thiet-ke/${id}/vat-tu`), { off: !S.info.lines.length }), menu.item(icon('dung'), 'Bản vẽ sản xuất, lỗ khoan, tem', () => goTo(`/thiet-ke/${id}/ban-ve`), { off: !S.info.lines.length }), menu.item(icon('print'), 'In bản vẽ', printSheet), menu.item(icon('dung'), 'In mặt đứng, chi tiết tủ', () => printPages(md.allPages)), v3 && menu.item(icon('cam'), 'Lưu ảnh 3D', photo), menu.sep(),
+const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt ván', () => goTo(`/thiet-ke/${id}/vat-tu`), { off: !S.info.lines.length }), menu.item(icon('dung'), 'Bản vẽ sản xuất, lỗ khoan, tem', () => goTo(`/thiet-ke/${id}/ban-ve`), { off: !S.info.lines.length }), menu.item(icon('print'), 'In bản vẽ', printSheet), menu.item(icon('dung'), 'In mặt đứng, chi tiết tủ', () => printPages(md.allPages)), v3 && menu.item(icon('sparkle'), 'Render ảnh AI (Nano Banana)', openRenderAI), v3 && menu.item(icon('cam'), 'Lưu ảnh 3D', photo), menu.sep(),
   menu.item(icon('text'), 'Khách hàng, ghi chú khảo sát', () => { S.pick(null); toggle('pan', true); setTimeout(() => { const d = panBox.querySelector('[data-k=khach]'); if (d) { d.open = true; d.scrollIntoView({ block: 'nearest' }); } }, 30); }), menu.sub('phim', icon('gear'), 'Phím tắt', '', () => h('dl.mi-keys', {}, [['Chuột phải', 'chỉnh vật dưới con trỏ'], ['Bấm đúp', 'mở bảng thông số'], ['R', 'xoay 90°'], ['Ctrl D', 'nhân bản'], ['Delete', 'xoá'], ['← ↑ → ↓', 'nhích 10 mm'], ['Ctrl Z', 'hoàn tác'], ['F3', 'bắt điểm'], ['Shift', 'kéo tự do'], ['Esc', 'thôi, bỏ chọn']].map(([k, t]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, t)])))], 'Thêm');
 function walk() {
   if (v3.walk) { v3.stopWalk(); return; }
@@ -746,6 +998,16 @@ function walk() {
 }
 const fileName = () => (S.d.name || 'thiet-ke').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'thiet-ke';
 function photo() { if (flat()) setView('both'); requestAnimationFrame(() => requestAnimationFrame(() => { v3.sync(); const a = h('a', { href: v3.shot(), download: `${fileName()}-3d.png` }); a.click(); toast('Đã lưu ảnh 3D vào thư mục tải xuống', true); })); }
+function openRenderAI() {
+  if (!v3) { toast('Máy này chưa bật được đồ hoạ 3D (WebGL) nên chưa chụp được góc 3D.'); return; }
+  if (flat()) {
+    setView('both');
+    requestAnimationFrame(() => requestAnimationFrame(() => { v3.sync(); renderAI?.open(); }));
+  } else {
+    v3.sync();
+    renderAI?.open();
+  }
+}
 /** In các tờ do `build` dựng, sau khi mọi hình khối đã về từ lõi. */
 async function printPages(build) {
   for (let i = 0; i < 80 && S.d.objects.some(o => shape(o).key && !shapes.has(shape(o).key)); i++) await new Promise(f => setTimeout(f, 60));
@@ -1045,6 +1307,45 @@ function stylePresetBox(o) {
     ))
   );
 }
+const MOUNT_LABEL = {
+  khoang: 'Tự khớp vào khoang trống tủ (tủ lạnh, máy rửa bát, máy giặt…)',
+  lo: 'Tự khớp vào ô thiết bị trên tủ cột hoặc đặt trên mặt bàn',
+  mat: 'Tự đặt lên mặt tủ / mặt đá và căn giữa khoang',
+  'guong-lavabo': 'Tự áp tường và căn giữa phía trên tủ lavabo',
+  'tren-bep': 'Tự căn thẳng tâm bếp từ và khớp đáy tủ bếp trên',
+  tuong: 'Tự áp lưng sát tường / vách ngăn',
+  tran: 'Tự áp sát cao độ trần phòng',
+};
+/** Thẻ gợi ý & nút khớp nhanh 1 chạm cho thiết bị / đồ vệ sinh vào tủ hoặc tường. */
+function adaptCard(o) {
+  const dec = C.decor.get(o.kind)?.item;
+  if (!dec || POINTS.has(o.kind)) return null;
+  const mount = dec.mount || 'san', acts = [];
+  const match = (mount === 'khoang' || mount === 'lo') ? findCabinetMatch(o, { allowCarve: true }) : null;
+  if (match?.kind === 'carve') {
+    acts.push(h('button.primary', { type: 'button', onclick: () => carveBayFor(o, match) }, `Khoét khoang trống trong ${nameOf(match.q)} & khớp vào`));
+  } else if (match?.kind === 'void' || match?.kind === 'device') {
+    acts.push(h('button.primary', { type: 'button', onclick: () => { seatInMatch(o, match, { resize: true }); commit([o.id]); toast(`Đã khớp vừa khoang của ${nameOf(match.q)}.`, true); } }, `Khớp vừa kích thước khoang ${nameOf(match.q)}`));
+  }
+  if (o.kind === 'may-say') {
+    const washer = S.d.objects.find(q => q !== o && q.id !== o.id && q.kind === 'may-giat' && q.z < 200 && Math.hypot(o.x - q.x, o.y - q.y) < 1600);
+    if (washer && Math.abs(o.z - (washer.z + washer.h)) > 5) {
+      acts.push(h('button', { type: 'button', onclick: () => { o.x = washer.x; o.y = washer.y; o.rot = washer.rot; o.z = washer.z + washer.h; commit([o.id]); toast('Đã xếp chồng máy sấy lên trên máy giặt.', true); } }, 'Xếp chồng lên máy giặt'));
+    }
+  }
+  if (mount === 'tran') {
+    acts.push(h('button', { type: 'button', onclick: () => { adaptPlacement(o); commit([o.id]); } }, 'Áp sát trần'));
+  } else if (dec.wall || mount !== 'san') {
+    acts.push(h('button', { type: 'button', onclick: () => { const sn = snap(S.d, o, o.x, o.y, { tol: 600, wall: !!dec.wall }); Object.assign(o, pos(sn)); adaptPlacement(o, { wall: sn.wall || null }); commit([o.id]); } }, 'Khớp vào tủ / tường'));
+  }
+  const desc = MOUNT_LABEL[mount];
+  if (!desc && !acts.length) return null;
+  return h('div.tk-wall', {},
+    h('h4', {}, 'Đặt thích ứng'),
+    desc && h('small.mute', {}, desc + ' · Giữ Shift khi kéo để đặt tự do.'),
+    acts.length > 0 && h('div.tk-row', {}, acts)
+  );
+}
 function objectPanel(o) {
   const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), r = roomFor(S.d, o);
   const warns = (S.info?.warnings || []).filter(w => w.ids.includes(o.id)).map(w => w.text).concat(row?.notes || []);
@@ -1060,6 +1361,7 @@ function objectPanel(o) {
       warns.map(w => h('p.tk-warn', {}, w)),
       comboGroupBox(o),
       quickBar,
+      adaptCard(o),
       S.sizable(o) && sizes(o, null),
       h('div.tk-3', {}, mm('Cách trái', gl, v => setGap(o, 0, v), { min: 0 }), mm('Cách phải', gr, v => setGap(o, 1, v), { min: 0 }), mm('Cách sàn', o.z, v => { o.z = v; }, { min: 0 })),
       !POINTS.has(o.kind) && colorPicker('Màu', C.finishes, o.color, v => { o.color = v; }),
@@ -1734,7 +2036,11 @@ function adder(at) {
   return [...groups].map(([g, l]) => [h('h5.mi-group', {}, g), l.map(c => pickRow(c, () => { menu.close(); addAt(c, at); }))]);
 }
 function addAt(c, at) {
-  const o = makeObject(c); o.id = newId(); Object.assign(o, pos(snap(S.d, o, at[0], at[1], { tol: 600, wall: c.product ? true : c.item.wall }))); restOn(o); S.d.objects.push(o); S.sel = { type: 'object', id: o.id }; S.bay = null; commit();
+  const o = makeObject(c); o.id = newId();
+  const sn = snap(S.d, o, at[0], at[1], { tol: 600, wall: c.product ? true : c.item.wall });
+  Object.assign(o, pos(sn));
+  adaptPlacement(o, { wall: sn.wall || null });
+  S.d.objects.push(o); S.sel = { type: 'object', id: o.id }; S.bay = null; commit();
 }
 function emptyMenu(at) {
   const draw = (ic, t, tool) => menu.item(icon(ic), t, () => setTool(tool)), in2 = view !== '3d' && view !== 'md';
@@ -1769,7 +2075,7 @@ function drawPill() {
 
 // ------------------------------------------------------------- Phím tắt
 addEventListener('keydown', e => {
-  if (craft?.isOpen) return;
+  if (craft?.isOpen || renderAI?.isOpen) return;
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Enter' && e.target.matches('.tk-pan input, .tk-name')) e.target.blur(); return; }
   const o = S.picked(), k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
   if (e.key === 'Escape') { if (S.placing) cancelPlacing(); else if (plan.tool) setTool(null); else if (v3?.walk) v3.stopWalk(); else S.pick(null); }
@@ -1811,6 +2117,7 @@ addEventListener('keydown', e => {
   P2.append(aid2); P3.append(walkPad, aid3);
   craft = crafts({ h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own, spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o), hex: c => C.hexes.get(c)?.[2] || '#f3f1ec', panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
     handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); } });
+  renderAI = createRenderAI({ h, icon, api, toast, getDesignId: () => id, capture3D: (w, hPx) => (v3 ? (v3.sync(), v3.shot(w, hPx)) : ''), flushDesign: flush, getAiMeta: () => C.ai, fileName });
   md = elevations({ h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts, lay: o => layOf(o)?.lay || null, bayBox, hex: c => C.hexes.get(c)?.[2] || '#d8d2c8', finish: c => C.hexes.get(c)?.[1], board: c => C.board.get(c), hardware: c => C.hwMap.get(c), company: () => C.company, print: printPages,
     setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; objTab = 'khoang'; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
     opening: o => { const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0); return { kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''), leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1), leaf: C.hexes.get(q.color || 'soi')?.[2], frame: q.kind === 'di' ? '#f1ede5' : C.hexes.get(q.color)?.[2] || '#55555a', hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s] }; } });

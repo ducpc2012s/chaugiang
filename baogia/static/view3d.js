@@ -43,13 +43,15 @@ const floorTex = {
 };
 export const FIXED = {
   taynam: { color: '#3b3733', metalness: 0.75, roughness: 0.35 }, inox: { color: '#c9ccce', metalness: 0.95, roughness: 0.24 }, inoxtoi: { color: '#7d8184', metalness: 0.8, roughness: 0.4 },
+  inoxxam: { color: '#5c6066', metalness: 0.85, roughness: 0.28 }, vang: { color: '#c9a66b', metalness: 0.9, roughness: 0.25 }, denmo: { color: '#1f2023', metalness: 0.45, roughness: 0.42 },
   nem: { color: '#f4f1ea', roughness: 0.95 }, goi: { color: '#ffffff', roughness: 0.95 }, goi2: { color: '#8c6a4f', roughness: 0.95 }, da: { color: '#ece9e4', roughness: 0.16, metalness: 0.02 },
   go: { color: '#6a4a33', roughness: 0.55 }, den: { color: '#242425', roughness: 0.5 }, trang: { color: '#f5f4f1', roughness: 0.5 }, xamtoi: { color: '#4c4e51', roughness: 0.5, metalness: 0.3 },
-  su: { color: '#fafaf8', roughness: 0.12 }, kinhden: { color: '#0e0f11', roughness: 0.08, metalness: 0.2 }, vachbep: { color: '#b9babb', roughness: 0.4 },
+  su: { color: '#fafaf8', roughness: 0.12 }, suto: { color: '#e3e2dd', roughness: 0.18 }, kinhden: { color: '#0e0f11', roughness: 0.08, metalness: 0.2 }, vachbep: { color: '#b9babb', roughness: 0.4 },
   may: { color: '#d9bd8b', roughness: 0.8 }, chai: { color: '#1f3a2b', roughness: 0.08, metalness: 0.1 },
   man: { color: '#11151c', roughness: 0.18, emissive: '#1b2a3c', emissiveIntensity: 0.55 }, guong: { color: '#dfe7ea', roughness: 0.03, metalness: 1 },
   la: { color: '#4d7442', roughness: 0.8 }, la2: { color: '#6b9152', roughness: 0.8 }, dat: { color: '#3f3227', roughness: 1 }, than: { color: '#6d5a3f', roughness: 0.9 },
-  densang: { color: '#fff4dc', emissive: '#ffe2ad', emissiveIntensity: 1.5 }, chaoden: { color: '#f2e6cf', emissive: '#f0cf98', emissiveIntensity: 0.35, roughness: 0.9, side: DoubleSide },
+  densang: { color: '#fff4dc', emissive: '#ffe2ad', emissiveIntensity: 1.5 }, ledam: { color: '#fff0cc', emissive: '#ffd889', emissiveIntensity: 1.35 },
+  chaoden: { color: '#f2e6cf', emissive: '#f0cf98', emissiveIntensity: 0.35, roughness: 0.9, side: DoubleSide },
   nuoc: { color: '#bfe0e6', roughness: 0.05 }, vairem: { color: '#e4dac8', roughness: 1 }, tuong: { color: '#e9e5dd', roughness: 0.95 },
 };
 const cache = new Map();

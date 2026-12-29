@@ -1390,6 +1390,81 @@ pub struct Warning {
     pub text: String,
 }
 
+/// Thiết bị (tủ lạnh, máy rửa bát, máy giặt/sấy, tủ rượu lạnh, lò) đang nằm gọn trong khoang trống hoặc ô thiết bị của tủ.
+fn seated_in_cabinet(cab: &Object, app: &Object) -> bool {
+    if cab.kind != PRODUCT || !scene::is_bay_appliance(&app.kind) {
+        return false;
+    }
+    let Some(s) = cab.spec.as_ref().or(cab.product.as_deref().map(|p| &p.spec)) else {
+        return false;
+    };
+    if s.shape != Shape::Box {
+        return false;
+    }
+    let d_rot = (cab.rot - app.rot).rem_euclid(360.0);
+    if d_rot.min(360.0 - d_rot) > 12.0 {
+        return false;
+    }
+    let rad = cab.rot.to_radians();
+    let (cs, sn) = (rad.cos(), rad.sin());
+    let (dx, dy) = (app.x - cab.x, app.y - cab.y);
+    let lx = dx * cs + dy * sn + cab.w as f64 / 2.0;
+    let lz = -dx * sn + dy * cs + cab.d.max(8) as f64 / 2.0;
+    if lz < -40.0 || lz > cab.d.max(8) as f64 + 120.0 {
+        return false;
+    }
+    let lua = if s.slides() && !s.front.is_empty() { s.sliding.max(2) } else { 0 };
+    let round = [
+        lua == 0 && s.cabins.first().is_some_and(|c| c.tip.side == 1),
+        lua == 0 && s.cabins.last().is_some_and(|c| c.tip.side == 2),
+    ];
+    let end_cfg = if lua > 0 {
+        let mut s_lua = s.clone();
+        s_lua.ends.iter_mut().for_each(|e| { e.blind = 0; e.filler = 0; e.butt = false; });
+        crate::cabin::resolve_ends(&s_lua, [false, false])
+    } else {
+        crate::cabin::resolve_ends(s, round)
+    };
+    let clad = [0, 1].map(|k| if end_cfg[k].0 == crate::cabin::EndFinish::Clad { 17 } else { 0 });
+    let w_body = (cab.w - clad[0] - clad[1]).max(100);
+    let mut lay = if lua > 0 && s.cabins.is_empty() {
+        let n = if s.modules > 0 { s.modules } else { lua * ((w_body + lua * 920 - 1) / (lua * 920)).max(1) };
+        crate::cabin::layout(&Spec { modules: n, drawer_modules: 0, open_modules: 0, inner_drawers: 0, cabins: vec![], ends: Default::default(), ..s.clone() }, w_body, cab.h)
+    } else if lua > 0 {
+        crate::cabin::layout(&Spec { ends: Default::default(), ..s.clone() }, w_body, cab.h)
+    } else {
+        crate::cabin::layout(s, w_body, cab.h)
+    };
+    for b in &mut lay.bays {
+        b.x += clad[0];
+        b.bx += clad[0];
+    }
+    let ax0 = lx - app.w as f64 / 2.0;
+    let ax1 = lx + app.w as f64 / 2.0;
+    for b in &lay.bays {
+        if ax0 < b.x as f64 - 12.0 || ax1 > (b.x + b.w) as f64 + 12.0 {
+            continue;
+        }
+        if b.cabin.void && !lay.tiers.is_empty() {
+            let max_top = cab.z + s.plinth + lay.tiers[0] + 15;
+            if app.z >= cab.z - 5 && app.z + app.h <= max_top {
+                return true;
+            }
+        }
+        for slots in &b.tiers {
+            for slot in slots {
+                if matches!(slot.zone.kind, crate::cabin::ZoneKind::Device | crate::cabin::ZoneKind::Open) {
+                    let y0 = cab.z + s.plinth + slot.y;
+                    if app.z >= y0 - 10 && app.z + app.h <= y0 + slot.h + 15 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn warnings(d: &Design) -> Vec<Warning> {
     let mut out = Vec::new();
     let mut warn = |ids: &[u32], text: String| out.push(Warning { ids: ids.to_vec(), text });
@@ -1463,13 +1538,14 @@ pub fn warnings(d: &Design) -> Vec<Warning> {
                     warn(&[o.id, b.id], format!("{} nằm sau {}: cần khoét hậu hoặc dời điểm chờ", b.label(), o.label()));
                 }
             }
+            let nested = seated_in_cabinet(o, b) || seated_in_cabinet(b, o);
             let square = ((o.rot - b.rot).rem_euclid(180.0) - 90.0).abs() < 1.0;
-            if square && b.id != o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2
+            if square && !nested && b.id != o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2
                 && let Some(zone) = o.doorway() && b.feet(2.0).iter().any(|f| overlap(f, &zone)) {
                 warn(&[o.id, b.id], format!("Cánh của {} mở vướng {}: {}", o.label(), b.label(), if b.kind == PRODUCT { "chọn tủ để ghép góc, hoặc dời ra" } else { "cần dời ra để có chỗ mở" }));
             }
             let pair = solid && b.id > o.id && (b.kind == PRODUCT || !scene::is_soft(&b.kind)) && (o.kind == PRODUCT || b.kind == PRODUCT);
-            if pair && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2 && o.hits(b, 1.5) {
+            if pair && !nested && near(o, b) && o.top() > b.z + 2 && b.top() > o.z + 2 && o.hits(b, 1.5) {
                 warn(&[o.id, b.id], format!("{} chồng lên {}", o.label(), b.label()));
             }
         }

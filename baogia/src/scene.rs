@@ -196,10 +196,14 @@ pub struct Decor {
     pub wall: bool,
     /// Màu mặc định của phần chính.
     pub color: &'static str,
+    /// Cách đặt thích ứng: `san` (đặt sàn), `tuong` (gắn tường), `mat` (đặt mặt bàn/tủ),
+    /// `khoang` (chui khoang trống tủ/chồng tầng), `lo` (lắp ô thiết bị tủ cột),
+    /// `tren-bep` (treo trên bếp / âm tủ trên), `guong-lavabo` (gắn tường căn giữa tủ lavabo), `tran` (ốp/treo trần).
+    pub mount: &'static str,
 }
 
-const fn dc(group: &'static str, kind: &'static str, name: &'static str, size: [i64; 3], z: i64, wall: bool, color: &'static str) -> Decor {
-    Decor { kind, group, name, size, z, wall, color }
+const fn dc(group: &'static str, kind: &'static str, name: &'static str, size: [i64; 3], z: i64, wall: bool, color: &'static str, mount: &'static str) -> Decor {
+    Decor { kind, group, name, size, z, wall, color, mount }
 }
 
 const KH: &str = "Phòng khách";
@@ -212,52 +216,81 @@ pub const HT: &str = "Hiện trạng";
 
 /// Kích thước theo thứ tự Dài, Sâu, Cao.
 pub const DECOR: &[Decor] = &[
-    dc(KH, "sofa", "Sofa 3 chỗ", [2200, 900, 780], 0, true, "be"),
-    dc(KH, "sofa2", "Sofa 2 chỗ", [1600, 880, 780], 0, true, "xam-nhat"),
-    dc(KH, "sofal", "Sofa góc L", [2700, 1650, 780], 0, true, "xam-nhat"),
-    dc(KH, "ghe-banh", "Ghế bành", [850, 850, 800], 0, false, "xanh-reu"),
-    dc(KH, "ban-tra", "Bàn trà", [1200, 600, 400], 0, false, "oc-cho"),
-    dc(KH, "ban-tra-tron", "Bàn trà tròn", [800, 800, 420], 0, false, "soi"),
-    dc(KH, "tv", "Tivi 65 inch", [1450, 70, 830], 850, true, "den"),
-    dc(KH, "tham", "Thảm trải sàn", [2400, 1600, 12], 0, false, "kem"),
-    dc(BE, "ban-an", "Bàn ăn chữ nhật", [1600, 850, 750], 0, false, "soi"),
-    dc(BE, "ban-an-tron", "Bàn ăn tròn", [1200, 1200, 750], 0, false, "soi"),
-    dc(BE, "ghe-an", "Ghế ăn", [450, 520, 820], 0, false, "xanh-reu"),
-    dc(BE, "ghe-bar", "Ghế bar", [400, 420, 950], 0, false, "den"),
-    dc(BE, "tu-lanh", "Tủ lạnh 2 cánh lớn", [910, 720, 1780], 0, true, "xam-dam"),
-    dc(BE, "tu-lanh-nho", "Tủ lạnh ngăn đá trên", [600, 660, 1700], 0, true, "xam-nhat"),
-    dc(BE, "bep-tu", "Bếp từ âm", [750, 440, 8], 850, true, "den"),
-    dc(BE, "chau", "Chậu rửa + vòi", [800, 460, 330], 850, true, "trang"),
-    dc(BE, "hut-mui", "Hút mùi", [750, 480, 650], 1550, true, "den"),
-    dc(BE, "lo-nuong", "Lò nướng / lò vi sóng", [595, 550, 460], 850, true, "den"),
-    dc(NG, "ghe-xoay", "Ghế làm việc", [620, 620, 1050], 0, false, "den"),
-    dc(NG, "may-tinh", "Màn hình máy tính", [610, 200, 470], 750, true, "den"),
-    dc(NG, "den-ban", "Đèn bàn", [260, 260, 450], 450, false, "kem"),
-    dc(NG, "guong", "Gương đứng", [600, 40, 1600], 200, true, "soi"),
-    dc(NG, "don", "Đôn / ghế trang điểm", [420, 420, 440], 0, false, "hong-dat"),
-    dc(WC, "bon-cau", "Bồn cầu", [380, 700, 760], 0, true, "trang"),
-    dc(WC, "lavabo", "Chậu lavabo đặt bàn", [500, 400, 340], 800, true, "trang"),
-    dc(WC, "tam-dung", "Vách kính tắm đứng", [900, 900, 2000], 0, true, "trang"),
-    dc(WC, "bon-tam", "Bồn tắm", [1600, 750, 560], 0, true, "trang"),
-    dc(WC, "may-giat", "Máy giặt / sấy", [600, 600, 850], 0, true, "trang"),
-    dc(TB, "dieu-hoa", "Điều hoà treo tường", [900, 220, 300], 2250, true, "trang"),
-    dc(TB, "den-tha", "Đèn thả", [450, 450, 700], 1900, false, "den"),
-    dc(TB, "den-op", "Đèn ốp trần", [500, 500, 80], 2620, false, "trang"),
-    dc(TB, "den-cay", "Đèn cây", [420, 420, 1600], 0, false, "kem"),
-    dc(TB, "cay", "Chậu cây", [700, 700, 1500], 0, false, "trang"),
-    dc(TB, "cay-nho", "Bình cây nhỏ", [260, 260, 420], 750, false, "dat-nung"),
-    dc(TB, "tranh", "Tranh treo", [900, 30, 600], 1400, true, "den"),
-    dc(TB, "rem", "Rèm cửa", [2000, 140, 2600], 50, true, "kem"),
-    dc(HT, "tuong", "Vách ngăn / tường lửng", [2000, 100, 2700], 0, false, "trang"),
-    dc(HT, "cot", "Cột", [300, 300, 2700], 0, true, "trang"),
-    dc(HT, "dam", "Dầm trần", [2000, 250, 300], 2400, true, "trang"),
-    dc(HT, "hop-kt", "Hộp kỹ thuật", [500, 400, 2700], 0, true, "trang"),
-    dc(HT, "o-dien", "Ổ cắm điện", [120, 12, 80], 300, true, "trang"),
-    dc(HT, "cong-tac", "Công tắc", [80, 12, 120], 1250, true, "trang"),
-    dc(HT, "tu-dien", "Tủ điện / aptomat", [350, 60, 250], 1500, true, "xam-nhat"),
-    dc(HT, "cap-nuoc", "Đầu cấp nước", [60, 60, 60], 550, true, "xanh-than"),
-    dc(HT, "thoat-nuoc", "Đầu thoát nước", [90, 70, 90], 400, true, "xam-dam"),
-    dc(HT, "ong-gas", "Đầu chờ gas / ống đồng", [60, 60, 60], 650, true, "dat-nung"),
+    // Phòng khách
+    dc(KH, "sofa", "Sofa 3 chỗ", [2200, 900, 780], 0, true, "be", "san"),
+    dc(KH, "sofa2", "Sofa 2 chỗ", [1600, 880, 780], 0, true, "xam-nhat", "san"),
+    dc(KH, "sofal", "Sofa góc L", [2700, 1650, 780], 0, true, "xam-nhat", "san"),
+    dc(KH, "ghe-banh", "Ghế bành", [850, 850, 800], 0, false, "xanh-reu", "san"),
+    dc(KH, "ban-tra", "Bàn trà", [1200, 600, 400], 0, false, "oc-cho", "san"),
+    dc(KH, "ban-tra-tron", "Bàn trà tròn", [800, 800, 420], 0, false, "soi", "san"),
+    dc(KH, "tv", "Tivi 65 inch", [1450, 70, 830], 850, true, "den", "tuong"),
+    dc(KH, "tham", "Thảm trải sàn", [2400, 1600, 12], 0, false, "kem", "san"),
+    // Bếp & ăn
+    dc(BE, "ban-an", "Bàn ăn chữ nhật", [1600, 850, 750], 0, false, "soi", "san"),
+    dc(BE, "ban-an-tron", "Bàn ăn tròn", [1200, 1200, 750], 0, false, "soi", "san"),
+    dc(BE, "ghe-an", "Ghế ăn", [450, 520, 820], 0, false, "xanh-reu", "san"),
+    dc(BE, "ghe-bar", "Ghế bar", [400, 420, 950], 0, false, "den", "san"),
+    dc(BE, "tu-lanh", "Tủ lạnh 2 cánh lớn", [910, 700, 1780], 0, true, "xam-dam", "khoang"),
+    dc(BE, "tu-lanh-nho", "Tủ lạnh ngăn đá trên", [600, 660, 1700], 0, true, "xam-nhat", "khoang"),
+    dc(BE, "may-rua-bat", "Máy rửa bát độc lập", [600, 580, 810], 0, true, "xam-nhat", "khoang"),
+    dc(BE, "may-rua-bat-am", "Máy rửa bát bán âm", [598, 570, 810], 0, true, "trang", "khoang"),
+    dc(BE, "bep-tu", "Bếp từ âm", [750, 440, 8], 850, true, "den", "mat"),
+    dc(BE, "chau", "Chậu rửa 2 hố + vòi", [800, 460, 330], 850, true, "trang", "mat"),
+    dc(BE, "chau-don", "Chậu rửa 1 hố lớn + vòi rút", [680, 460, 360], 850, true, "xam-dam", "mat"),
+    dc(BE, "hut-mui", "Hút mùi áp tường", [750, 480, 650], 1550, true, "den", "tren-bep"),
+    dc(BE, "hut-mui-am", "Hút mùi âm tủ", [700, 320, 260], 1450, true, "xam-nhat", "tren-bep"),
+    dc(BE, "lo-nuong", "Lò nướng âm tủ", [595, 550, 595], 850, true, "den", "lo"),
+    dc(BE, "lo-vi-song", "Lò vi sóng âm tủ", [595, 420, 385], 1450, true, "den", "lo"),
+    dc(BE, "tu-ruou-lanh", "Tủ bảo quản rượu vang", [600, 580, 810], 0, true, "den", "khoang"),
+    dc(BE, "may-loc-nuoc", "Máy lọc nước đứng", [320, 400, 1050], 0, true, "den", "san"),
+    // Ngủ & làm việc
+    dc(NG, "ghe-xoay", "Ghế làm việc", [620, 620, 1050], 0, false, "den", "san"),
+    dc(NG, "may-tinh", "Màn hình máy tính", [610, 200, 470], 750, true, "den", "mat"),
+    dc(NG, "den-ban", "Đèn bàn", [260, 260, 450], 450, false, "kem", "mat"),
+    dc(NG, "guong", "Gương đứng", [600, 40, 1600], 200, true, "soi", "tuong"),
+    dc(NG, "don", "Đôn / ghế trang điểm", [420, 420, 440], 0, false, "hong-dat", "san"),
+    // Vệ sinh & giặt
+    dc(WC, "sen-cay", "Cây tắm đứng (sen cây)", [320, 420, 1280], 880, true, "den", "tuong"),
+    dc(WC, "sen-am", "Sen tắm âm tường", [280, 400, 1250], 920, true, "den", "tuong"),
+    dc(WC, "tam-dung", "Cabin kính tắm góc", [900, 900, 2000], 0, true, "trang", "san"),
+    dc(WC, "vach-tam-thang", "Vách kính tắm ngăn thẳng", [1100, 40, 2000], 0, true, "den", "tuong"),
+    dc(WC, "lavabo", "Lavabo đặt bàn vuông", [500, 400, 340], 840, true, "trang", "mat"),
+    dc(WC, "lavabo-tron", "Lavabo đặt bàn bầu dục", [520, 390, 320], 840, true, "trang", "mat"),
+    dc(WC, "lavabo-am", "Lavabo âm bàn đá", [560, 420, 220], 840, true, "trang", "mat"),
+    dc(WC, "lavabo-doi", "Lavabo đôi 2 chậu", [1200, 440, 290], 840, true, "trang", "mat"),
+    dc(WC, "lavabo-treo", "Lavabo treo tường chân lửng", [500, 430, 560], 360, true, "trang", "tuong"),
+    dc(WC, "guong-led", "Gương LED chữ nhật", [800, 38, 700], 1280, true, "den", "guong-lavabo"),
+    dc(WC, "guong-tron", "Gương tròn LED viền mảnh", [700, 38, 700], 1280, true, "vang-mu", "guong-lavabo"),
+    dc(WC, "bon-cau", "Bồn cầu đặt sàn", [380, 700, 760], 0, true, "trang", "san"),
+    dc(WC, "bon-cau-treo", "Bồn cầu treo tường", [370, 540, 920], 140, true, "trang", "tuong"),
+    dc(WC, "bon-tam", "Bồn tắm chữ nhật", [1600, 750, 560], 0, true, "trang", "san"),
+    dc(WC, "bon-tam-oval", "Bồn tắm độc lập bầu dục", [1650, 780, 920], 0, false, "trang", "san"),
+    dc(WC, "gia-khan", "Giá treo khăn tắm", [600, 160, 190], 1250, true, "den", "tuong"),
+    dc(WC, "binh-nong-lanh", "Bình nóng lạnh ngang", [660, 290, 290], 2150, true, "trang", "tuong"),
+    dc(WC, "may-giat", "Máy giặt cửa ngang", [600, 600, 850], 0, true, "trang", "khoang"),
+    dc(WC, "may-say", "Máy sấy quần áo", [600, 600, 850], 0, true, "xam-dam", "khoang"),
+    // Đèn & trang trí
+    dc(TB, "dieu-hoa", "Điều hoà treo tường", [900, 220, 300], 2250, true, "trang", "tuong"),
+    dc(TB, "den-tha", "Đèn thả", [450, 450, 700], 1900, false, "den", "tran"),
+    dc(TB, "den-op", "Đèn ốp trần", [500, 500, 80], 2620, false, "trang", "tran"),
+    dc(TB, "quat-tran", "Quạt trần 5 cánh đèn LED", [1300, 1300, 340], 2360, false, "oc-cho", "tran"),
+    dc(TB, "den-tuong", "Đèn tường trang trí", [140, 120, 360], 1650, true, "vang-mu", "tuong"),
+    dc(TB, "den-cay", "Đèn cây", [420, 420, 1600], 0, false, "kem", "san"),
+    dc(TB, "cay", "Chậu cây", [700, 700, 1500], 0, false, "trang", "san"),
+    dc(TB, "cay-nho", "Bình cây nhỏ", [260, 260, 420], 750, false, "dat-nung", "mat"),
+    dc(TB, "tranh", "Tranh treo", [900, 30, 600], 1400, true, "den", "tuong"),
+    dc(TB, "rem", "Rèm cửa", [2000, 140, 2600], 50, true, "kem", "tuong"),
+    // Hiện trạng
+    dc(HT, "tuong", "Vách ngăn / tường lửng", [2000, 100, 2700], 0, false, "trang", "san"),
+    dc(HT, "cot", "Cột", [300, 300, 2700], 0, true, "trang", "san"),
+    dc(HT, "dam", "Dầm trần", [2000, 250, 300], 2400, true, "trang", "tran"),
+    dc(HT, "hop-kt", "Hộp kỹ thuật", [500, 400, 2700], 0, true, "trang", "san"),
+    dc(HT, "o-dien", "Ổ cắm điện", [120, 12, 80], 300, true, "trang", "tuong"),
+    dc(HT, "cong-tac", "Công tắc", [80, 12, 120], 1250, true, "trang", "tuong"),
+    dc(HT, "tu-dien", "Tủ điện / aptomat", [350, 60, 250], 1500, true, "xam-nhat", "tuong"),
+    dc(HT, "cap-nuoc", "Đầu cấp nước", [60, 60, 60], 550, true, "xanh-than", "tuong"),
+    dc(HT, "thoat-nuoc", "Đầu thoát nước", [90, 70, 90], 400, true, "xam-dam", "tuong"),
+    dc(HT, "ong-gas", "Đầu chờ gas / ống đồng", [60, 60, 60], 650, true, "dat-nung", "tuong"),
 ];
 
 pub fn decor(kind: &str) -> Option<&'static Decor> {
@@ -268,12 +301,26 @@ pub fn decor(kind: &str) -> Option<&'static Decor> {
 pub fn is_soft(kind: &str) -> bool {
     matches!(
         kind,
-        "tham" | "bep-tu" | "chau" | "lo-nuong" | "lavabo" | "may-tinh" | "tv" | "den-ban" | "cay-nho" | "ghe-an" | "ghe-bar" | "ghe-xoay" | "don" | "rem" | "tranh" | "guong" | "den-tha" | "den-op" | "dieu-hoa" | "hut-mui"
+        "tham" | "bep-tu" | "chau" | "chau-don" | "lo-nuong" | "lo-vi-song"
+            | "lavabo" | "lavabo-tron" | "lavabo-am" | "lavabo-doi" | "lavabo-treo"
+            | "sen-cay" | "sen-am" | "vach-tam-thang" | "guong-led" | "guong-tron"
+            | "gia-khan" | "binh-nong-lanh"
+            | "may-tinh" | "tv" | "den-ban" | "cay-nho" | "ghe-an" | "ghe-bar" | "ghe-xoay" | "don"
+            | "rem" | "tranh" | "guong" | "den-tha" | "den-op" | "quat-tran" | "den-tuong"
+            | "dieu-hoa" | "hut-mui" | "hut-mui-am"
     ) || is_point(kind)
 }
 /// Điểm chờ điện, nước đo tại hiện trường.
 pub fn is_point(kind: &str) -> bool {
     matches!(kind, "o-dien" | "cong-tac" | "tu-dien" | "cap-nuoc" | "thoat-nuoc" | "ong-gas")
+}
+/// Thiết bị đặt vừa vào khoang trống tủ hoặc ô thiết bị (tủ lạnh, máy rửa bát, máy giặt/sấy, tủ rượu lạnh, lò).
+pub fn is_bay_appliance(kind: &str) -> bool {
+    matches!(
+        kind,
+        "tu-lanh" | "tu-lanh-nho" | "may-rua-bat" | "may-rua-bat-am"
+            | "may-giat" | "may-say" | "tu-ruou-lanh" | "lo-nuong" | "lo-vi-song"
+    )
 }
 
 pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
@@ -385,6 +432,44 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
                 }
             }
         }
+        "may-rua-bat" => {
+            let toe = (h * 11 / 100).clamp(60, 105);
+            let panel_h = (h * 15 / 100).clamp(85, 130);
+            let lid = 14.min(h / 20).max(6);
+            // Chân lùi sâu phía dưới + thân inox/xám
+            add!(Box, [10, 0, 20], [w - 20, toe, (d - 70).max(40)], "den");
+            add!(Box, [0, toe, 0], [w, (h - toe - lid).max(20), (d - 28).max(40)], "xamtoi");
+            // Nắp trên bo nhẹ
+            add!(Round, [0, h - lid, 0], [w, lid, d - 4], M, 4);
+            // Cánh cửa trước + khe rãnh tay nắm âm
+            let door_h = (h - toe - panel_h - lid - 6).max(40);
+            add!(Round, [3, toe + 2, d - 30], [w - 6, door_h, 28], M, 6);
+            // Bảng điều khiển kính đen phía trên cùng màn hình LED & nút bấm
+            let py = toe + door_h + 6;
+            add!(Round, [3, py, d - 30], [w - 6, panel_h, 28], "kinhden", 4);
+            // Tay nắm âm ngang giữa bảng điều khiển
+            let hw = (w * 34 / 100).clamp(110, 240);
+            add!(Round, [(w - hw) / 2, py + 12, d - 6], [hw, 26, 8], "inox", 4);
+            // Màn hình LED số và 4 phím cảm ứng
+            add!(Box, [w / 2 - 48, py + panel_h - 42, d - 2], [96, 26, 3], "man");
+            for k in 0..4 {
+                add!(CylZ, [34 + k * 28, py + panel_h - 36, d - 2], [14, 14, 3], "inox");
+            }
+            add!(CylZ, [w - 52, py + panel_h - 38, d - 2], [18, 18, 3], "inox");
+        }
+        "may-rua-bat-am" => {
+            let toe = (h * 12 / 100).clamp(70, 110);
+            let ctrl = (h * 14 / 100).clamp(80, 120);
+            add!(Box, [12, 0, 20], [w - 24, toe, (d - 70).max(40)], "den");
+            add!(Box, [0, toe, 0], [w, (h - toe).max(40), (d - 24).max(40)], "xamtoi");
+            // Mặt cánh ốp đồng màu tủ (chinh) + dải điều khiển inox xám trên cùng
+            let door_h = (h - toe - ctrl - 4).max(40);
+            add!(Round, [2, toe, d - 22], [w - 4, door_h, 22], M, 3);
+            let py = toe + door_h + 4;
+            add!(Round, [2, py, d - 22], [w - 4, ctrl, 22], "inoxxam", 3);
+            add!(Box, [w / 2 - 54, py + ctrl / 2 - 14, d - 1], [108, 28, 3], "man");
+            add!(Round, [w / 2 - 80, py + 8, d - 4], [160, 14, 6], "inox", 3);
+        }
         "bep-tu" => {
             add!(Round, [0, 0, 0], [w, h, d], "kinhden", 4);
             for x in [w / 4, w * 3 / 4] {
@@ -405,16 +490,98 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(CylZ, [w / 2 - 12, h - 26, 34], [24, 24, 190], "inox");
             add!(CylY, [w / 2 - 12, h - 80, 204], [24, 66, 24], "inox");
         }
+        "chau-don" => {
+            // Chậu rửa 1 hố lớn phong cách workstation + vòi dây rút cổ cao
+            let rim = 10;
+            add!(Round, [0, 0, 0], [w, rim, d], "inoxxam", 6);
+            add!(Round, [28, rim, 82], [(w - 56).max(40), 3, (d - 110).max(40)], "denmo", 8);
+            // Lỗ thoát rác inox giữa đáy chậu + thớt/giá gác bên phải
+            add!(CylY, [w / 2 - 38, rim + 3, d / 2 + 12], [76, 2, 76], "inox");
+            add!(Round, [w - (w * 28 / 100).max(90) - 22, rim + 2, 86], [(w * 28 / 100).max(90), 10, (d - 118).max(30)], "go", 4);
+            // Chân vòi & cổ ngỗng dây rút màu đen mờ
+            let fx = w / 2 - 14;
+            add!(CylY, [fx - 10, rim, 18], [48, 34, 48], "denmo");
+            add!(CylY, [fx, rim, 28], [28, (h - rim - 20).max(80), 28], "denmo");
+            add!(CylZ, [fx + 2, h - 34, 30], [24, 24, (d / 2).clamp(130, 210)], "denmo");
+            add!(CylY, [fx + 2, h - 98, 20 + (d / 2).clamp(130, 210)], [24, 72, 24], "denmo");
+            add!(CylY, [fx - 2, h - 106, 16 + (d / 2).clamp(130, 210)], [32, 16, 32], "inox");
+            // Tay gạt nóng lạnh ngang
+            add!(CylX, [fx + 26, rim + 56, 36], [54, 14, 14], "denmo");
+        }
         "hut-mui" => {
             add!(Box, [w / 2 - 140, 60, 0], [280, h - 60, 260.min(d)], M);
             add!(Round, [0, 0, 0], [w, 60, d], M, 8);
             add!(Box, [40, 0, d - 14], [w - 80, 50, 15], "kinhden");
+        }
+        "hut-mui-am" => {
+            // Hộp động cơ ẩn gọn trong khoang tủ trên + máng rút inox phía dưới + 2 đèn LED
+            let visor = 48.min(h / 3).max(28);
+            add!(Box, [30, visor, 0], [(w - 60).max(80), (h - visor).max(40), (d * 78 / 100).max(120)], "xamtoi");
+            add!(Round, [0, 0, 0], [w, visor, d], "inox", 4);
+            add!(Box, [28, 0, 24], [(w - 56).max(40), 4, (d - 58).max(40)], "inoxtoi");
+            add!(Box, [w * 20 / 100, 0, 24], [w * 18 / 100, 5, 34], "densang");
+            add!(Box, [w * 62 / 100, 0, 24], [w * 18 / 100, 5, 34], "densang");
+            add!(Box, [18, visor / 2 - 9, d - 2], [w - 36, 18, 3], "kinhden");
         }
         "lo-nuong" => {
             add!(Box, [0, 0, 0], [w, h, d - 20], "xamtoi");
             add!(Round, [0, 0, d - 22], [w, h, 22], "kinhden", 6);
             add!(CylX, [50, h - 110, d - 2], [w - 100, 18, 18], "inox");
             add!(Box, [w / 2 - 60, h - 60, d], [120, 30, 2], "man");
+            add!(CylZ, [w / 5 - 16, h - 62, d - 2], [32, 32, 16], "inox");
+            add!(CylZ, [w * 4 / 5 - 16, h - 62, d - 2], [32, 32, 16], "inox");
+        }
+        "lo-vi-song" => {
+            add!(Box, [0, 0, 0], [w, h, (d - 22).max(40)], "xamtoi");
+            add!(Round, [0, 0, d - 24], [w, h, 24], "kinhden", 5);
+            // Ô cửa kính bên trái + cột điều khiển điện tử bên phải
+            let col = (w * 24 / 100).clamp(95, 160);
+            add!(Round, [26, 28, d - 2], [(w - col - 46).max(80), (h - 56).max(60), 4], "inoxxam", 4);
+            add!(Box, [w - col + 14, h - 95, d - 1], [col - 30, 42, 3], "man");
+            add!(CylZ, [w - col / 2 - 18, h / 2 - 22, d - 2], [36, 36, 16], "inox");
+            add!(Round, [w - col + 20, 34, d - 2], [col - 42, 30, 6], "inox", 4);
+        }
+        "tu-ruou-lanh" => {
+            // Tủ rượu lạnh âm tủ bếp: khung đen, kính nhìn thấy kệ gỗ & chai rượu, đèn LED ấm
+            let grille = 80.min(h / 7);
+            add!(Box, [0, grille, 0], [w, (h - grille).max(80), (d - 34).max(60)], "den");
+            add!(Box, [12, 0, 24], [w - 24, grille, (d - 54).max(40)], "xamtoi");
+            // Khung viền cửa kính 4 cạnh
+            let ft = 34;
+            let dh = (h - grille - 4).max(60);
+            add!(Box, [0, grille + 2, d - 34], [ft, dh, 32], "denmo");
+            add!(Box, [w - ft, grille + 2, d - 34], [ft, dh, 32], "denmo");
+            add!(Box, [ft, grille + 2, d - 34], [(w - 2 * ft).max(20), ft, 32], "denmo");
+            add!(Box, [ft, h - ft - 2, d - 34], [(w - 2 * ft).max(20), ft, 32], "denmo");
+            add!(Box, [ft, grille + ft, d - 20], [(w - 2 * ft).max(20), (dh - 2 * ft).max(20), 8], "kinh");
+            // Tay nắm đứng inox bên trái
+            add!(CylY, [14, grille + 90, d - 4], [14, (dh - 180).max(120), 14], "inox");
+            // Dải LED hắt ấm bên trong + 4 tầng kệ gỗ sồi & chai rượu
+            add!(Box, [ft + 10, h - ft - 22, d - 68], [(w - 2 * ft - 20).max(20), 10, 12], "ledam");
+            let shelves = 4;
+            let usable = (dh - 2 * ft - 30).max(120);
+            let step = usable / shelves;
+            for k in 0..shelves {
+                let sy = grille + ft + 18 + k * step;
+                add!(Box, [ft + 4, sy, 40], [(w - 2 * ft - 8).max(20), 14, (d - 92).max(40)], "go");
+                let cols = ((w - 2 * ft - 30) / 105).clamp(2, 6);
+                let cw = (w - 2 * ft - 24) / cols;
+                for b in 0..cols {
+                    let bx = ft + 16 + b * cw + (cw - 64).max(0) / 2;
+                    add!(CylZ, [bx, sy + 14, 70], [62.min(cw - 8), 62.min(step - 24).max(28), (d - 140).max(80)], "chai");
+                }
+            }
+        }
+        "may-loc-nuoc" => {
+            add!(Round, [0, 0, 0], [w, h, (d - 16).max(40)], M, 10);
+            add!(Round, [10, 10, d - 18], [(w - 20).max(40), (h - 20).max(80), 18], "kinhden", 6);
+            // Hốc lấy nước + vòi inox + khay hứng nước + bảng cảm ứng trên cùng
+            let ay = h * 58 / 100;
+            let ah = (h * 22 / 100).clamp(140, 240);
+            add!(Box, [32, ay, d - 64], [(w - 64).max(60), ah, 56], "xamtoi");
+            add!(CylY, [w / 2 - 12, ay + ah - 54, d - 34], [24, 54, 24], "inox");
+            add!(Box, [28, ay, d - 20], [(w - 56).max(60), 16, 22], "inoxtoi");
+            add!(Box, [w / 2 - 56, h - 88, d - 1], [112, 34, 3], "man");
         }
         "ghe-xoay" => {
             let c = |s: i64| (w / 2 - s / 2, d / 2 - s / 2);
@@ -447,6 +614,29 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(Round, [0, 0, 0], [w, h, d - 5], M, 10);
             add!(Box, [22, 22, d - 5], [w - 44, h - 44, 5], "guong");
         }
+        "guong-led" => {
+            // Hộp đèn LED hắt tường phía sau + viền khung mảnh + mặt gương sáng + nút cảm ứng LED
+            let halo_t = (d * 48 / 100).clamp(10, 20);
+            let pad = 16.min(w / 12).min(h / 12);
+            add!(Round, [pad, pad, 0], [(w - 2 * pad).max(40), (h - 2 * pad).max(40), halo_t], "ledam", 14);
+            add!(Round, [0, 0, halo_t], [w, h, (d - halo_t - 4).max(8)], M, 18);
+            add!(Round, [10, 10, d - 6], [(w - 20).max(30), (h - 20).max(30), 6], "guong", 12);
+            // Viền đèn hắt mờ quanh mặt gương + nút cảm ứng
+            add!(Round, [26, 26, d - 2], [(w - 52).max(20), 6, 3], "densang", 2);
+            add!(Round, [26, h - 32, d - 2], [(w - 52).max(20), 6, 3], "densang", 2);
+            add!(CylZ, [w / 2 - 14, 72.min(h / 5), d - 1], [28, 28, 2], "densang");
+        }
+        "guong-tron" => {
+            // Gương tròn LED viền mảnh sang trọng
+            let s = w.min(h);
+            let ox = (w - s) / 2;
+            let oy = (h - s) / 2;
+            let halo_t = (d * 45 / 100).clamp(10, 20);
+            add!(CylZ, [ox + 12, oy + 12, 0], [(s - 24).max(40), (s - 24).max(40), halo_t], "ledam");
+            add!(CylZ, [ox, oy, halo_t], [s, s, (d - halo_t - 4).max(8)], M);
+            add!(CylZ, [ox + 12, oy + 12, d - 6], [(s - 24).max(30), (s - 24).max(30), 6], "guong");
+            add!(CylZ, [ox + s / 2 - 13, oy + s / 6, d - 1], [26, 26, 2], "densang");
+        }
         "don" => {
             legs!(h - 150, 28, 50, "go");
             add!(Round, [0, h - 170, 0], [w, 170, d], M, 70);
@@ -457,12 +647,167 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(Round, [0, h * 40 / 100, d * 24 / 100], [w, h * 10 / 100, d * 76 / 100], "su", 37);
             add!(Round, [6, h * 50 / 100, d * 25 / 100], [w - 12, 26, d * 74 / 100], "su", 12);
         }
+        "bon-cau-treo" => {
+            // Bồn cầu treo tường két âm + mặt nạ nút nhấn xả kép gắn tường phía trên
+            let bowl_h = (h * 34 / 100).min(340).max(60);
+            add!(Round, [w * 12 / 100, 0, 0], [w * 76 / 100, (bowl_h - 40).max(30), d * 76 / 100], "su", 75);
+            add!(Round, [0, (bowl_h - 90).max(0), 0], [w, 95.min(bowl_h), d], "su", 45);
+            add!(Round, [8, bowl_h + 2, 16.min(d / 6)], [(w - 16).max(20), 24.min(h / 12).max(8), (d - 22.min(d / 5)).max(20)], "su", 12);
+            // Mặt nạ xả kép âm tường (inox/đen mờ) đặt cao trên tường
+            let pw = (w * 62 / 100).min(250).max(60);
+            let ph = 148.min(h / 5).max(30);
+            let py = (h - ph - 10).max(bowl_h + 20).min(h - ph);
+            add!(Round, [(w - pw) / 2, py, 0], [pw, ph, 12], "inox", 6);
+            add!(Round, [(w - pw) / 2 + pw * 12 / 100, py + ph * 22 / 100, 10], [pw * 42 / 100, ph * 56 / 100, 5], "inoxxam", 6);
+            add!(Round, [w / 2 + pw * 6 / 100, py + ph * 22 / 100, 10], [pw * 28 / 100, ph * 56 / 100, 5], "inoxxam", 6);
+        }
         "lavabo" => {
             let b = 130.min(h * 45 / 100);
             add!(Round, [0, 0, 60], [w, b, d - 60], "su", 50);
-            add!(Round, [25, b, 85], [w - 50, 2, d - 110], "inoxtoi", 1);
+            add!(Round, [25, b, 85], [w - 50, 2, d - 110], "suto", 12);
+            add!(CylY, [w / 2 - 20, b + 1, 60 + (d - 60) / 2 - 20], [40, 3, 40], "inox");
             add!(CylY, [w / 2 - 14, 0, 10], [28, h, 28], "inox");
             add!(CylZ, [w / 2 - 12, h - 40, 24], [24, 22, 170], "inox");
+        }
+        "lavabo-tron" => {
+            // Chậu lavabo đặt bàn bầu dục vát côn tinh tế + vòi cổ cao đen mờ
+            let b = 142.min(h * 48 / 100).max(20);
+            let off = 58.min(d / 4);
+            let bd = (d - off).max(40);
+            // Thân chậu sứ vát nhẹ loe lên trên (Cone r=124)
+            add!(Cone, [0, 0, off], [w, b, bd], "su", 124);
+            // Lòng chậu sứ xám nhẹ + nút xả pop-up đen mờ
+            let rim = 24.min(w / 8).min(bd / 8);
+            add!(CylY, [rim, b - 1, off + rim], [(w - 2 * rim).max(20), 3, (bd - 2 * rim).max(20)], "suto");
+            let dr = 44.min(w / 5).min(bd / 4).max(16);
+            add!(CylY, [w / 2 - dr / 2, b + 2, off + bd / 2 - dr / 2], [dr, 3, dr], "denmo");
+            // Vòi cổ cao đen mờ đặt bàn phía sau chậu
+            let spout = (d * 42 / 100).min(175).max(30);
+            add!(CylY, [w / 2 - 22, 0, 10], [44, 22, 44], "denmo");
+            add!(CylY, [w / 2 - 13, 0, 19], [26, (h - 18).max(40), 26], "denmo");
+            add!(CylZ, [w / 2 - 11, (h - 36).max(20), 22], [22, 20, spout], "denmo");
+            add!(CylY, [w / 2 - 11, (h - 66).max(10), 12 + spout], [22, 42.min(h / 3).max(14), 22], "denmo");
+            add!(CylX, [w / 2 + 10, (h - 22).max(16), 26], [42.min(w / 5).max(16), 10, 12], "denmo");
+        }
+        "lavabo-am" => {
+            // Chậu lavabo âm bàn đá (vành mỏng nổi sát mặt đá + lòng chậu sâu + vòi đồng vàng thanh lịch)
+            let rim = 12;
+            let pad = 20.min(w / 10);
+            let off = 75.min(d / 4);
+            let bw = (w - 2 * pad).max(40);
+            let bd = (d - off - pad).max(40);
+            add!(Round, [pad, 0, off], [bw, rim, bd], "su", 58);
+            add!(Round, [pad + 20.min(bw / 6), rim, off + 20.min(bd / 6)], [(bw - 40.min(bw / 3)).max(20), 3, (bd - 40.min(bd / 3)).max(20)], "suto", 44);
+            let dr = 44.min(bw / 5).min(bd / 4).max(16);
+            add!(CylY, [w / 2 - dr / 2, rim + 2, off + bd / 2 - dr / 2], [dr, 3, dr], "vang");
+            // Vòi lavabo thân thấp mạ đồng vàng sang trọng
+            let spout = (d * 34 / 100).min(155).max(30);
+            add!(CylY, [w / 2 - 22, 0, 16], [44, 24, 44], "vang");
+            add!(CylY, [w / 2 - 14, 0, 24], [28, (h - 24).max(40), 28], "vang");
+            add!(CylZ, [w / 2 - 12, (h - 42).max(20), 28], [24, 18, spout], "vang");
+            add!(Round, [w / 2 - 14, (h - 16).max(14), 14], [28, 12, 62.min(d / 3).max(20)], "vang", 4);
+        }
+        "lavabo-doi" => {
+            // Bộ lavabo đôi 2 chậu cho tủ vanity master 1200–1600mm
+            let b = 125.min(h * 46 / 100).max(20);
+            let gap = (w * 12 / 100).min(220).max(20);
+            let bw = ((w - gap) / 2).max(40);
+            let off = 64.min(d / 4);
+            let bd = (d - off).max(40);
+            let spout = (d * 36 / 100).min(165).max(30);
+            for bx in [0, w - bw] {
+                add!(Round, [bx, 0, off], [bw, b, bd], "su", 42);
+                let rim = 24.min(bw / 8).min(bd / 8);
+                add!(Round, [bx + rim, b, off + rim], [(bw - 2 * rim).max(20), 3, (bd - 2 * rim).max(20)], "suto", 26);
+                let dr = 40.min(bw / 5).min(bd / 4).max(14);
+                add!(CylY, [bx + bw / 2 - dr / 2, b + 2, off + bd / 2 - dr / 2], [dr, 3, dr], "inox");
+                // Mỗi chậu một vòi inox hiện đại
+                let fx = bx + bw / 2;
+                add!(CylY, [fx - 18, 0, 12], [36, 20, 36], "inox");
+                add!(CylY, [fx - 12, 0, 18], [24, (h - 18).max(40), 24], "inox");
+                add!(CylZ, [fx - 10, (h - 38).max(20), 22], [20, 18, spout], "inox");
+                add!(Round, [fx - 12, (h - 14).max(12), 12], [24, 10, 56.min(d / 3).max(20)], "inox", 4);
+            }
+        }
+        "lavabo-treo" => {
+            // Lavabo treo tường liền chân lửng che xi-phông, gắn trực tiếp lên tường không cần tủ
+            let ped_h = (h * 48 / 100).min(290).max(40);
+            let bowl_h = (h * 24 / 100).min(165).max(30);
+            // Chân lửng vát côn ôm sát tường
+            add!(Cone, [w * 30 / 100, 0, 0], [w * 40 / 100, ped_h + 15.min(bowl_h / 2), (d * 52 / 100).max(40)], "su", 132);
+            // Thân chậu treo rộng + lòng chậu
+            add!(Round, [0, ped_h, 0], [w, bowl_h, d], "su", 48);
+            let rim = 36.min(w / 6);
+            let back = 96.min(d / 3);
+            add!(Round, [rim, ped_h + bowl_h, back], [(w - 2 * rim).max(20), 3, (d - back - 24.min(d / 6)).max(20)], "suto", 28);
+            let dr = 40.min(w / 5).max(14);
+            add!(CylY, [w / 2 - dr / 2, ped_h + bowl_h + 2, back + (d - back) / 2 - dr / 2], [dr, 3, dr], "inox");
+            // Vòi gắn trên gờ sứ
+            let top_y = ped_h + bowl_h;
+            let fh = (h - top_y).max(40);
+            let spout = (d * 34 / 100).min(145).max(30);
+            add!(CylY, [w / 2 - 18, top_y, 26.min(d / 6)], [36, 16, 36], "inox");
+            add!(CylY, [w / 2 - 12, top_y, 32.min(d / 5)], [24, (fh - 16).max(24), 24], "inox");
+            add!(CylZ, [w / 2 - 10, (h - 34).max(top_y + 10), 34.min(d / 5)], [20, 18, spout], "inox");
+            add!(Round, [w / 2 - 12, (h - 12).max(top_y + 16), 22.min(d / 6)], [24, 10, 52.min(d / 3).max(20)], "inox", 4);
+        }
+        "sen-cay" => {
+            // Cây tắm đứng / sen cây nóng lạnh hoàn chỉnh: củ sen, thân đứng, bát sen mưa, tay sen trượt
+            let cx = w / 2;
+            let bar_w = (w * 72 / 100).min(260).max(60);
+            let bar_y = 70.min(h / 10).max(16);
+            let pipe_z = 54.min(d / 4).max(16);
+            // Hai chân kết nối âm tường + củ sen ngang + 2 núm chỉnh nhiệt độ & lưu lượng + vòi xả dưới
+            add!(CylZ, [cx - bar_w / 2 + bar_w / 10, bar_y, 0], [44.min(bar_w / 4).max(16), 36, pipe_z + 4], M);
+            add!(CylZ, [cx + bar_w / 2 - bar_w / 10 - 44.min(bar_w / 4).max(16), bar_y, 0], [44.min(bar_w / 4).max(16), 36, pipe_z + 4], M);
+            add!(CylX, [cx - bar_w / 2, bar_y + 2, pipe_z - 10], [bar_w, 34, 34], M);
+            add!(CylX, [(cx - bar_w / 2 - 10).max(0), bar_y, pipe_z - 12], [20, 38, 38], "inox");
+            add!(CylX, [(cx + bar_w / 2 - 10).min(w - 20).max(0), bar_y, pipe_z - 12], [20, 38, 38], "inox");
+            add!(Round, [cx - 16, (bar_y - 12).max(0), pipe_z + 6], [32, 22, (d * 28 / 100).min(105).max(24)], M, 6);
+            // Trụ ống đứng + bát cố định vào tường
+            add!(CylY, [cx - 11, bar_y + 28, pipe_z], [22, (h - bar_y - 44).max(60), 22], M);
+            add!(CylZ, [cx - 16, h * 76 / 100, 0], [32, 32, pipe_z + 18], M);
+            // Tay đỡ ngang phía trên + bát sen mưa to mảnh
+            let head = (w * 74 / 100).min(d * 62 / 100).min(270).max(40);
+            let hz = (d - head).max(pipe_z + 10).min(d - head);
+            add!(CylZ, [cx - 11, (h - 34).max(20), pipe_z], [22, 22, (hz + head / 2 - pipe_z).max(20)], M);
+            add!(CylY, [cx - 11, (h - 62).max(10), hz + head / 2 - 11], [22, 32.min(h / 10).max(12), 22], M);
+            add!(Round, [cx - head / 2, (h - 76).max(6), hz], [head, 16, head], M, 18);
+            add!(Round, [cx - head / 2 + 10.min(head / 6), (h - 79).max(3), hz + 10.min(head / 6)], [(head - 20.min(head / 3)).max(20), 4, (head - 20.min(head / 3)).max(20)], "inox", 12);
+            // Tay sen cầm tay + con trượt trên thân đứng
+            let hy = (h * 44 / 100).min(h - 120).max(bar_y + 40);
+            let wand_d = 80.min(w / 3).max(28);
+            let wx = (cx + 22).min(w - wand_d).max(cx);
+            add!(Round, [cx - 16, hy, (pipe_z - 8).max(0)], [56.min(w / 3).max(24), 32, 36], M, 6);
+            add!(CylY, [wx + wand_d / 2 - 10, (hy - 30).max(0), pipe_z + 4], [20, 120.min(h / 5).max(40), 20], M);
+            add!(CylZ, [wx, (hy + 80.min(h / 6)).min(h - wand_d), pipe_z + 16], [wand_d, wand_d, 18], M);
+            add!(CylZ, [wx + 8, (hy + 80.min(h / 6)).min(h - wand_d) + 8, pipe_z + 32], [(wand_d - 16).max(12), (wand_d - 16).max(12), 4], "inox");
+        }
+        "sen-am" => {
+            // Sen tắm âm tường tối giản: mặt nạ nút chỉnh + tay sen + cần sen mưa trên cao
+            let cx = w / 2;
+            let pw = (w * 48 / 100).min(150).max(40);
+            let ph = 190.min(h / 5).max(60);
+            // Mặt nạ âm tường + tay gạt + nút chuyển hướng
+            add!(Round, [cx - pw / 2, 30.min(h / 12), 0], [pw, ph, 14], M, 12);
+            add!(CylZ, [cx - 16, 56.min(h / 8), 12], [32, 32, 42.min(d / 3).max(16)], M);
+            add!(Round, [cx - 7, 68.min(h / 7), 42.min(d / 3).max(16)], [14, 58.min(ph / 2).max(20), 12], "inox", 4);
+            add!(CylZ, [cx - 14, (30.min(h / 12) + ph * 64 / 100).min(h - 32), 12], [28, 28, 28], "inox");
+            // Đế gài tay sen âm tường bên phải
+            let wand_d = 68.min(w / 3).max(24);
+            let hx = (cx + pw / 2 + 16).min(w - wand_d / 2).max(cx);
+            add!(CylZ, [hx - 14, 120.min(h / 4), 0], [28, 28, 38.min(d / 3).max(16)], M);
+            add!(CylY, [hx - 9, 110.min(h / 4), 28.min(d / 4)], [18, 125.min(h / 5).max(40), 18], M);
+            add!(CylZ, [(hx - wand_d / 2).min(w - wand_d).max(0), (220.min(h * 38 / 100)).min(h - wand_d), 36.min(d / 3)], [wand_d, wand_d, 16], M);
+            add!(CylZ, [(hx - wand_d / 2).min(w - wand_d).max(0) + 7, (220.min(h * 38 / 100)).min(h - wand_d) + 7, 50.min(d / 3 + 14)], [(wand_d - 14).max(10), (wand_d - 14).max(10), 4], "inox");
+            // Cần sen mưa ngang vươn từ tường ở đỉnh + đĩa sen tròn siêu mỏng
+            let head = (w * 82 / 100).min(d * 64 / 100).min(260).max(40);
+            let hz = (d - head).max(20).min(d - head);
+            add!(CylZ, [cx - 22, (h - 52).max(20), 0], [44, 44.min(h / 8).max(16), 14], M);
+            add!(CylZ, [cx - 10, (h - 40).max(20), 8], [20, 20, (hz + head / 2 - 8).max(20)], M);
+            add!(CylY, [cx - 10, (h - 68).max(10), hz + head / 2 - 10], [20, 30.min(h / 10).max(12), 20], M);
+            add!(CylY, [cx - head / 2, (h - 82).max(6), hz], [head, 14, head], M);
+            add!(CylY, [cx - head / 2 + 10.min(head / 6), (h - 85).max(3), hz + 10.min(head / 6)], [(head - 20.min(head / 3)).max(20), 4, (head - 20.min(head / 3)).max(20)], "inox");
         }
         "tam-dung" => {
             add!(Round, [0, 0, 0], [w, 45, d], "su", 8);
@@ -473,11 +818,79 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(CylZ, [w * 14 / 100 + 104, h * 97 / 100, 20], [20, 20, 190], "inox");
             add!(CylY, [w - 30, h / 2, d], [18, 300, 18], "inox");
         }
+        "vach-tam-thang" => {
+            // Vách kính tắm phẳng tối giản: gờ đá chắn nước + nẹp khung U mỏng + kính cường lực + thanh giằng trên + tay nắm
+            let g_z = (d - 10).max(0) / 2;
+            add!(Round, [0, 0, 0], [w, 32.min(h / 10).max(10), d], "da", 4);
+            let ch = 32.min(h / 10).max(10);
+            add!(Box, [0, ch, g_z.saturating_sub(5)], [22.min(w / 10).max(8), (h - ch).max(40), 20.min(d).max(8)], M);
+            add!(Box, [0, (h - 24).max(ch), g_z.saturating_sub(5)], [w, 24.min(h / 10).max(8), 20.min(d).max(8)], M);
+            add!(Box, [22.min(w / 10).max(8), ch, g_z], [(w - 22.min(w / 10).max(8)).max(20), (h - ch - 24.min(h / 10).max(8)).max(40), 10.min(d).max(4)], "kinh");
+            // Tay nắm vắt khăn ngang ở giữa tấm kính
+            let pw = (w * 34 / 100).min(420).max(60);
+            let px = (w - pw - 60.min(w / 8)).max(24);
+            add!(CylX, [px, h * 52 / 100, (g_z + 12).min(d)], [pw.min(w - px), 16, 16], M);
+            add!(CylZ, [px + 10, h * 52 / 100, g_z + 4], [16, 16, 20], M);
+            add!(CylZ, [(px + pw - 16).min(w - 16), h * 52 / 100, g_z + 4], [16, 16, 20], M);
+        }
         "bon-tam" => {
             add!(Round, [0, 0, 0], [w, h, d], "su", 90);
             add!(Round, [70, h - 1, 70], [w - 140, 3, d - 140], "nuoc", 1);
             add!(CylY, [w - 110, h, d / 2 - 14], [28, 170, 28], "inox");
             add!(CylX, [w - 260, h + 145, d / 2 - 12], [170, 24, 24], "inox");
+        }
+        "bon-tam-oval" => {
+            // Bồn tắm độc lập bầu dục vát côn + cây vòi xả bồn đứng sàn mạ vàng đồng
+            let tub_h = (h * 62 / 100).min(620).max(40);
+            let margin = (w * 7 / 100).min(110).max(40);
+            let tub_w = (w - margin).max(w * 70 / 100);
+            // Thân bồn bầu dục vát côn loe lên trên (Cone r=122)
+            add!(Cone, [0, 0, 0], [tub_w, tub_h, d], "su", 122);
+            // Lòng nước trong bồn + viền trong + nút xả đáy
+            let rim = 58.min(tub_w / 8).min(d / 6);
+            add!(CylY, [rim, tub_h - 2, rim], [(tub_w - 2 * rim).max(40), 4, (d - 2 * rim).max(40)], "nuoc");
+            let dr = 56.min(tub_w / 8).min(d / 6).max(18);
+            add!(CylY, [tub_w / 2 - dr / 2, tub_h + 2, d / 2 - dr / 2], [dr, 2, dr], "vang");
+            // Cây vòi xả bồn độc lập gắn sàn bên phải bồn tắm
+            let fx = w - (margin / 2).max(20);
+            let fz = d / 2;
+            let base_d = 76.min(margin).min(d / 4).max(24);
+            let reach = (w * 12 / 100).min(195).max(40);
+            add!(CylY, [(fx - base_d / 2).min(w - base_d), 0, fz - base_d / 2], [base_d, 18, base_d], "vang");
+            add!(CylY, [(fx - 16).min(w - 32), 14, fz - 16], [32, (h - 24).max(40), 32], "vang");
+            add!(CylX, [(fx - reach).max(0), (h - 36).max(24), fz - 12], [reach, 22, 24], "vang");
+            add!(CylY, [(fx - reach).max(0), (h - 68).max(10), fz - 12], [24, 38.min(h / 8).max(12), 24], "vang");
+            // Tay sen nhỏ gắn bên hông cây vòi
+            let sh_h = 150.min(h / 4).max(40);
+            add!(CylY, [(fx - 10).min(w - 20), (h - sh_h - 60).max(20), (fz + 24).min(d - 20)], [20, sh_h, 20], "vang");
+        }
+        "gia-khan" => {
+            // Giá treo khăn tắm 2 tầng kiểu khách sạn kèm khăn gấp gọn phía trên
+            let inset = 26.min(w / 10);
+            for lx in [inset, w - inset - 28.min(w / 8)] {
+                add!(Round, [lx, (h - 56.min(h / 2)).max(0), 0], [28.min(w / 8).max(12), 56.min(h / 2).max(20), 14], M, 6);
+                add!(CylZ, [lx + 6, (h - 38.min(h / 2)).max(0), 10], [16, 16, (d - 18).max(20)], M);
+                add!(CylZ, [lx + 6, 24.min(h / 4), 10], [14, 14, (d * 56 / 100).max(20)], M);
+                add!(Round, [lx + 6, 20.min(h / 4), 0], [16, 28.min(h / 3).max(12), 12], M, 4);
+            }
+            // 3 thanh nan giá trên + 1 thanh vắt khăn dưới
+            for fz in [d * 28 / 100, d * 55 / 100, (d - 20).max(16)] {
+                add!(CylX, [inset + 4, (h - 36.min(h / 2)).max(0), fz.min(d - 14).max(0)], [(w - 2 * inset - 8).max(30), 14, 14], M);
+            }
+            add!(CylX, [inset + 4, 24.min(h / 4), (d * 56 / 100).min(d - 14).max(0)], [(w - 2 * inset - 8).max(30), 14, 14], M);
+            // Chồng khăn bông trắng xếp gọn trên giá
+            add!(Round, [w / 4, (h - 22.min(h / 3)).max(0), 24.min(d / 4)], [w / 2, 48.min(h / 2).max(16), (d - 42.min(d / 2)).max(24)], "goi", 16);
+        }
+        "binh-nong-lanh" => {
+            // Bình nóng lạnh ngang bo tròn, dải kính đen mặt trước hiển thị nhiệt độ + 2 đầu ống
+            let stub = 22.min(h / 6);
+            let bh = (h - stub).max(40);
+            add!(Round, [0, stub, 0], [w, bh, d], "su", 58);
+            let bw = 180.min(w * 45 / 100).max(40);
+            add!(Round, [w / 2 - bw / 2, stub + bh * 28 / 100, (d - 12).max(0)], [bw, (bh * 44 / 100).max(24), 14.min(d)], "kinhden", 10);
+            add!(Box, [w / 2 - bw / 4, stub + bh * 44 / 100, d], [bw / 2, (bh * 18 / 100).max(12), 2], "man");
+            add!(CylY, [w / 2 - 44.min(w / 6), 0, d / 2 - 10], [20, stub + 6, 20], "inox");
+            add!(CylY, [w / 2 + 24.min(w / 6), 0, d / 2 - 10], [20, stub + 6, 20], "inox");
         }
         "may-giat" => {
             add!(Round, [0, 10, 0], [w, h - 10, d - 30], "su", 14);
@@ -485,6 +898,20 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(CylZ, [(w - r) / 2, h * 42 / 100 - r / 2, d - 34], [r, r, 24], "inox");
             add!(CylZ, [(w - r) / 2 + 40, h * 42 / 100 - r / 2 + 40, d - 12], [r - 80, r - 80, 10], "kinhden");
             add!(Box, [w * 45 / 100, h - 100, d - 31], [w * 45 / 100, 60, 4], "man");
+        }
+        "may-say" => {
+            // Máy sấy bơm nhiệt đồng bộ kích thước máy giặt (xếp cạnh hoặc xếp chồng tầng)
+            add!(Round, [0, 10, 0], [w, h - 10, (d - 28).max(20)], M, 14);
+            let r = (w * 66 / 100).min(h * 60 / 100);
+            add!(CylZ, [(w - r) / 2, (h * 42 / 100 - r / 2).max(10), (d - 32).max(0)], [r, r, 26], "inoxxam");
+            let ir = (r - 68.min(r / 3)).max(20);
+            add!(CylZ, [(w - ir) / 2, (h * 42 / 100 - ir / 2).max(10), (d - 8).max(0)], [ir, ir, 10], "kinhden");
+            // Khay nước ngưng bên trái + núm xoay giữa + màn hình LED bên phải
+            let ch = (h * 11 / 100).min(74).max(24);
+            add!(Round, [22.min(w / 10), (h - ch - 28.min(h / 10)).max(10), (d - 30).max(0)], [w * 28 / 100, ch, 8], "inoxxam", 6);
+            let dial = 44.min(w / 8).min(ch).max(16);
+            add!(CylZ, [w / 2 - dial / 2, (h - ch - 18.min(h / 12)).max(10), (d - 30).max(0)], [dial, dial, 20], "inox");
+            add!(Box, [w * 60 / 100, (h - ch - 20.min(h / 12)).max(10), (d - 29).max(0)], [w * 32 / 100, (ch * 72 / 100).max(16), 4], "man");
         }
         "dieu-hoa" => {
             add!(Round, [0, 0, 0], [w, h, d], "su", 45);
@@ -499,6 +926,37 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
         "den-op" => {
             add!(CylY, [0, h / 2, 0], [w, h / 2, d], M);
             add!(CylY, [14, 0, 14], [w - 28, h / 2 + 2, d - 28], "densang");
+        }
+        "quat-tran" => {
+            // Quạt trần 5 cánh gỗ kèm đèn LED trung tâm
+            let cx = w / 2;
+            let cz = d / 2;
+            let span = w.min(d);
+            let hub = (span * 18 / 100).min(260).max(40);
+            let cap = 130.min(span / 4).max(30);
+            add!(CylY, [cx - cap / 2, (h - 32.min(h / 4)).max(0), cz - cap / 2], [cap, 32.min(h / 4).max(10), cap], "denmo");
+            let rod_y = (h * 28 / 100).min(95);
+            add!(CylY, [cx - 12, rod_y, cz - 12], [24, (h - rod_y - 20.min(h / 6)).max(20), 24], "denmo");
+            let hub_y = (h * 14 / 100).min(46);
+            add!(CylY, [cx - hub / 2, hub_y, cz - hub / 2], [hub, 62.min(h / 3).max(20), hub], "denmo");
+            add!(CylY, [cx - hub * 38 / 100, 0, cz - hub * 38 / 100], [hub * 76 / 100, (hub_y + 12).min(h / 3).max(14), hub * 76 / 100], "densang");
+            let bl = (span / 2 - hub / 2).max(40);
+            let bw = (span * 11 / 100).min(160).max(20);
+            for k in 0..5 {
+                let mut blade = prim(Round, [cx + hub / 2 - 10.min(hub / 4), hub_y + 20.min(h / 8), cz - bw / 2], [bl, 14, bw], M, 6);
+                blade.t = Some([1, cx, cz, k * 7200]);
+                p.push(blade);
+            }
+        }
+        "den-tuong" => {
+            // Đèn tường trang trí: đế đồng/đen + thanh đỡ + cầu thuỷ tinh sáng ấm
+            let cx = w / 2;
+            let bp_w = 52.min(w).max(20);
+            let bp_h = 180.min(h).max(40);
+            add!(Round, [cx - bp_w / 2, (h - bp_h) / 2, 0], [bp_w, bp_h, 16.min(d)], M, 14);
+            add!(CylZ, [cx - 7, h / 2 - 7, 10.min(d / 3)], [14, 14, (d / 2).max(16)], M);
+            let ball = w.min(d).min(h / 2).min(140).max(30);
+            add!(Ball, [cx - ball / 2, (h / 2).min(h - ball), (d - ball).max(0)], [ball, ball, ball], "densang");
         }
         "den-cay" => {
             add!(CylY, [w / 5, 0, d / 5], [w * 3 / 5, 22, d * 3 / 5], "den");

@@ -344,6 +344,52 @@ pub fn builtin_combos(lib: &Library) -> Vec<Combo> {
         sp(lib, "tu-cau-thang", 900.0, 0.0, Some(0), 0.0, Some([600, 600, 2050]), "kem", "trang", Some(false)),
     ]);
 
+    // 16. Bếp hiện đại + Tháp tủ lạnh + Máy rửa bát âm khoang (4000 × 700)
+    let bep_mrb = sp(lib, "bep-duoi", 500.0, -50.0, Some(0), 0.0, Some([3000, 600, 810]), "ac-440rl", "trang", Some(true)).map(|mut pc| {
+        if let Some(base_p) = lib.products.iter().find(|x| x.id == "bep-duoi") {
+            let mut s = base_p.spec.clone();
+            let z0 = |kind, n| crate::cabin::Zone { kind, n, ..crate::cabin::Zone::default() };
+            s.cabins = vec![
+                crate::cabin::Cabin { w: 620, void: true, ..crate::cabin::Cabin::default() },
+                crate::cabin::Cabin { w: 880, zones: vec![z0(crate::cabin::ZoneKind::Door, 2)], ..crate::cabin::Cabin::default() },
+                crate::cabin::Cabin { repeat: true, zones: vec![z0(crate::cabin::ZoneKind::Drawer, 3)], ..crate::cabin::Cabin::default() },
+                crate::cabin::Cabin { w: 800, zones: vec![z0(crate::cabin::ZoneKind::Drawer, 2)], ..crate::cabin::Cabin::default() },
+            ];
+            pc.spec = Some(s);
+        }
+        pc
+    });
+    push("cb-bep-tu-lanh", cb_bep, "Bếp + Tháp tủ lạnh + Máy rửa bát", "Tủ bao tủ lạnh 2 cánh, khoang chờ máy rửa bát & hút mùi âm", "hiendai", vec![
+        sp(lib, "tu-tu-lanh", -1500.0, 0.0, Some(0), 0.0, Some([1000, 700, 2400]), "ac-440rl", "trang", Some(false)),
+        dec("tu-lanh", -1500.0, -10.0, Some(0), 0.0, Some([910, 680, 1780])),
+        bep_mrb,
+        dec("may-rua-bat", -690.0, -50.0, Some(0), 0.0, Some([600, 580, 810])),
+        sp(lib, "bep-tren-acr", 500.0, -175.0, Some(1450), 0.0, Some([3000, 350, 950]), "ac-parc01", "trang", Some(false)),
+        dec("chau-don", 60.0, -60.0, Some(850), 0.0, None),
+        dec("bep-tu", 1600.0, -60.0, Some(850), 0.0, None),
+        dec("hut-mui-am", 1600.0, -190.0, Some(1450), 0.0, None),
+    ]);
+
+    let cb_wc = "Combo Phòng tắm & Giặt";
+    // 17. Phòng tắm Master: Tủ lavabo đôi + Gương LED + Vách kính tắm + Cây tắm đứng (2500 × 1100)
+    push("cb-wc-master", cb_wc, "Phòng tắm Master (Lavabo đôi + Sen cây)", "Tủ lavabo đôi treo tường, gương LED hắt sáng, vách kính & sen cây", "luxury", vec![
+        sp(lib, "tu-lavabo-doi", -550.0, -300.0, Some(300), 0.0, Some([1400, 500, 500]), "ac-440rl", "trang", Some(true)),
+        dec("lavabo-doi", -550.0, -300.0, Some(840), 0.0, None),
+        dec("guong-led", -550.0, -531.0, Some(1260), 0.0, Some([1300, 38, 720])),
+        dec("vach-tam-thang", 220.0, 0.0, Some(0), 90.0, Some([1100, 40, 2000])),
+        dec("sen-cay", 745.0, -340.0, Some(880), 0.0, None),
+    ]);
+
+    // 18. Hệ Tủ giặt sấy xếp chồng + Tủ lavabo phụ (1500 × 680)
+    push("cb-giat-say", cb_wc, "Hệ Tủ giặt sấy + Lavabo phụ", "Tủ cột đặt máy giặt + máy sấy xếp chồng liền tủ lavabo bầu dục", "japandi", vec![
+        sp(lib, "tu-may-giat", -400.0, 0.0, Some(0), 0.0, Some([700, 680, 2400]), "ac-388ev", "trang", Some(false)),
+        dec("may-giat", -400.0, -40.0, Some(0), 0.0, Some([600, 600, 850])),
+        dec("may-say", -400.0, -40.0, Some(850), 0.0, Some([600, 600, 850])),
+        sp(lib, "tu-lavabo-lam", 350.0, -100.0, Some(300), 0.0, Some([800, 480, 500]), "ac-388ev", "trang", Some(true)),
+        dec("lavabo-tron", 350.0, -100.0, Some(840), 0.0, None),
+        dec("guong-tron", 350.0, -321.0, Some(1280), 0.0, Some([680, 38, 680])),
+    ]);
+
     out
 }
 

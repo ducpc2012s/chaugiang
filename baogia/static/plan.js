@@ -4,13 +4,13 @@ import { walls, segs, poly, outer, bounds, corners, depth, top, toPlan, toLocal,
 
 const INK = '#2b2621', OAK = '#c4622d', WALL = '#4b443c', PAPER = '#fdfcfa';
 const KEYS = {
-  taynam: '#4a4541', inox: '#cfd2d4', inoxtoi: '#8a8e91', nem: '#f6f3ec', goi: '#ffffff', goi2: '#a07c5e', da: '#eceae5', go: '#7d5a40', den: '#3a3a3c', trang: '#f6f5f2', xamtoi: '#5b5d60', su: '#fbfbf9',
-  kinhden: '#1d1f22', vachbep: '#c3c4c5', man: '#1b222c', guong: '#dfe7ea', la: '#5d8450', la2: '#7ba362', dat: '#4d4033', than: '#7d6a4e', densang: '#fff1cf', chaoden: '#f3e7cf', nuoc: '#cfe7ec', vairem: '#e4dac8', tuong: '#b3a99b', tranh: '#c98d5e', may: '#dcc598', chai: '#3f5a49',
+  taynam: '#4a4541', inox: '#cfd2d4', inoxtoi: '#8a8e91', inoxxam: '#686d73', vang: '#cfa96c', denmo: '#2a2b2f', nem: '#f6f3ec', goi: '#ffffff', goi2: '#a07c5e', da: '#eceae5', go: '#7d5a40', den: '#3a3a3c', trang: '#f6f5f2', xamtoi: '#5b5d60', su: '#fbfbf9', suto: '#e5e4df',
+  kinhden: '#1d1f22', vachbep: '#c3c4c5', man: '#1b222c', guong: '#dfe7ea', la: '#5d8450', la2: '#7ba362', dat: '#4d4033', than: '#7d6a4e', densang: '#fff1cf', ledam: '#ffeab8', chaoden: '#f3e7cf', nuoc: '#cfe7ec', vairem: '#e4dac8', tuong: '#b3a99b', tranh: '#c98d5e', may: '#dcc598', chai: '#3f5a49',
 };
 const BLUE = '#3f6f8f';
 /** Góc chữ dọc theo hướng `u`, luôn đọc xuôi. */
 const flat = u => { const a = Math.atan2(u[1], u[0]); return a > Math.PI / 2 + 0.01 || a <= -Math.PI / 2 + 0.01 ? a + Math.PI : a; };
-const FAINT = new Set(['den-tha', 'den-op', 'dieu-hoa', 'dam', 'rem', 'hut-mui']);
+const FAINT = new Set(['den-tha', 'den-op', 'quat-tran', 'den-tuong', 'dieu-hoa', 'binh-nong-lanh', 'dam', 'rem', 'hut-mui', 'hut-mui-am']);
 
 export class Plan {
   constructor(el, st) {

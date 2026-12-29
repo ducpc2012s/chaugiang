@@ -5,7 +5,7 @@ use crate::{calc::calc_quote, design::*, form::CutKind, model::*, money::fmt_mon
 use axum::{
     Form, Json,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::IntoResponse,
 };
 use maud::{Html, html};
@@ -316,7 +316,18 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         "milled": DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>(),
         "cornerHinge": lib.book.bindings.corner_hinge, "diagHinge": lib.book.bindings.diag_hinge,
         "company": set.company.name,
+        "ai": ai_meta(&set),
     })))
+}
+
+fn ai_meta(set: &Settings) -> Value {
+    let (key, src) = crate::ai_render::resolve_key(set);
+    json!({
+        "configured": !key.is_empty(),
+        "source": src.code(),
+        "model": crate::ai_render::normalize_model(&set.gemini_image_model),
+        "models": crate::ai_render::MODELS,
+    })
 }
 
 /// Số liệu của thiết kế kèm tình trạng báo giá đi cùng.
@@ -474,4 +485,149 @@ pub async fn labels_page(State(app): S, Path(id): Path<i64>, Query(only): Query<
 pub async fn materials_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
     let (q, p) = design_plan(&app, id).await?;
     Ok(download(&format!("Vat-tu-thiet-ke-{id}.xlsx"), XLSX, crate::xlsx::production(&q, &p)?))
+}
+
+// ------------------------------------------------------------- Render AI (Nano Banana)
+
+fn render_item_json(design_id: i64, it: &crate::ai_render::RenderItem) -> Value {
+    let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
+    if let Value::Object(m) = &mut v {
+        m.insert("url".into(), json!(format!("/thiet-ke/{design_id}/render/{}", it.id)));
+    }
+    v
+}
+
+pub async fn render_list(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
+    let (d, lib, set) = {
+        let s = app.store();
+        (load(&s, id)?.0, s.library()?, s.settings()?)
+    };
+    let summary = crate::ai_render::scene_summary(&d, &lib);
+    let items: Vec<Value> = crate::ai_render::list_renders(&app.dir, id)?
+        .iter()
+        .map(|it| render_item_json(id, it))
+        .collect();
+    let mut meta = ai_meta(&set);
+    if let Value::Object(m) = &mut meta {
+        m.insert("sceneSummary".into(), json!(summary));
+        m.insert("items".into(), Value::Array(items));
+    }
+    Ok(Json(meta))
+}
+
+#[derive(Deserialize)]
+pub struct RenderReq {
+    #[serde(default)]
+    image: String,
+    #[serde(default)]
+    source_render_id: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    size: String,
+    #[serde(default)]
+    aspect: String,
+    #[serde(default)]
+    lighting: String,
+    #[serde(default)]
+    style: String,
+    #[serde(default)]
+    prompt: String,
+}
+
+pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<RenderReq>) -> Res<Json<Value>> {
+    let (d, lib, set) = {
+        let s = app.store();
+        (load(&s, id)?.0, s.library()?, s.settings()?)
+    };
+    let (api_key, _) = crate::ai_render::resolve_key(&set);
+    if api_key.is_empty() {
+        return Err(Err::User("Chưa cấu hình Gemini API Key. Hãy mở Cài đặt → Render AI để dán API Key trước.".into()));
+    }
+
+    let model = if req.model.trim().is_empty() {
+        crate::ai_render::normalize_model(&set.gemini_image_model).to_string()
+    } else {
+        crate::ai_render::normalize_model(&req.model).to_string()
+    };
+    let size = crate::ai_render::normalize_size(&req.size, &model).to_string();
+    let aspect = crate::ai_render::normalize_aspect(&req.aspect).unwrap_or("auto").to_string();
+    let lighting = match req.lighting.trim() {
+        "warm_evening" | "studio" | "golden_hour" => req.lighting.trim().to_string(),
+        _ => "daylight".to_string(),
+    };
+    let style = match req.style.trim() {
+        "strict" | "magazine" => req.style.trim().to_string(),
+        _ => "photoreal".to_string(),
+    };
+    let user_prompt: String = req.prompt.trim().chars().take(1500).collect();
+
+    let (image_mime, image_b64, refined_from) = if !req.source_render_id.trim().is_empty() {
+        let rid = req.source_render_id.trim().to_string();
+        let Some((bytes, mime)) = crate::ai_render::load_render(&app.dir, id, &rid)? else {
+            return Err(Err::User("Không tìm thấy ảnh render gốc để chỉnh sửa tiếp.".into()));
+        };
+        (mime, crate::ai_render::b64_encode(&bytes), rid)
+    } else {
+        let (mime, b64) = crate::ai_render::parse_data_image(&req.image)?;
+        (mime, b64, String::new())
+    };
+
+    let full_prompt = crate::ai_render::build_prompt(&d, &lib, &lighting, &style, &user_prompt, !refined_from.is_empty());
+    let gen_req = crate::ai_render::GenerateReq {
+        model: model.clone(),
+        prompt: full_prompt,
+        image_mime,
+        image_b64,
+        aspect_ratio: if aspect == "auto" { String::new() } else { aspect.clone() },
+        image_size: size.clone(),
+    };
+
+    let out = tokio::task::spawn_blocking(move || crate::ai_render::generate(&api_key, &gen_req))
+        .await
+        .map_err(|e| Err::Internal(e.into()))?
+        .map_err(Err::User)?;
+
+    let item = crate::ai_render::save_render(
+        &app.dir,
+        id,
+        &out.bytes,
+        &out.mime,
+        crate::ai_render::SaveMeta {
+            model,
+            size,
+            aspect,
+            lighting,
+            style,
+            prompt: user_prompt,
+            note: out.text.clone(),
+            refined_from,
+        },
+    )?;
+
+    let url = format!("/thiet-ke/{id}/render/{}", item.id);
+    Ok(Json(json!({
+        "item": render_item_json(id, &item),
+        "imageUrl": url,
+        "text": out.text,
+    })))
+}
+
+pub async fn render_image(State(app): S, Path((id, rid)): Path<(i64, String)>) -> Res {
+    let _ = load(&app.store(), id)?;
+    let Some((bytes, mime)) = crate::ai_render::load_render(&app.dir, id, &rid)? else {
+        return Err(Err::NotFound);
+    };
+    let mime_hdr = match mime.as_str() {
+        "image/jpeg" => "image/jpeg",
+        "image/webp" => "image/webp",
+        _ => "image/png",
+    };
+    Ok(([(header::CONTENT_TYPE, mime_hdr)], bytes).into_response())
+}
+
+pub async fn render_delete(State(app): S, Path((id, rid)): Path<(i64, String)>) -> Res<Json<Value>> {
+    let _ = load(&app.store(), id)?;
+    crate::ai_render::delete_render(&app.dir, id, &rid)?;
+    Ok(Json(json!({ "ok": true })))
 }

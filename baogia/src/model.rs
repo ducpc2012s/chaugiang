@@ -1210,9 +1210,18 @@ pub struct Settings {
     /// Tự hỏi GitHub xem có bản phát hành mới không.
     #[serde(default = "yes")]
     pub auto_update: bool,
+    /// Gemini API Key (BYOK) lưu cục bộ để render ảnh phối cảnh Nano Banana.
+    #[serde(default)]
+    pub gemini_api_key: String,
+    /// Model Nano Banana mặc định khi render ảnh 3D.
+    #[serde(default = "default_gemini_model")]
+    pub gemini_image_model: String,
 }
 fn yes() -> bool {
     true
+}
+fn default_gemini_model() -> String {
+    "gemini-nano-banana-3".into()
 }
 
 impl Settings {
