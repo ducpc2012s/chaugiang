@@ -615,6 +615,10 @@ struct AiSettingsForm {
     #[serde(default)]
     api_key: String,
     #[serde(default)]
+    resolution: String,
+    #[serde(default)]
+    output_format: String,
+    #[serde(default)]
     model: String,
 }
 
@@ -625,14 +629,17 @@ async fn settings_ai(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, 
     let lib = store.library()?;
     match f.act.as_str() {
         "clear" => {
-            s.gemini_api_key.clear();
+            s.ai33_api_key.clear();
         }
         _ => {
-            if !f.model.trim().is_empty() {
-                s.gemini_image_model = crate::ai_render::normalize_model(&f.model).to_string();
+            if !f.resolution.trim().is_empty() {
+                s.ai33_resolution = crate::ai_render::normalize_size(&f.resolution, crate::ai_render::DEFAULT_MODEL).to_string();
+            }
+            if !f.output_format.trim().is_empty() {
+                s.ai33_output_format = crate::ai_render::normalize_output_format(&f.output_format).to_string();
             }
             if !f.api_key.trim().is_empty() {
-                s.gemini_api_key = crate::ai_render::validate_api_key(&f.api_key)?;
+                s.ai33_api_key = crate::ai_render::validate_api_key(&f.api_key)?;
             }
         }
     }
@@ -646,11 +653,7 @@ async fn settings_ai_test(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAd
     let (key, model) = {
         let store = app.store();
         let s = store.settings()?;
-        let model = if f.model.trim().is_empty() {
-            crate::ai_render::normalize_model(&s.gemini_image_model).to_string()
-        } else {
-            crate::ai_render::normalize_model(&f.model).to_string()
-        };
+        let model = crate::ai_render::normalize_model(&f.model).to_string();
         let key = if !f.api_key.trim().is_empty() {
             f.api_key.trim().to_string()
         } else {
@@ -659,18 +662,32 @@ async fn settings_ai_test(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAd
         (key, model)
     };
     if key.is_empty() {
-        return Err(Err::User("Chưa có Gemini API Key. Hãy dán khóa vào ô phía trên trước khi kiểm tra.".into()));
+        return Err(Err::User("Chưa có API Key OpenSpeaker / AI33. Hãy dán khóa vào ô phía trên trước khi kiểm tra.".into()));
     }
     let res = tokio::task::spawn_blocking(move || crate::ai_render::test_key(&key, &model))
         .await
         .map_err(|e| Err::Internal(e.into()))?
         .map_err(Err::User)?;
+    let credit_txt = res.credits.map(|c| format!(" · Số dư hiện có: {} credits", fmt_int(c))).unwrap_or_default();
     Ok(axum::Json(serde_json::json!({
         "ok": res.ok,
         "model": res.model,
         "display_name": res.display_name,
-        "message": format!("Kết nối thành công tới {} ({}). Sẵn sàng Render AI!", res.display_name, res.model),
+        "credits": res.credits,
+        "message": format!("Kết nối thành công tới {}{}. Sẵn sàng Render AI!", res.display_name, credit_txt),
     })))
+}
+
+fn fmt_int(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 async fn backup(State(app): S) -> Res {

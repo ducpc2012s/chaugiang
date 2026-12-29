@@ -79,11 +79,12 @@ pub fn settings(s: &Settings, lib: &Library, tab: &str, dir: &str, local: bool, 
             }
             "ai" => {
                 @let (eff_key, key_src) = crate::ai_render::resolve_key(s);
-                @let active_model = crate::ai_render::normalize_model(&s.gemini_image_model);
+                @let active_res = crate::ai_render::normalize_size(&s.ai33_resolution, crate::ai_render::DEFAULT_MODEL);
+                @let active_fmt = crate::ai_render::normalize_output_format(&s.ai33_output_format);
                 section.card {
-                    h2 { (icons::sparkles()) "Render phối cảnh AI · Nano Banana (Gemini API)" }
+                    h2 { (icons::sparkles()) "Render phối cảnh AI · Imagen v3 (OpenSpeaker / AI33)" }
                     p.mute.nho {
-                        "Kết nối trực tiếp Gemini API bằng API Key riêng của bạn để biến góc nhìn 3D thành ảnh phối cảnh nội thất siêu thực (vật liệu, ánh sáng, đổ bóng tự nhiên) ngay trong trang Thiết kế 3D."
+                        "Kết nối trực tiếp OpenSpeaker / AI33 (" code { "https://api.ai33.pro/v3/image" } ") bằng API Key riêng (header " code { "xi-api-key" } ") để biến góc nhìn 3D thành ảnh phối cảnh nội thất siêu thực ngay trong trang Thiết kế 3D."
                     }
                     div.ai-status-row {
                         @match key_src {
@@ -92,10 +93,10 @@ pub fn settings(s: &Settings, lib: &Library, tab: &str, dir: &str, local: bool, 
                                 span.mute.nho { "Lưu cục bộ trong dữ liệu phần mềm trên máy này." }
                             }
                             crate::ai_render::KeySource::Env => {
-                                span.ai-badge.ok { (icons::check_circle()) "Đang dùng biến môi trường GEMINI_API_KEY · " code { (crate::ai_render::mask_key(&eff_key)) } }
+                                span.ai-badge.ok { (icons::check_circle()) "Đang dùng biến môi trường AI33_API_KEY · " code { (crate::ai_render::mask_key(&eff_key)) } }
                             }
                             crate::ai_render::KeySource::None => {
-                                span.ai-badge.off { (icons::key()) "Chưa cấu hình Gemini API Key" }
+                                span.ai-badge.off { (icons::key()) "Chưa cấu hình API Key OpenSpeaker / AI33" }
                                 span.mute.nho { "Phần mềm vẫn vẽ 3D và báo giá offline bình thường; chỉ cần khóa khi bấm Render AI." }
                             }
                         }
@@ -104,53 +105,64 @@ pub fn settings(s: &Settings, lib: &Library, tab: &str, dir: &str, local: bool, 
                         form.ai-form data-ai="1" {
                             label.f {
                                 span {
-                                    @if !s.gemini_api_key.trim().is_empty() { "Thay đổi Gemini API Key (để trống nếu chỉ đổi model)" }
-                                    @else { "Gemini API Key" }
+                                    @if !s.ai33_api_key.trim().is_empty() { "Thay đổi API Key OpenSpeaker / AI33 (để trống nếu chỉ đổi cấu hình mặc định)" }
+                                    @else { "API Key OpenSpeaker / AI33 (xi-api-key)" }
                                 }
                                 input type="password" name="api_key" autocomplete="off" spellcheck="false"
-                                    placeholder=(if !s.gemini_api_key.trim().is_empty() { "Dán khóa mới để thay thế khóa hiện tại (AIza…)" } else { "Dán Gemini API Key lấy từ Google AI Studio (AIza…)" });
+                                    placeholder=(if !s.ai33_api_key.trim().is_empty() { "Dán khóa mới để thay thế khóa hiện tại…" } else { "Dán API Key lấy từ tài khoản OpenSpeaker / AI33…" });
                             }
-                            label.f {
-                                span { "Model Nano Banana mặc định" }
-                                select name="model" {
-                                    @for m in crate::ai_render::MODELS {
-                                        option value=(m.id) selected[m.id == active_model] { (m.label) " (" (m.id) ")" }
+                            div.ai-form-row {
+                                label.f {
+                                    span { "Độ phân giải mặc định" }
+                                    select name="resolution" {
+                                        option value="1K" selected[active_res == "1K"] { "1K — Nhanh & tiết kiệm (750 cr/ảnh)" }
+                                        option value="2K" selected[active_res == "2K"] { "2K — Sắc nét khuyên dùng (1.400 cr/ảnh)" }
+                                        option value="4K" selected[active_res == "4K"] { "4K — Siêu nét in ấn (3.000 cr/ảnh)" }
+                                    }
+                                }
+                                label.f {
+                                    span { "Định dạng ảnh mặc định" }
+                                    select name="output_format" {
+                                        option value="webp" selected[active_fmt == "webp"] { "WebP — Nhẹ, chỉnh tiếp 4K mượt (Khuyên dùng)" }
+                                        option value="png" selected[active_fmt == "png"] { "PNG — Không nén" }
                                     }
                                 }
                             }
                             div.actions {
                                 button.primary type="submit" name="act" value="save" { (icons::check()) "Lưu cài đặt AI" }
-                                button type="button" data-ai-test="1" { (icons::sync()) "Kiểm tra kết nối" }
-                                @if !s.gemini_api_key.trim().is_empty() {
+                                button type="button" data-ai-test="1" { (icons::sync()) "Kiểm tra kết nối & số dư" }
+                                @if !s.ai33_api_key.trim().is_empty() {
                                     button.danger type="submit" name="act" value="clear" { (icons::trash()) "Xoá API Key" }
                                 }
                             }
                             div #ai-test-msg role="status" aria-live="polite" {}
                         }
                     } @else {
-                        div.note { (icons::lock()) span { "Vì bảo mật, chỉ có thể nhập, kiểm tra hoặc xoá Gemini API Key trực tiếp trên máy chủ đang chạy phần mềm." } }
+                        div.note { (icons::lock()) span { "Vì bảo mật, chỉ có thể nhập, kiểm tra hoặc xoá API Key trực tiếp trên máy chủ đang chạy phần mềm." } }
                     }
                 }
                 section.card {
-                    h2 { (icons::info()) "So sánh model & cách lấy Gemini API Key" }
+                    h2 { (icons::info()) "Thông số Imagen v3 & định mức credits (api.ai33.pro)" }
                     div.ai-models {
-                        @for m in crate::ai_render::MODELS {
-                            div.ai-model-card {
-                                div.ai-model-head {
-                                    b { (m.label) }
-                                    code { (m.id) }
-                                }
-                                p.mute.nho { (m.note) }
-                            }
+                        div.ai-model-card {
+                            div.ai-model-head { b { "1K · Xem nhanh phương án" } code { "750 credits / ảnh" } }
+                            p.mute.nho { "550 credits nền + 200 credits ảnh tham chiếu 3D (@img1). Phù hợp kiểm tra nhanh ánh sáng & góc máy." }
+                        }
+                        div.ai-model-card {
+                            div.ai-model-head { b { "2K · Khuyên dùng gửi khách" } code { "1.400 credits / ảnh" } }
+                            p.mute.nho { "1.200 credits nền + 200 credits ảnh tham chiếu 3D (@img1). Sắc nét vân gỗ, mặt đá và ánh sáng đèn LED." }
+                        }
+                        div.ai-model-card {
+                            div.ai-model-head { b { "4K · In ấn & trình chiếu lớn" } code { "3.000 credits / ảnh" } }
+                            p.mute.nho { "2.800 credits nền + 200 credits ảnh tham chiếu 3D (@img1). Nên dùng định dạng WebP để dễ chỉnh sửa tiếp (< 5 MB)." }
                         }
                     }
                     ol.ai-steps {
-                        li { "Mở " a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" { "Google AI Studio (aistudio.google.com/apikey)" } " và đăng nhập tài khoản Google của bạn." }
-                        li { "Bấm " b { "Create API Key" } " để tạo khóa mới (gắn dự án có bật thanh toán nếu dùng Nano Banana 3 / độ phân giải 2K–4K)." }
-                        li { "Dán khóa vào ô phía trên, bấm " b { "Lưu cài đặt AI" } " rồi bấm " b { "Kiểm tra kết nối" } " (kiểm tra hoàn toàn miễn phí, không tốn quota tạo ảnh)." }
-                        li { "Vào bất kỳ bản vẽ Thiết kế 3D nào, xoay đúng góc đẹp và bấm nút " b { "Render AI" } " trên khung 3D." }
+                        li { "Lấy API Key từ bảng điều khiển OpenSpeaker / AI33 (endpoint " code { "https://api.ai33.pro" } ", xác thực qua header " code { "xi-api-key" } ")." }
+                        li { "Dán khóa vào ô phía trên, bấm " b { "Lưu cài đặt AI" } " rồi bấm " b { "Kiểm tra kết nối & số dư" } " (gọi " code { "GET /v1/credits" } ", hoàn toàn miễn phí)." }
+                        li { "Vào bất kỳ bản vẽ Thiết kế 3D nào, bấm " b { "Render AI" } ", chọn góc chụp tự động hoặc tự đặt camera / mặt cắt 3D rồi bấm tạo ảnh." }
                     }
-                    p.mute.nho { (icons::lock()) " Khóa API chỉ được lưu trên máy tính của bạn và gửi trực tiếp qua HTTPS tới Google Gemini API khi bạn bấm tạo ảnh. Không bao giờ xuất hiện trong bản in, Excel hay báo giá gửi khách." }
+                    p.mute.nho { (icons::lock()) " Khóa API chỉ được lưu trên máy tính của bạn và gửi trực tiếp qua HTTPS tới api.ai33.pro khi bấm tạo ảnh. Không bao giờ xuất hiện trong bản in, Excel hay báo giá gửi khách." }
                 }
             }
             "he-thong" => {

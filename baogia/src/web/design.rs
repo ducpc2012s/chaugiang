@@ -325,7 +325,9 @@ fn ai_meta(set: &Settings) -> Value {
     json!({
         "configured": !key.is_empty(),
         "source": src.code(),
-        "model": crate::ai_render::normalize_model(&set.gemini_image_model),
+        "model": crate::ai_render::DEFAULT_MODEL,
+        "resolution": crate::ai_render::normalize_size(&set.ai33_resolution, crate::ai_render::DEFAULT_MODEL),
+        "output_format": crate::ai_render::normalize_output_format(&set.ai33_output_format),
         "models": crate::ai_render::MODELS,
     })
 }
@@ -487,7 +489,7 @@ pub async fn materials_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
     Ok(download(&format!("Vat-tu-thiet-ke-{id}.xlsx"), XLSX, crate::xlsx::production(&q, &p)?))
 }
 
-// ------------------------------------------------------------- Render AI (Nano Banana)
+// ------------------------------------------------------------- Render AI (OpenSpeaker / AI33 · Imagen v3)
 
 fn render_item_json(design_id: i64, it: &crate::ai_render::RenderItem) -> Value {
     let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
@@ -538,11 +540,24 @@ pub struct RenderReq {
     #[serde(default)]
     aspect: String,
     #[serde(default)]
+    count: u8,
+    #[serde(default)]
+    output_format: String,
+    #[serde(default)]
+    seed: Option<u32>,
+    #[serde(default)]
     lighting: String,
     #[serde(default)]
     style: String,
     #[serde(default)]
     prompt: String,
+}
+
+struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<RenderReq>) -> Res<Json<Value>> {
@@ -552,16 +567,22 @@ pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<Rend
     };
     let (api_key, _) = crate::ai_render::resolve_key(&set);
     if api_key.is_empty() {
-        return Err(Err::User("Chưa cấu hình Gemini API Key. Hãy mở Cài đặt → Render AI để dán API Key trước.".into()));
+        return Err(Err::User("Chưa cấu hình API Key OpenSpeaker / AI33. Hãy mở Cài đặt → Render AI để dán khóa trước.".into()));
     }
 
-    let model = if req.model.trim().is_empty() {
-        crate::ai_render::normalize_model(&set.gemini_image_model).to_string()
+    let model = crate::ai_render::normalize_model(&req.model).to_string();
+    let size = if req.size.trim().is_empty() {
+        crate::ai_render::normalize_size(&set.ai33_resolution, &model).to_string()
     } else {
-        crate::ai_render::normalize_model(&req.model).to_string()
+        crate::ai_render::normalize_size(&req.size, &model).to_string()
     };
-    let size = crate::ai_render::normalize_size(&req.size, &model).to_string();
     let aspect = crate::ai_render::normalize_aspect(&req.aspect).unwrap_or("auto").to_string();
+    let count = crate::ai_render::normalize_count(if req.count == 0 { 1 } else { req.count });
+    let output_format = if req.output_format.trim().is_empty() {
+        crate::ai_render::normalize_output_format(&set.ai33_output_format).to_string()
+    } else {
+        crate::ai_render::normalize_output_format(&req.output_format).to_string()
+    };
     let lighting = match req.lighting.trim() {
         "warm_evening" | "studio" | "golden_hour" => req.lighting.trim().to_string(),
         _ => "daylight".to_string(),
@@ -570,17 +591,20 @@ pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<Rend
         "strict" | "magazine" => req.style.trim().to_string(),
         _ => "photoreal".to_string(),
     };
-    let user_prompt: String = req.prompt.trim().chars().take(1500).collect();
+    let user_prompt: String = req.prompt.trim().chars().take(1200).collect();
 
-    let (image_mime, image_b64, refined_from) = if !req.source_render_id.trim().is_empty() {
+    let (image_mime, image_bytes, refined_from) = if !req.source_render_id.trim().is_empty() {
         let rid = req.source_render_id.trim().to_string();
         let Some((bytes, mime)) = crate::ai_render::load_render(&app.dir, id, &rid)? else {
             return Err(Err::User("Không tìm thấy ảnh render gốc để chỉnh sửa tiếp.".into()));
         };
-        (mime, crate::ai_render::b64_encode(&bytes), rid)
+        if bytes.len() > crate::ai_render::MAX_ASSET_BYTES {
+            return Err(Err::User("Ảnh render gốc vượt quá giới hạn 5 MB của Imagen v3 nên không thể chỉnh tiếp. Hãy chọn định dạng WebP khi tạo ảnh 4K.".into()));
+        }
+        (mime, bytes, rid)
     } else {
-        let (mime, b64) = crate::ai_render::parse_data_image(&req.image)?;
-        (mime, b64, String::new())
+        let (mime, bytes) = crate::ai_render::parse_data_image_bytes(&req.image)?;
+        (mime, bytes, String::new())
     };
 
     let full_prompt = crate::ai_render::build_prompt_with_camera(
@@ -597,38 +621,66 @@ pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<Rend
         model: model.clone(),
         prompt: full_prompt,
         image_mime,
-        image_b64,
-        aspect_ratio: if aspect == "auto" { String::new() } else { aspect.clone() },
+        image_bytes,
+        aspect_ratio: aspect.clone(),
         image_size: size.clone(),
+        generations_count: count,
+        output_format,
+        seed: req.seed,
     };
 
-    let out = tokio::task::spawn_blocking(move || crate::ai_render::generate(&api_key, &gen_req))
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _guard = CancelOnDrop(cancel.clone());
+    let cancel_bg = cancel.clone();
+    let out = tokio::task::spawn_blocking(move || crate::ai_render::generate(&api_key, &gen_req, &cancel_bg))
         .await
         .map_err(|e| Err::Internal(e.into()))?
         .map_err(Err::User)?;
 
-    let item = crate::ai_render::save_render(
-        &app.dir,
-        id,
-        &out.bytes,
-        &out.mime,
-        crate::ai_render::SaveMeta {
-            model,
-            size,
-            aspect,
-            lighting,
-            style,
-            prompt: user_prompt,
-            note: out.text.clone(),
-            refined_from,
-        },
-    )?;
+    let mut saved_items: Vec<Value> = Vec::with_capacity(out.images.len());
+    let mut first_id = String::new();
+    for (idx, img) in out.images.iter().enumerate() {
+        let mut note_bits: Vec<String> = Vec::new();
+        if let (Some(w), Some(h)) = (img.width, img.height) {
+            note_bits.push(format!("{w}×{h}"));
+        }
+        if let Some(seed) = img.seed {
+            note_bits.push(format!("seed {seed}"));
+        }
+        if out.images.len() > 1 {
+            note_bits.push(format!("Phương án {}/{}", idx + 1, out.images.len()));
+        }
+        let item = crate::ai_render::save_render(
+            &app.dir,
+            id,
+            &img.bytes,
+            &img.mime,
+            crate::ai_render::SaveMeta {
+                model: model.clone(),
+                size: size.clone(),
+                aspect: aspect.clone(),
+                lighting: lighting.clone(),
+                style: style.clone(),
+                prompt: user_prompt.clone(),
+                note: note_bits.join(" · "),
+                refined_from: refined_from.clone(),
+            },
+        )?;
+        if first_id.is_empty() {
+            first_id = item.id.clone();
+        }
+        saved_items.push(render_item_json(id, &item));
+    }
 
-    let url = format!("/thiet-ke/{id}/render/{}", item.id);
+    let first_item = saved_items.first().cloned().unwrap_or(Value::Null);
+    let url = format!("/thiet-ke/{id}/render/{first_id}");
     Ok(Json(json!({
-        "item": render_item_json(id, &item),
+        "item": first_item,
+        "items": saved_items,
         "imageUrl": url,
-        "text": out.text,
+        "task_id": out.task_id,
+        "credits_used": out.credits_used,
+        "remain_credits": out.remain_credits,
     })))
 }
 

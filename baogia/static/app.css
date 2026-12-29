@@ -451,7 +451,8 @@ table.xl.edit.mau th.rn, table.xl.edit.mau td.rn { width: 28px; min-width: 28px;
 .ai-badge code { font-size: .78rem; background: #fff9; padding: .04rem .32rem; border-radius: 4px; }
 .ai-badge.ok { background: var(--von-tint); border-color: #a9d5c0; color: var(--von); }
 .ai-badge.off { background: var(--warn-tint); border-color: #e5cd89; color: #7a5200; }
-.ai-form { display: grid; gap: .75rem; max-width: 560px; }
+.ai-form { display: grid; gap: .75rem; max-width: 640px; }
+.ai-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .75rem; }
 .ai-test-msg { font-size: .84rem; line-height: 1.45; }
 .ai-test-msg:empty { display: none; }
 .ai-test-msg.pending { color: var(--ink2); }

@@ -586,6 +586,9 @@ pub fn settings() -> Settings {
         password_hash: String::new(),
         auto_update: true,
         gemini_api_key: String::new(),
-        gemini_image_model: "gemini-nano-banana-3".into(),
+        gemini_image_model: String::new(),
+        ai33_api_key: String::new(),
+        ai33_resolution: "2K".into(),
+        ai33_output_format: "webp".into(),
     }
 }

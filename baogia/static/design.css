@@ -296,6 +296,7 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 .rai-status { font-size: .74rem; font-weight: 600; padding: .16rem .55rem; border-radius: 99px; white-space: nowrap; }
 .rai-status.ok { background: var(--von-tint); color: var(--von); border: 1px solid #a9d5c0; }
 .rai-status.off { background: var(--warn-tint); color: #7a5200; border: 1px solid #e5cd89; }
+.rai-credit-pill { font-size: .74rem; font-weight: 650; padding: .16rem .55rem; border-radius: 99px; background: var(--oak-tint); color: var(--oak-deep); border: 1px solid #dec4a7; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rai-head-acts { display: flex; align-items: center; gap: .45rem; }
 .rai-cfg-link { min-height: 32px; padding: .2rem .65rem; font-size: .82rem; }
 .rai-close { min-width: 34px; min-height: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--ink2); }
@@ -303,11 +304,13 @@ dialog.rai-dlg svg { width: 17px; height: 17px; fill: none; stroke: currentColor
 
 .rai-body { display: grid; grid-template-columns: minmax(0, 1fr) 354px; min-height: 0; overflow: hidden; }
 .rai-stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: .52rem; padding: .68rem .82rem; background: #f3f0ea; min-height: 0; overflow: hidden; }
-.rai-stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .42rem; }
-.rai-stage-left { display: flex; flex-wrap: wrap; align-items: center; gap: .42rem; }
-.rai-room-sel { min-height: 32px; padding: .18rem .55rem; font-size: .82rem; font-weight: 600; max-width: 215px; background: var(--paper); border: 1px solid var(--line2); border-radius: 8px; }
-.rai-stage-acts { display: flex; flex-wrap: wrap; align-items: center; gap: .36rem; }
-.rai-stage-acts button { min-height: 32px; padding: .2rem .62rem; font-size: .82rem; }
+.rai-stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .36rem; }
+.rai-stage-left { display: flex; flex-wrap: nowrap; align-items: center; gap: .36rem; min-width: 0; }
+.rai-room-sel { min-height: 30px; padding: .14rem .45rem; font-size: .8rem; font-weight: 600; max-width: 172px; background: var(--paper); border: 1px solid var(--line2); border-radius: 8px; }
+.rai-mode button { min-height: 24px !important; padding: .14rem .46rem !important; font-size: .77rem !important; }
+.rai-stage-acts { display: flex; flex-wrap: nowrap; align-items: center; gap: .3rem; }
+.rai-stage-acts button { min-height: 30px; padding: .16rem .5rem; font-size: .79rem; gap: .28rem; }
+.rai-stage-acts svg { width: 15px; height: 15px; }
 .rai-stage-acts button.on { background: var(--oak-tint); border-color: var(--oak); color: var(--oak-deep); font-weight: 600; }
 .rai-pill-src { font-size: .8rem; font-weight: 600; color: var(--ink2); background: var(--paper); border: 1px solid var(--line); border-radius: 99px; padding: .2rem .65rem; }
 
@@ -405,6 +408,7 @@ canvas.rai-pad { display: block; width: 100%; height: 184px; touch-action: none;
 .rai-dlg .tk-seg button.on { background: var(--paper); color: var(--oak-deep); border-color: var(--oak); font-weight: 650; box-shadow: 0 1px 2px #00000014; }
 .rai-seg { display: flex; width: 100%; }
 .rai-seg button { flex: 1; min-width: 0; padding: .24rem .2rem; }
+.rai-row-2 { display: grid; grid-template-columns: 1.25fr 1fr; gap: .5rem; align-items: start; }
 .rai-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: .32rem; }
 .rai-chip { justify-content: center; padding: .32rem .4rem; font-size: .8rem; min-height: 32px; background: var(--surface); border-color: var(--line); color: var(--ink2); }
 .rai-chip.on { background: var(--oak-tint); border-color: var(--oak); color: var(--oak-deep); font-weight: 600; }

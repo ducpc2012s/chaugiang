@@ -1,4 +1,4 @@
-// Hộp thoại Render AI (Nano Banana · Gemini API) tích hợp Đạo diễn góc máy tự động
+// Hộp thoại Render AI (OpenSpeaker / AI33 · Imagen v3) tích hợp Đạo diễn góc máy tự động
 // & Bộ công cụ tuỳ chỉnh Vị trí đặt camera (2D Mini-Map), Góc máy (Ống kính/2 điểm tụ/Pitch) và Góc cắt (Mặt cắt 3D).
 // Dùng phần tử <dialog> chuẩn theo Modern Web Guidance, tuân thủ CSP tuyệt đối.
 
@@ -42,6 +42,20 @@ const HEIGHT_CHIPS = [
 ];
 
 const SIZES = ['1K', '2K', '4K'];
+const COUNTS = [1, 2, 3, 4];
+const FORMATS = [
+  ['webp', 'WebP'],
+  ['png', 'PNG'],
+];
+const BASE_CREDITS = { '1K': 550, '2K': 1200, '4K': 2800 };
+
+function estimateCredits(size, count) {
+  return ((BASE_CREDITS[size] || 1200) + 200) * Math.max(1, Math.min(4, Number(count) || 1));
+}
+
+function fmtCredits(n) {
+  return Number(n || 0).toLocaleString('vi-VN');
+}
 
 const QUICK_PROMPTS = [
   'Thêm rèm voan trắng mềm mại ở cửa sổ',
@@ -88,6 +102,7 @@ export function createRenderAI({
   let items = [];
   let sceneSummary = '';
   let snapUrl = '';
+  let remainCredits = null;
   let active = null; // RenderItem đang xem
   let refineItem = null; // nếu khác null: chỉnh sửa tiếp từ ảnh render này
   let stageMode = 'source'; // 'source' | 'compare' | 'result'
@@ -113,11 +128,14 @@ export function createRenderAI({
   let padCanvas = null;
   let cameraPad = null;
 
-  // Cấu hình người dùng chọn trong phiên làm việc
+  // Cấu hình người dùng chọn trong phiên làm việc (Imagen v3)
+  let prefsLoaded = false;
   const cfg = {
-    model: 'gemini-nano-banana-3',
+    model: 'image-v3',
     size: '2K',
     aspect: 'auto',
+    count: 1,
+    output_format: 'webp',
     lighting: 'daylight',
     style: 'photoreal',
     prompt: '',
@@ -125,19 +143,23 @@ export function createRenderAI({
 
   function recallPrefs() {
     try {
-      const raw = localStorage.getItem('tk-rai-prefs');
+      const raw = localStorage.getItem('tk-rai-prefs-v3');
       if (!raw) return;
       const p = JSON.parse(raw);
+      prefsLoaded = true;
       if (p.size && SIZES.includes(p.size)) cfg.size = p.size;
       if (p.aspect && ASPECTS.some(a => a[0] === p.aspect)) cfg.aspect = p.aspect;
+      if (p.count && COUNTS.includes(Number(p.count))) cfg.count = Number(p.count);
+      if (p.output_format && FORMATS.some(f => f[0] === p.output_format)) cfg.output_format = p.output_format;
       if (p.lighting && LIGHTS.some(l => l[0] === p.lighting)) cfg.lighting = p.lighting;
       if (p.style && STYLES.some(s => s[0] === p.style)) cfg.style = p.style;
     } catch { /* bỏ qua */ }
   }
   function savePrefs() {
     try {
-      localStorage.setItem('tk-rai-prefs', JSON.stringify({
-        size: cfg.size, aspect: cfg.aspect, lighting: cfg.lighting, style: cfg.style,
+      localStorage.setItem('tk-rai-prefs-v3', JSON.stringify({
+        size: cfg.size, aspect: cfg.aspect, count: cfg.count, output_format: cfg.output_format,
+        lighting: cfg.lighting, style: cfg.style,
       }));
     } catch { /* bỏ qua */ }
   }
@@ -376,9 +398,11 @@ export function createRenderAI({
     meta = res;
     items = res.items || [];
     sceneSummary = res.sceneSummary || '';
-    const models = meta.models || [];
-    if (!models.some(m => m.id === cfg.model)) cfg.model = meta.model || 'gemini-nano-banana-3';
-    if (!currentModelInfo().supports_4k && cfg.size === '4K') cfg.size = '2K';
+    cfg.model = meta.model || 'image-v3';
+    if (!prefsLoaded) {
+      if (meta.resolution && SIZES.includes(meta.resolution)) cfg.size = meta.resolution;
+      if (meta.output_format && FORMATS.some(f => f[0] === meta.output_format)) cfg.output_format = meta.output_format;
+    }
     if (active && !items.some(it => it.id === active.id)) active = items[0] || null;
     if (refineItem && !items.some(it => it.id === refineItem.id)) refineItem = null;
   }
@@ -398,7 +422,11 @@ export function createRenderAI({
     const initMeta = getAiMeta();
     if (!meta && initMeta) {
       meta = { ...initMeta };
-      if (initMeta.model) cfg.model = initMeta.model;
+      cfg.model = initMeta.model || 'image-v3';
+      if (!prefsLoaded) {
+        if (initMeta.resolution && SIZES.includes(initMeta.resolution)) cfg.size = initMeta.resolution;
+        if (initMeta.output_format && FORMATS.some(f => f[0] === initMeta.output_format)) cfg.output_format = initMeta.output_format;
+      }
     }
     render();
     if (!d.open) d.showModal();
@@ -438,14 +466,14 @@ export function createRenderAI({
   async function runRender() {
     if (busy) return;
     if (!meta?.configured) {
-      errMsg = 'Chưa cấu hình Gemini API Key. Hãy mở Cài đặt → Render AI để dán khóa trước.';
+      errMsg = 'Chưa cấu hình API Key OpenSpeaker / AI33. Hãy mở Cài đặt → Render AI để dán khóa trước.';
       sideTab = 'render';
       render();
       return;
     }
     const eff = effectiveShot();
     if (!refineItem) {
-      // Luôn chụp lại bản nét đầy đủ trước khi gửi lên Nano Banana.
+      // Luôn chụp lại bản nét đầy đủ trước khi gửi lên Imagen v3 (@img1).
       takeSnapshot(false);
       if (!snapUrl) {
         errMsg = 'Chưa chụp được góc nhìn 3D. Hãy bật khung nhìn 3D rồi thử lại.';
@@ -472,6 +500,8 @@ export function createRenderAI({
         model: cfg.model,
         size: cfg.size,
         aspect: cfg.aspect,
+        count: cfg.count,
+        output_format: cfg.output_format,
         lighting: cfg.lighting,
         style: cfg.style,
         prompt: cfg.prompt,
@@ -483,18 +513,26 @@ export function createRenderAI({
         signal: abortCtrl.signal,
       });
       const data = await r.json();
-      if (data.item) {
-        items = [data.item, ...items.filter(x => x.id !== data.item.id)];
-        active = data.item;
+      if (data.remain_credits !== undefined && data.remain_credits !== null) {
+        remainCredits = Number(data.remain_credits);
+      }
+      const added = Array.isArray(data.items) && data.items.length ? data.items : (data.item ? [data.item] : []);
+      if (added.length) {
+        const addedIds = new Set(added.map(x => x.id));
+        items = [...added, ...items.filter(x => !addedIds.has(x.id))];
+        active = added[0];
         stageMode = refineItem ? 'result' : 'compare';
         dockTab = 'gallery';
         splitPct = 52;
         refineItem = null;
-        toast('Render phối cảnh AI thành công!', true);
+        const creditNote = remainCredits !== null ? ` (còn ${fmtCredits(remainCredits)} credits)` : '';
+        toast(added.length > 1
+          ? `Render thành công ${added.length} phương án Imagen v3!${creditNote}`
+          : `Render phối cảnh Imagen v3 thành công!${creditNote}`, true);
       }
     } catch (e) {
       if (e?.name === 'AbortError') {
-        errMsg = 'Đã huỷ chờ phản hồi từ Gemini API.';
+        errMsg = 'Đã huỷ chờ kết quả từ api.ai33.pro.';
       } else {
         errMsg = e?.message || 'Không tạo được ảnh render. Hãy thử lại.';
       }
@@ -794,8 +832,8 @@ export function createRenderAI({
       canvas,
       busy && h('div.rai-busy', { role: 'status', 'aria-live': 'polite' },
         h('div.rai-spinner', { 'aria-hidden': 'true' }),
-        h('b', {}, refineItem ? 'Nano Banana đang chỉnh sửa ảnh…' : 'Nano Banana đang render phối cảnh…'),
-        h('small', {}, 'Thời gian chạy: ', h('span.rai-elapsed', {}, '0:00'), ' · Thường mất 10–35 giây'),
+        h('b', {}, refineItem ? 'Imagen v3 đang chỉnh sửa ảnh…' : 'Imagen v3 đang render phối cảnh…'),
+        h('small', {}, 'Thời gian chạy: ', h('span.rai-elapsed', {}, '0:00'), ' · Tác vụ bất đồng bộ tại api.ai33.pro'),
         h('button', { type: 'button', onclick: cancelRun }, 'Huỷ chờ')
       )
     );
@@ -1058,13 +1096,11 @@ export function createRenderAI({
   }
 
   function buildRenderPane() {
-    const models = meta?.models || getAiMeta()?.models || [];
-    const curModel = currentModelInfo();
     const configured = !!meta?.configured;
 
     const missingKeyCard = !configured && h('div.rai-setup', {},
-      h('b', {}, 'Chưa cấu hình Gemini API Key'),
-      h('p', {}, 'Dán API Key từ Google AI Studio trong phần Cài đặt để bật tính năng Render phối cảnh Nano Banana.'),
+      h('b', {}, 'Chưa cấu hình API Key OpenSpeaker / AI33'),
+      h('p', {}, 'Dán API Key (xi-api-key) trong phần Cài đặt để bật tính năng Render phối cảnh Imagen v3 tại api.ai33.pro.'),
       h('a.btn.primary', {
         href: '/cai-dat?muc=ai',
         onclick: async e => {
@@ -1081,31 +1117,36 @@ export function createRenderAI({
       h('button', { type: 'button', onclick: () => { refineItem = null; render(); } }, 'Về 3D gốc')
     );
 
-    const modelBlock = h('div.rai-field', {},
-      h('label', { htmlFor: 'rai-model' }, 'Model Nano Banana'),
-      h('select', {
-        id: 'rai-model', disabled: busy,
-        onchange: e => {
-          cfg.model = e.target.value;
-          if (!currentModelInfo().supports_4k && cfg.size === '4K') cfg.size = '2K';
-          savePrefs();
-          render();
-        },
-      }, models.map(m => h('option', { value: m.id, selected: m.id === cfg.model }, m.label))),
-      curModel.note && h('small.mute', {}, curModel.note)
-    );
-
     const sizeBlock = h('div.rai-field', {},
-      h('span.rai-lbl', {}, 'Độ phân giải ảnh'),
-      h('div.tk-seg.rai-seg', { role: 'group', 'aria-label': 'Độ phân giải' }, SIZES.map(sz => {
-        const disabled = busy || (sz === '4K' && !curModel.supports_4k);
-        return h('button' + (cfg.size === sz ? '.on' : ''), {
-          type: 'button', disabled,
-          title: sz === '4K' && !curModel.supports_4k ? 'Model Lite chỉ hỗ trợ tối đa 2K' : `Xuất ảnh ${sz}`,
+      h('span.rai-lbl', {}, `Độ phân giải Imagen v3 · ${fmtCredits(estimateCredits(cfg.size, 1))} cr/ảnh`),
+      h('div.tk-seg.rai-seg', { role: 'group', 'aria-label': 'Độ phân giải' }, SIZES.map(sz =>
+        h('button' + (cfg.size === sz ? '.on' : ''), {
+          type: 'button', disabled: busy,
+          title: `Xuất ảnh ${sz} (${fmtCredits(estimateCredits(sz, 1))} credits/ảnh đã gồm ảnh tham chiếu 3D)`,
           'aria-pressed': String(cfg.size === sz),
           onclick: () => { cfg.size = sz; savePrefs(); render(); },
-        }, sz);
-      }))
+        }, sz)))
+    );
+
+    const countAndFmtBlock = h('div.rai-row-2', {},
+      h('div.rai-field', {},
+        h('span.rai-lbl', {}, 'Số phương án'),
+        h('div.tk-seg.rai-seg', { role: 'group', 'aria-label': 'Số lượng ảnh tạo' }, COUNTS.map(n =>
+          h('button' + (cfg.count === n ? '.on' : ''), {
+            type: 'button', disabled: busy, 'aria-pressed': String(cfg.count === n),
+            title: `Tạo ${n} phương án cùng lúc (${fmtCredits(estimateCredits(cfg.size, n))} credits)`,
+            onclick: () => { cfg.count = n; savePrefs(); render(); },
+          }, String(n))))
+      ),
+      h('div.rai-field', {},
+        h('span.rai-lbl', {}, 'Định dạng'),
+        h('div.tk-seg.rai-seg', { role: 'group', 'aria-label': 'Định dạng ảnh xuất' }, FORMATS.map(([k, t]) =>
+          h('button' + (cfg.output_format === k ? '.on' : ''), {
+            type: 'button', disabled: busy, 'aria-pressed': String(cfg.output_format === k),
+            title: k === 'webp' ? 'WebP nhẹ, dễ chỉnh tiếp ảnh 4K dưới 5 MB' : 'PNG không nén',
+            onclick: () => { cfg.output_format = k; savePrefs(); render(); },
+          }, t)))
+      )
     );
 
     const aspectBlock = h('div.rai-field', {},
@@ -1168,11 +1209,12 @@ export function createRenderAI({
       h('pre', {}, sceneSummary)
     );
 
-    return [missingKeyCard, refineBanner, modelBlock, sizeBlock, aspectBlock, lightBlock, styleBlock, promptBlock, ctxDetails];
+    return [missingKeyCard, refineBanner, sizeBlock, countAndFmtBlock, aspectBlock, lightBlock, styleBlock, promptBlock, ctxDetails];
   }
 
   function buildSide() {
     const configured = !!meta?.configured;
+    const estCr = estimateCredits(cfg.size, cfg.count);
 
     const tabBar = h('div.rai-side-tabs', {},
       h('div.tk-seg.rai-seg', { role: 'tablist', 'aria-label': 'Chọn bảng điều khiển Camera hoặc Render AI' },
@@ -1192,12 +1234,18 @@ export function createRenderAI({
 
     const errBox = errMsg && h('div.rai-err', { role: 'alert' }, errMsg);
 
+    const ctaText = busy
+      ? 'Đang render…'
+      : refineItem
+        ? `Chỉnh sửa ảnh (~${fmtCredits(estCr)} cr)`
+        : `Tạo ảnh Render AI (~${fmtCredits(estCr)} cr)`;
+
     const footer = h('div.rai-foot', {},
       errBox,
       h('button.primary.rai-go', {
         type: 'button', disabled: busy || !configured,
         onclick: runRender,
-      }, icon('sparkle'), h('span', {}, busy ? 'Đang render…' : refineItem ? 'Chỉnh sửa ảnh Render' : 'Tạo ảnh Render AI'))
+      }, icon('sparkle'), h('span', {}, ctaText))
     );
 
     const bodyKids = sideTab === 'camera' && !refineItem ? buildCameraPane() : buildRenderPane();
@@ -1215,12 +1263,13 @@ export function createRenderAI({
     const head = h('header.rai-head', {},
       h('div.rai-title-wrap', {},
         icon('sparkle'),
-        h('h1', { id: 'rai-title' }, 'Render phối cảnh AI · Nano Banana'),
-        h('span.rai-status' + (configured ? '.ok' : '.off'), {}, configured ? 'Đã kết nối API' : 'Chưa có API Key')
+        h('h1', { id: 'rai-title' }, 'Render phối cảnh AI · Imagen v3'),
+        h('span.rai-status' + (configured ? '.ok' : '.off'), {}, configured ? 'Đã kết nối API' : 'Chưa có API Key'),
+        remainCredits !== null && h('span.rai-credit-pill', {}, `Còn ${fmtCredits(remainCredits)} cr`)
       ),
       h('div.rai-head-acts', {},
         h('a.btn.rai-cfg-link', {
-          href: '/cai-dat?muc=ai', title: 'Cài đặt Gemini API Key và model mặc định',
+          href: '/cai-dat?muc=ai', title: 'Cài đặt API Key OpenSpeaker / AI33 và cấu hình mặc định',
           onclick: async e => {
             e.preventDefault();
             try { await flushDesign(); } catch { /* bỏ qua */ }

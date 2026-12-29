@@ -192,8 +192,8 @@ document.addEventListener('submit', e => {
     e.preventDefault();
     const body = new URLSearchParams(new FormData(e.target, e.submitter));
     const act = body.get('act') || 'save';
-    const go = () => run(() => call('/cai-dat/ai', { method: 'POST', body }, null, act === 'clear' ? 'Đã xoá Gemini API Key khỏi máy này.' : 'Đã lưu cài đặt Render AI.'));
-    if (act === 'clear') hoi('Xoá Gemini API Key đã lưu trên máy này?', { ok: 'Xoá khóa' }).then(ok => { if (ok) go(); });
+    const go = () => run(() => call('/cai-dat/ai', { method: 'POST', body }, null, act === 'clear' ? 'Đã xoá API Key OpenSpeaker / AI33 khỏi máy này.' : 'Đã lưu cài đặt Render AI.'));
+    if (act === 'clear') hoi('Xoá API Key OpenSpeaker / AI33 đã lưu trên máy này?', { ok: 'Xoá khóa' }).then(ok => { if (ok) go(); });
     else go();
   }
 });
@@ -206,7 +206,7 @@ document.addEventListener('click', async e => {
   if (!form || !out) return;
   btn.disabled = true;
   out.className = 'ai-test-msg pending';
-  out.textContent = 'Đang kiểm tra kết nối tới Google Gemini API…';
+  out.textContent = 'Đang kiểm tra kết nối & số dư credits tại api.ai33.pro…';
   try {
     const body = new URLSearchParams(new FormData(form));
     const r = await fetch('/cai-dat/ai-test', { method: 'POST', body });
@@ -219,7 +219,7 @@ document.addEventListener('click', async e => {
       const data = JSON.parse(txt);
       out.className = 'ai-test-msg ok';
       out.textContent = data.message || 'Kết nối thành công!';
-      toast('Kết nối Gemini API thành công!', true);
+      toast('Kết nối api.ai33.pro thành công!', true);
     }
   } catch {
     out.className = 'ai-test-msg err';

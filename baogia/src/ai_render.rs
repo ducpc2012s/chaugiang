@@ -1,8 +1,11 @@
-//! Render ảnh phối cảnh nội thất siêu thực bằng Gemini API (Nano Banana · BYOK).
+//! Render ảnh phối cảnh nội thất siêu thực bằng OpenSpeaker / AI33 Imagen v3 (`https://api.ai33.pro`).
 //!
-//! Dùng trực tiếp khóa API Gemini của chính người dùng (lưu cục bộ trong Cài đặt
-//! hoặc biến môi trường `GEMINI_API_KEY`). Ứng dụng không lưu khóa trên máy chủ
-//! trung gian nào; mọi yêu cầu đi thẳng từ máy xưởng tới `generativelanguage.googleapis.com`.
+//! Dùng trực tiếp API Key của người dùng (lưu cục bộ trong Cài đặt hoặc biến môi trường
+//! `AI33_API_KEY` / `OPENSPEAKER_API_KEY`) gửi qua header `xi-api-key`.
+//! Quy trình bất đồng bộ theo tài liệu Imagen v3:
+//! 1. `POST /v3/image` (multipart/form-data gồm ảnh tham chiếu `assets` và prompt có `@img1`) → trả `task_id` (HTTP 202).
+//! 2. Thăm dò `GET /v3/task/{task_id}` (tôn trọng `Retry-After` khi 429 và thử lại khi 503 `server_busy`).
+//! 3. Tải ảnh kết quả từ `data.metadata.result_images[].imageUrl` và lưu cục bộ theo thiết kế.
 
 use crate::{design::Design, model::*, scene};
 use anyhow::{Context, Result, anyhow, bail};
@@ -10,13 +13,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub const DEFAULT_MODEL: &str = "gemini-nano-banana-3";
-pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
+pub const DEFAULT_MODEL: &str = "image-v3";
+pub const DEFAULT_BASE_URL: &str = "https://api.ai33.pro";
 /// Cho phép trỏ sang máy chủ giả lập khi chạy kiểm thử cục bộ (không dùng trong sản phẩm).
-pub const BASE_URL_ENV: &str = "BAOGIA_GEMINI_URL";
+pub const BASE_URL_ENV: &str = "BAOGIA_AI33_URL";
+/// Giới hạn mỗi ảnh tham chiếu của Imagen v3 (5 MiB theo tài liệu).
+pub const MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
+/// Giới hạn độ dài prompt của Imagen v3 (5.000 ký tự theo tài liệu; chừa đệm an toàn).
+pub const MAX_PROMPT_CHARS: usize = 4_950;
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct ModelInfo {
@@ -26,33 +34,13 @@ pub struct ModelInfo {
     pub supports_4k: bool,
 }
 
-/// Danh sách model Nano Banana chính thức hiện hành trên Gemini API.
-pub const MODELS: &[ModelInfo] = &[
-    ModelInfo {
-        id: "gemini-nano-banana-3",
-        label: "Nano Banana 3 (Khuyên dùng)",
-        note: "Đời mới nhất — giữ bố cục, vân gỗ và ánh sáng chân thực nhất, hỗ trợ 1K / 2K / 4K.",
-        supports_4k: true,
-    },
-    ModelInfo {
-        id: "gemini-nano-banana-2.1",
-        label: "Nano Banana 2.1",
-        note: "Cân bằng tốt giữa tốc độ, chất lượng và chỉnh sửa nhiều lượt, hỗ trợ 1K / 2K / 4K.",
-        supports_4k: true,
-    },
-    ModelInfo {
-        id: "gemini-3.1-flash-lite-image",
-        label: "Nano Banana 2 Lite (Nhanh & tiết kiệm)",
-        note: "Tốc độ nhanh, chi phí thấp nhất để xem trước ý tưởng bố trí, hỗ trợ 1K / 2K.",
-        supports_4k: false,
-    },
-    ModelInfo {
-        id: "gemini-3-pro-image",
-        label: "Nano Banana Pro",
-        note: "Suy luận chi tiết cao cho phòng nhiều tủ phức tạp và ánh sáng tinh tế, hỗ trợ 1K / 2K / 4K.",
-        supports_4k: true,
-    },
-];
+/// Model tạo & chỉnh sửa ảnh tham chiếu Imagen v3 trên OpenSpeaker / AI33 (`POST /v3/image`).
+pub const MODELS: &[ModelInfo] = &[ModelInfo {
+    id: "image-v3",
+    label: "Imagen v3 (api.ai33.pro)",
+    note: "Tạo & chỉnh sửa phối cảnh từ ảnh 3D tham chiếu (@img1), hỗ trợ 1K (750 cr), 2K (1.400 cr), 4K (3.000 cr) và xuất 1–4 phương án.",
+    supports_4k: true,
+}];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeySource {
@@ -71,16 +59,18 @@ impl KeySource {
     }
 }
 
-/// Lấy Gemini API Key đang hiệu lực: ưu tiên khóa đã lưu trong Cài đặt, sau đó tới `GEMINI_API_KEY`.
+/// Lấy OpenSpeaker / AI33 API Key đang hiệu lực: ưu tiên khóa trong Cài đặt, sau đó tới `AI33_API_KEY` / `OPENSPEAKER_API_KEY`.
 pub fn resolve_key(s: &Settings) -> (String, KeySource) {
-    let saved = s.gemini_api_key.trim();
+    let saved = s.ai33_api_key.trim();
     if !saved.is_empty() {
         return (saved.to_string(), KeySource::Settings);
     }
-    if let Ok(env) = std::env::var("GEMINI_API_KEY") {
-        let env = env.trim();
-        if !env.is_empty() {
-            return (env.to_string(), KeySource::Env);
+    for var in ["AI33_API_KEY", "OPENSPEAKER_API_KEY"] {
+        if let Ok(env) = std::env::var(var) {
+            let env = env.trim();
+            if !env.is_empty() {
+                return (env.to_string(), KeySource::Env);
+            }
         }
     }
     (String::new(), KeySource::None)
@@ -116,10 +106,10 @@ pub fn normalize_model(id: &str) -> &'static str {
 pub fn validate_api_key(key: &str) -> Result<String, String> {
     let k = key.trim();
     if k.is_empty() {
-        return Err("Hãy dán Gemini API Key trước khi lưu.".into());
+        return Err("Hãy dán API Key OpenSpeaker / AI33 trước khi lưu.".into());
     }
-    if k.len() < 16 || k.len() > 256 || !k.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("Định dạng Gemini API Key chưa đúng (chỉ gồm ký tự ASCII liền nhau, tối thiểu 16 ký tự).".into());
+    if k.len() < 8 || k.len() > 256 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("Định dạng API Key chưa đúng (chỉ gồm ký tự ASCII liền nhau, tối thiểu 8 ký tự).".into());
     }
     Ok(k.to_string())
 }
@@ -130,6 +120,19 @@ pub fn base_url() -> String {
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+}
+
+/// Công thức tính credits theo tài liệu `POST /v3/image/price`:
+/// 1K = 550, 2K = 1200, 4K = 2800 credits/ảnh; mỗi ảnh tham chiếu cộng 200 credits/ảnh.
+pub fn estimate_credits(resolution: &str, generations_count: u8, asset_count: u8) -> u64 {
+    let base: u64 = match normalize_size(resolution, DEFAULT_MODEL) {
+        "1K" => 550,
+        "4K" => 2800,
+        _ => 1200,
+    };
+    let count = u64::from(generations_count.clamp(1, 4));
+    let surcharge = 200 * u64::from(asset_count.min(8));
+    (base + surcharge) * count
 }
 
 fn http_agent(timeout: Duration) -> ureq::Agent {
@@ -216,8 +219,8 @@ pub fn b64_decode(input: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Tách chuỗi ảnh (raw base64 hoặc `data:image/png;base64,...`) thành `(mime, clean_base64)`.
-pub fn parse_data_image(raw: &str) -> Result<(String, String), String> {
+/// Tách chuỗi ảnh (raw base64 hoặc `data:image/png;base64,...`) thành `(mime, raw_bytes)`.
+pub fn parse_data_image_bytes(raw: &str) -> Result<(String, Vec<u8>), String> {
     let s = raw.trim();
     if s.is_empty() {
         return Err("Chưa có ảnh chụp khung nhìn 3D để gửi render.".into());
@@ -236,12 +239,12 @@ pub fn parse_data_image(raw: &str) -> Result<(String, String), String> {
     if clean.len() < 32 {
         return Err("Ảnh chụp 3D bị trống, hãy thử chụp lại góc nhìn 3D.".into());
     }
-    if clean.len() > 28 * 1024 * 1024 {
-        return Err("Ảnh đầu vào quá lớn (tối đa 20 MB).".into());
+    let bytes = b64_decode(&clean).map_err(|_| "Dữ liệu ảnh chụp 3D bị lỗi, hãy thử chụp lại.".to_string())?;
+    if bytes.len() > MAX_ASSET_BYTES {
+        return Err("Ảnh tham chiếu vượt quá giới hạn 5 MB của Imagen v3. Hãy chọn định dạng WebP hoặc giảm kích thước ảnh.".into());
     }
-    // Xác thực sơ bộ base64 giải mã được.
-    b64_decode(&clean).map_err(|_| "Dữ liệu ảnh chụp 3D bị lỗi, hãy thử chụp lại.".to_string())?;
-    Ok((mime, clean))
+    let real_mime = sniff_mime(&bytes, &mime).to_string();
+    Ok((real_mime, bytes))
 }
 
 fn sniff_mime(bytes: &[u8], fallback: &str) -> &'static str {
@@ -268,7 +271,54 @@ fn ext_for_mime(mime: &str) -> &'static str {
     }
 }
 
-// ------------------------------------------------------------- Mô tả ngữ cảnh 3D cho Nano Banana
+// ------------------------------------------------------------- Đóng gói multipart/form-data thuần Rust
+
+struct MultipartBuilder {
+    boundary: String,
+    body: Vec<u8>,
+}
+
+impl MultipartBuilder {
+    fn new() -> Self {
+        let mut rnd = [0u8; 8];
+        let _ = getrandom::fill(&mut rnd);
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        Self { boundary: format!("----BaoGiaAi33{hex}"), body: Vec::with_capacity(4096) }
+    }
+
+    fn text(&mut self, name: &str, value: &str) {
+        self.body.extend_from_slice(b"--");
+        self.body.extend_from_slice(self.boundary.as_bytes());
+        self.body.extend_from_slice(b"\r\nContent-Disposition: form-data; name=\"");
+        self.body.extend_from_slice(name.as_bytes());
+        self.body.extend_from_slice(b"\"\r\n\r\n");
+        self.body.extend_from_slice(value.as_bytes());
+        self.body.extend_from_slice(b"\r\n");
+    }
+
+    fn file(&mut self, name: &str, filename: &str, mime: &str, bytes: &[u8]) {
+        self.body.extend_from_slice(b"--");
+        self.body.extend_from_slice(self.boundary.as_bytes());
+        self.body.extend_from_slice(b"\r\nContent-Disposition: form-data; name=\"");
+        self.body.extend_from_slice(name.as_bytes());
+        self.body.extend_from_slice(b"\"; filename=\"");
+        self.body.extend_from_slice(filename.as_bytes());
+        self.body.extend_from_slice(b"\"\r\nContent-Type: ");
+        self.body.extend_from_slice(mime.as_bytes());
+        self.body.extend_from_slice(b"\r\n\r\n");
+        self.body.extend_from_slice(bytes);
+        self.body.extend_from_slice(b"\r\n");
+    }
+
+    fn finish(mut self) -> (String, Vec<u8>) {
+        self.body.extend_from_slice(b"--");
+        self.body.extend_from_slice(self.boundary.as_bytes());
+        self.body.extend_from_slice(b"--\r\n");
+        (format!("multipart/form-data; boundary={}", self.boundary), self.body)
+    }
+}
+
+// ------------------------------------------------------------- Mô tả ngữ cảnh 3D cho Imagen v3 (@img1)
 
 fn finish_label(id: &str, lib: &Library) -> Option<String> {
     if id.is_empty() {
@@ -385,12 +435,12 @@ pub fn scene_summary_for(d: &Design, lib: &Library, room_id: Option<u32>) -> Str
     }
 }
 
-/// Dựng prompt kiến trúc nội thất chuẩn xác cho Nano Banana từ thiết kế 3D + tuỳ chọn người dùng.
+/// Dựng prompt kiến trúc nội thất chuẩn xác cho Imagen v3 (luôn gắn `@img1` và bảo đảm <= 5.000 ký tự).
 pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user_prompt: &str, is_refine: bool) -> String {
     build_prompt_with_camera(d, lib, lighting, style, user_prompt, "", None, is_refine)
 }
 
-/// Dựng prompt kèm thông số ống kính / góc máy kiến trúc và lọc vật liệu theo đúng phòng đang chụp.
+/// Dựng prompt kèm thông số ống kính / góc máy / mặt cắt 3D và lọc vật liệu theo đúng phòng đang chụp.
 #[allow(clippy::too_many_arguments)]
 pub fn build_prompt_with_camera(
     d: &Design,
@@ -411,12 +461,11 @@ pub fn build_prompt_with_camera(
     };
 
     let style_clause = match style {
-        "strict" => "STRICT GEOMETRIC FIDELITY MODE: Preserve 100% of the exact camera perspective, room boundaries, cabinet dimensions, door/drawer divisions, handles, stone countertops, appliances, and fixtures shown in the reference image. Do NOT add, move, or remove furniture. Focus exclusively on photorealistic materials, realistic lighting, reflections, shadows, and surface textures.",
-        "magazine" => "EDITORIAL ARCHITECTURAL MAGAZINE MODE: Transform the 3D scene into a luxury interior design photograph (Architectural Digest / Elle Decor quality) while keeping all built-in cabinetry, dimensions, layout, and camera perspective faithful. You may add tasteful, understated finishing touches (subtle sheer curtains on windows, minimal ceramic decor on open shelves or countertops, neat towels in bathroom) without obscuring or altering any cabinets.",
-        _ => "PHOTOREALISTIC INTERIOR PHOTOGRAPHY MODE: Transform the 3D CAD preview into a crisp, ultra-realistic architectural interior photograph captured on a full-frame camera with a tilt-shift lens (vertical lines straight, f/8 sharpness). Strictly preserve the camera angle, room geometry, every cabinet's placement, proportions, door divisions, handles, appliances, and fixtures, upgrading all surfaces into true-to-life materials.",
+        "strict" => "STRICT GEOMETRIC FIDELITY MODE: Preserve 100% of the exact camera perspective, room boundaries, cabinet dimensions, door/drawer divisions, handles, stone countertops, appliances, and fixtures shown in @img1. Do NOT add, move, or remove furniture. Focus exclusively on photorealistic materials, realistic lighting, reflections, shadows, and surface textures.",
+        "magazine" => "EDITORIAL ARCHITECTURAL MAGAZINE MODE: Transform @img1 into a luxury interior design photograph (Architectural Digest / Elle Decor quality) while keeping all built-in cabinetry, dimensions, layout, and camera perspective faithful. You may add tasteful, understated finishing touches (subtle sheer curtains on windows, minimal ceramic decor on open shelves or countertops, neat towels in bathroom) without obscuring or altering any cabinets.",
+        _ => "PHOTOREALISTIC INTERIOR PHOTOGRAPHY MODE: Transform the 3D CAD viewport in @img1 into a crisp, ultra-realistic architectural interior photograph captured on a full-frame camera with a tilt-shift lens (vertical lines straight, f/8 sharpness). Strictly preserve the camera angle, room geometry, every cabinet's placement, proportions, door divisions, handles, appliances, and fixtures from @img1, upgrading all surfaces into true-to-life materials.",
     };
 
-    // Chi tiết bề mặt vật liệu chuẩn từ bảng giá / mẫu 3D (ưu tiên đúng phòng đang chụp).
     let mut mat_hints: Vec<String> = Vec::new();
     for (idx, r) in d.rooms.iter().enumerate() {
         if target_idx.is_some_and(|t| t != idx) {
@@ -436,7 +485,7 @@ pub fn build_prompt_with_camera(
         ));
     }
     let in_scope = |o: &&crate::design::Object| target_idx.is_none_or(|t| crate::design::room_of(d, o) == Some(t));
-    for o in d.objects.iter().filter(|o| o.kind == crate::design::PRODUCT && in_scope(o)).take(14) {
+    for o in d.objects.iter().filter(|o| o.kind == crate::design::PRODUCT && in_scope(o)).take(12) {
         let name = if !o.name.is_empty() { o.name.as_str() } else { o.product.as_ref().map_or("Cabinet", |p| p.name.as_str()) };
         let spec = o.spec.as_ref().or_else(|| o.product.as_ref().map(|p| &p.spec));
         let front_fin = finish_label(&o.color, lib).unwrap_or_else(|| "matching cabinetry finish".into());
@@ -453,7 +502,7 @@ pub fn build_prompt_with_camera(
     let decor_list: Vec<&str> = d.objects.iter()
         .filter(|o| o.kind != crate::design::PRODUCT && in_scope(o))
         .filter_map(|o| scene::DECOR.iter().find(|x| x.kind == o.kind).map(|x| x.name))
-        .take(16)
+        .take(14)
         .collect();
     if !decor_list.is_empty() {
         mat_hints.push(format!(
@@ -462,78 +511,184 @@ pub fn build_prompt_with_camera(
         ));
     }
 
-    let mut prompt = String::with_capacity(1600);
+    let mut prompt = String::with_capacity(1800);
     if is_refine {
-        prompt.push_str("You are refining an existing photorealistic interior render. Keep the room layout, camera perspective, cabinetry proportions, and photorealistic architectural quality intact, and apply ONLY the requested adjustments cleanly without artifacts.\n\n");
+        prompt.push_str("You are refining an existing photorealistic interior render (@img1). Keep the room layout, camera perspective, cabinetry proportions, and photorealistic architectural quality of @img1 intact, and apply ONLY the requested adjustments cleanly without artifacts.\n\n");
     } else {
-        prompt.push_str("Convert the attached 3D interior layout viewport into a high-resolution photorealistic architectural interior photograph.\n\n");
+        prompt.push_str("Convert the attached 3D interior layout viewport (@img1) into a high-resolution photorealistic architectural interior photograph. Faithfully preserve the structure, perspective, and furniture layout of @img1.\n\n");
     }
     prompt.push_str(style_clause);
     let cam = camera_note.trim();
     if !cam.is_empty() && !is_refine {
         prompt.push_str("\n\nCAMERA & LENS COMPOSITION:\n");
-        prompt.push_str(&cam.chars().take(400).collect::<String>());
+        prompt.push_str(&cam.chars().take(420).collect::<String>());
     }
     prompt.push_str("\n\nLIGHTING & MOOD:\n");
     prompt.push_str(light_clause);
     if !mat_hints.is_empty() {
         prompt.push_str("\n\nREAL MATERIAL & SCENE SPECIFICATION FROM THE 3D MODEL:\n");
-        prompt.push_str(&mat_hints.join("\n"));
+        let mats = mat_hints.join("\n");
+        prompt.push_str(&mats.chars().take(1600).collect::<String>());
     }
     prompt.push_str("\n\nQUALITY REQUIREMENTS: Clean architectural verticals, realistic wood grain direction, crisp cabinet reveals and shadow gaps (2-3mm), physically plausible reflections on glass/acrylic/stone/chrome, no watermarks, no overlaid text, no UI artifacts, no distorted handles or extra floating objects.");
 
     let extra = user_prompt.trim();
     if !extra.is_empty() {
-        prompt.push_str("\n\nADDITIONAL USER INSTRUCTIONS (high priority):\n");
-        prompt.push_str(&extra.chars().take(1500).collect::<String>());
+        let user_block = format!("\n\nADDITIONAL USER INSTRUCTIONS (high priority):\n{}", extra.chars().take(1200).collect::<String>());
+        let max_base = MAX_PROMPT_CHARS.saturating_sub(user_block.chars().count());
+        if prompt.chars().count() > max_base {
+            prompt = prompt.chars().take(max_base).collect();
+        }
+        prompt.push_str(&user_block);
+    } else if prompt.chars().count() > MAX_PROMPT_CHARS {
+        prompt = prompt.chars().take(MAX_PROMPT_CHARS).collect();
     }
     prompt
 }
 
-// ------------------------------------------------------------- Gọi Gemini REST API
+// ------------------------------------------------------------- Gọi OpenSpeaker / AI33 Imagen v3 API
 
 #[derive(Clone, Debug, Serialize)]
 pub struct KeyTestResult {
     pub ok: bool,
     pub model: String,
     pub display_name: String,
+    pub credits: Option<u64>,
+}
+
+fn json_u64(v: &Value) -> Option<u64> {
+    if let Some(n) = v.as_u64() {
+        return Some(n);
+    }
+    if let Some(f) = v.as_f64() && f.is_finite() && f >= 0.0 {
+        return Some(f.round() as u64);
+    }
+    v.as_str()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|f| f.is_finite() && *f >= 0.0)
+        .map(|f| f.round() as u64)
+}
+
+fn extract_credits(v: &Value) -> Option<u64> {
+    for ptr in [
+        "/remain_credits",
+        "/ec_remain_credits",
+        "/credits",
+        "/balance",
+        "/data/remain_credits",
+        "/data/ec_remain_credits",
+        "/data/credits",
+        "/data/balance",
+    ] {
+        if let Some(n) = v.pointer(ptr).and_then(json_u64) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn extract_api_message(body: &str) -> (String, String) {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return (String::new(), String::new());
+    };
+    let code = v
+        .get("code")
+        .or_else(|| v.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let msg = v
+        .pointer("/error/message")
+        .or_else(|| v.get("error").filter(|e| e.is_string()))
+        .or_else(|| v.get("error_message"))
+        .or_else(|| v.get("message"))
+        .or_else(|| v.get("detail"))
+        .or_else(|| v.pointer("/data/error_message"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    (code, msg)
 }
 
 fn translate_api_error(status: u16, body: &str) -> String {
-    let api_msg = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("error")?.get("message")?.as_str().map(String::from))
-        .unwrap_or_default();
-    let lower = api_msg.to_lowercase();
-    if status == 401 || lower.contains("api key not valid") || lower.contains("api_key_invalid") {
-        return "API Key không hợp lệ hoặc đã bị thu hồi. Hãy kiểm tra lại khóa trong Cài đặt → Render AI.".into();
+    let (code, api_msg) = extract_api_message(body);
+    let lower = format!("{} {}", code, api_msg).to_lowercase();
+    if status == 401 || lower.contains("invalid api key") || lower.contains("unauthorized") || lower.contains("api_key") {
+        return "API Key OpenSpeaker / AI33 không hợp lệ hoặc đã bị thu hồi. Hãy kiểm tra lại khóa trong Cài đặt → Render AI.".into();
+    }
+    if status == 402 || lower.contains("insufficient") || lower.contains("not enough credit") || lower.contains("credit") && lower.contains("low") {
+        return format!(
+            "Tài khoản OpenSpeaker / AI33 không đủ credits để render. Hãy nạp thêm credits hoặc chọn độ phân giải thấp hơn (1K = 750 cr).{}",
+            if api_msg.is_empty() { String::new() } else { format!(" ({api_msg})") }
+        );
     }
     if status == 403 {
-        if lower.contains("billing") || lower.contains("paid") || lower.contains("tier") {
-            return format!("Model này yêu cầu bật thanh toán (Pay-as-you-go) trên Google AI Studio / Google Cloud. Hãy thử chọn model khác hoặc kiểm tra gói API. ({api_msg})");
-        }
-        return format!("API Key không có quyền gọi model này (403). {}", if api_msg.is_empty() { "Kiểm tra giới hạn khóa trong Google AI Studio." } else { &api_msg });
+        return format!(
+            "API Key không có quyền gọi Imagen v3 (403). {}",
+            if api_msg.is_empty() { "Hãy kiểm tra trạng thái tài khoản trên OpenSpeaker / AI33." } else { &api_msg }
+        );
     }
-    if status == 429 || lower.contains("quota") || lower.contains("resource_exhausted") || lower.contains("rate limit") {
-        return "API Key đã vượt hạn mức / hết quota tạm thời (429). Hãy đợi một lát, đổi sang Nano Banana 2 Lite, hoặc kiểm tra hạn mức thanh toán trên Google AI Studio.".into();
+    if status == 410 {
+        return "Endpoint tạo ảnh đã ngừng hỗ trợ (410 Gone). Hãy cập nhật phần mềm lên phiên bản mới nhất.".into();
     }
-    if status == 404 {
-        return format!("Model không khả dụng với API Key này (404). Hãy thử chọn model Nano Banana khác. {}", api_msg);
+    if status == 413 {
+        return "Ảnh tham chiếu 3D vượt quá giới hạn 5 MB của Imagen v3. Hãy chọn định dạng WebP hoặc chụp lại góc 3D.".into();
     }
-    if status == 400 {
-        return format!("Yêu cầu không hợp lệ (400): {}", if api_msg.is_empty() { "kiểm tra lại tỷ lệ khung hình hoặc độ phân giải." } else { &api_msg });
+    if status == 429 || lower.contains("rate limit") || lower.contains("too many requests") {
+        return "Đang chạm giới hạn tốc độ của api.ai33.pro (429). Hãy đợi vài giây rồi thử lại.".into();
+    }
+    if status == 503 || lower.contains("server_busy") {
+        return "Máy chủ api.ai33.pro đang bận tạm thời (503 server_busy). Hãy thử lại sau vài giây.".into();
+    }
+    if status == 400 || status == 422 {
+        return format!(
+            "Yêu cầu gửi Imagen v3 chưa hợp lệ ({status}): {}",
+            if api_msg.is_empty() { "kiểm tra lại tỷ lệ khung hình, độ phân giải hoặc độ dài mô tả." } else { &api_msg }
+        );
     }
     if status >= 500 {
-        return format!("Máy chủ Google Gemini tạm bận (mã {status}), hãy thử lại sau vài giây.");
+        return format!("Máy chủ api.ai33.pro tạm bận (mã {status}), hãy thử lại sau vài giây.");
     }
     if !api_msg.is_empty() {
-        format!("Gemini API trả lỗi (mã {status}): {api_msg}")
+        format!("API ai33.pro trả lỗi (mã {status}): {api_msg}")
     } else {
-        format!("Gemini API trả lỗi (mã {status}).")
+        format!("API ai33.pro trả lỗi (mã {status}).")
     }
 }
 
-/// Kiểm tra nhanh Gemini API Key bằng endpoint metadata (`GET /v1beta/models/{model}` — không tốn chi phí sinh ảnh).
+fn is_server_busy(status: u16, body: &str) -> bool {
+    if status != 503 {
+        return false;
+    }
+    let (code, msg) = extract_api_message(body);
+    let lower = format!("{code} {msg} {body}").to_lowercase();
+    lower.contains("server_busy") || lower.contains("busy") || lower.contains("capacity") || code.is_empty()
+}
+
+fn retry_after_secs(res: &ureq::http::Response<ureq::Body>, fallback: u64) -> u64 {
+    res.headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map(|n| (n.ceil() as u64).clamp(1, 20))
+        .unwrap_or(fallback)
+}
+
+fn sleep_cancelable(dur: Duration, cancel: &AtomicBool) -> bool {
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(left.min(Duration::from_millis(120)));
+    }
+    !cancel.load(Ordering::Relaxed)
+}
+
+/// Kiểm tra kết nối API Key qua `GET /v1/credits` và xác nhận quyền dùng Imagen v3 qua `GET /v3/image/models` (không tốn credits).
 pub fn test_key(api_key: &str, model: &str) -> Result<KeyTestResult, String> {
     test_key_at(&base_url(), api_key, model)
 }
@@ -541,22 +696,39 @@ pub fn test_key(api_key: &str, model: &str) -> Result<KeyTestResult, String> {
 pub fn test_key_at(base: &str, api_key: &str, model: &str) -> Result<KeyTestResult, String> {
     let key = validate_api_key(api_key)?;
     let model = normalize_model(model);
-    let url = format!("{}/v1beta/models/{model}", base.trim_end_matches('/'));
-    let mut res = http_agent(Duration::from_secs(15))
-        .get(&url)
-        .header("x-goog-api-key", &key)
+    let base = base.trim_end_matches('/');
+    let agent = http_agent(Duration::from_secs(15));
+
+    let credits_url = format!("{base}/v1/credits");
+    let mut res = agent
+        .get(&credits_url)
+        .header("xi-api-key", &key)
+        .header("content-type", "application/json")
         .call()
-        .map_err(|e| format!("Không kết nối được tới máy chủ Google Gemini. Kiểm tra mạng Internet hoặc tường lửa. ({e})"))?;
+        .map_err(|e| format!("Không kết nối được tới api.ai33.pro. Kiểm tra mạng Internet hoặc tường lửa. ({e})"))?;
     let status = res.status().as_u16();
     let body = res.body_mut().with_config().limit(256 * 1024).read_to_string().unwrap_or_default();
     if status >= 400 {
         return Err(translate_api_error(status, &body));
     }
-    let display_name = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| v.get("displayName")?.as_str().map(String::from))
-        .unwrap_or_else(|| model.to_string());
-    Ok(KeyTestResult { ok: true, model: model.to_string(), display_name })
+    let credits = serde_json::from_str::<Value>(&body).ok().and_then(|v| extract_credits(&v));
+
+    // Xác nhận endpoint Imagen v3 khả dụng (bỏ qua nếu 404 do server mock tối giản, nhưng báo lỗi nếu 401/403).
+    let models_url = format!("{base}/v3/image/models");
+    if let Ok(mut mres) = agent.get(&models_url).header("xi-api-key", &key).call() {
+        let mstatus = mres.status().as_u16();
+        if mstatus == 401 || mstatus == 403 {
+            let mbody = mres.body_mut().with_config().limit(64 * 1024).read_to_string().unwrap_or_default();
+            return Err(translate_api_error(mstatus, &mbody));
+        }
+    }
+
+    Ok(KeyTestResult {
+        ok: true,
+        model: model.to_string(),
+        display_name: "Imagen v3 (api.ai33.pro)".to_string(),
+        credits,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -564,16 +736,29 @@ pub struct GenerateReq {
     pub model: String,
     pub prompt: String,
     pub image_mime: String,
-    pub image_b64: String,
+    pub image_bytes: Vec<u8>,
     pub aspect_ratio: String,
     pub image_size: String,
+    pub generations_count: u8,
+    pub output_format: String,
+    pub seed: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GeneratedImage {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub seed: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
 pub struct GenerateOut {
-    pub bytes: Vec<u8>,
-    pub mime: String,
-    pub text: String,
+    pub images: Vec<GeneratedImage>,
+    pub task_id: String,
+    pub credits_used: Option<u64>,
+    pub remain_credits: Option<u64>,
 }
 
 const VALID_ASPECTS: &[&str] = &["16:9", "4:3", "3:2", "1:1", "3:4", "9:16"];
@@ -584,143 +769,298 @@ pub fn normalize_aspect(s: &str) -> Option<&'static str> {
     VALID_ASPECTS.iter().copied().find(|a| *a == t)
 }
 
-pub fn normalize_size(s: &str, model: &str) -> &'static str {
+pub fn normalize_size(s: &str, _model: &str) -> &'static str {
     let t = s.trim().to_ascii_uppercase();
-    let picked = VALID_SIZES.iter().copied().find(|z| *z == t).unwrap_or("2K");
-    if picked == "4K" && model_info(model).is_some_and(|m| !m.supports_4k) {
-        "2K"
-    } else {
-        picked
+    VALID_SIZES.iter().copied().find(|z| *z == t).unwrap_or("2K")
+}
+
+pub fn normalize_output_format(s: &str) -> &'static str {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "png" => "png",
+        _ => "webp",
     }
 }
 
-/// Gọi `POST /v1beta/models/{model}:generateContent` để render ảnh phối cảnh từ ảnh 3D + prompt.
-pub fn generate(api_key: &str, req: &GenerateReq) -> Result<GenerateOut, String> {
-    generate_at(&base_url(), api_key, req)
+pub fn normalize_count(n: u8) -> u8 {
+    n.clamp(1, 4)
+}
+
+fn allowed_image_url(url: &str, base: &str) -> bool {
+    let u = url.trim();
+    if u.starts_with("https://") {
+        return true;
+    }
+    let b = base.trim_end_matches('/');
+    // Cho phép HTTP cục bộ CHỈ khi khớp chính xác origin của máy chủ giả lập đang kiểm thử.
+    u.starts_with(&format!("{b}/"))
+}
+
+/// Gọi `POST /v3/image` rồi thăm dò `GET /v3/task/{task_id}` và tải toàn bộ ảnh kết quả về máy.
+pub fn generate(api_key: &str, req: &GenerateReq, cancel: &AtomicBool) -> Result<GenerateOut, String> {
+    generate_at_with_poll(&base_url(), api_key, req, cancel, Duration::from_millis(1600), Duration::from_secs(180))
 }
 
 pub fn generate_at(base: &str, api_key: &str, req: &GenerateReq) -> Result<GenerateOut, String> {
+    let cancel = AtomicBool::new(false);
+    generate_at_with_poll(base, api_key, req, &cancel, Duration::from_millis(25), Duration::from_secs(30))
+}
+
+pub fn generate_at_with_poll(
+    base: &str,
+    api_key: &str,
+    req: &GenerateReq,
+    cancel: &AtomicBool,
+    base_poll: Duration,
+    max_wait: Duration,
+) -> Result<GenerateOut, String> {
     let key = validate_api_key(api_key)?;
-    let model = normalize_model(&req.model);
-    let size = normalize_size(&req.image_size, model);
-    let mut img_cfg = serde_json::Map::new();
-    if let Some(ar) = normalize_aspect(&req.aspect_ratio) {
-        img_cfg.insert("aspectRatio".into(), json!(ar));
+    if req.image_bytes.len() < 16 {
+        return Err("Ảnh chụp khung nhìn 3D bị trống, hãy thử chụp lại.".into());
     }
-    img_cfg.insert("imageSize".into(), json!(size));
+    if req.image_bytes.len() > MAX_ASSET_BYTES {
+        return Err("Ảnh tham chiếu vượt quá giới hạn 5 MB của Imagen v3. Hãy chọn định dạng WebP hoặc chụp lại góc 3D.".into());
+    }
 
-    // Lưu ý: KHÔNG gửi temperature/topP/topK/seed cho model Nano Banana (gây lỗi 400 INVALID_ARGUMENT).
-    let payload = json!({
-        "contents": [{
-            "role": "user",
-            "parts": [
-                { "text": req.prompt },
-                {
-                    "inlineData": {
-                        "mimeType": req.image_mime,
-                        "data": req.image_b64
-                    }
-                }
-            ]
-        }],
-        "generationConfig": {
-            "responseModalities": ["TEXT", "IMAGE"],
-            "imageConfig": Value::Object(img_cfg)
+    let base = base.trim_end_matches('/');
+    let size = normalize_size(&req.image_size, &req.model);
+    let aspect = normalize_aspect(&req.aspect_ratio).unwrap_or("auto");
+    let count = normalize_count(req.generations_count);
+    let out_fmt = normalize_output_format(&req.output_format);
+    let prompt_safe: String = req.prompt.trim().chars().take(MAX_PROMPT_CHARS).collect();
+    if prompt_safe.is_empty() {
+        return Err("Mô tả render không được để trống.".into());
+    }
+
+    let mut mp = serde_json::Map::new();
+    mp.insert("output_format".into(), json!(out_fmt));
+    if let Some(seed) = req.seed {
+        mp.insert("seed".into(), json!(seed.min(2_147_483_647)));
+    }
+    let mp_json = serde_json::to_string(&Value::Object(mp)).unwrap_or_else(|_| r#"{"output_format":"webp"}"#.into());
+
+    let mime = sniff_mime(&req.image_bytes, &req.image_mime);
+    let filename = format!("reference.{}", ext_for_mime(mime));
+
+    let mut form = MultipartBuilder::new();
+    form.text("prompt", &prompt_safe);
+    form.text("resolution", size);
+    form.text("aspect_ratio", aspect);
+    form.text("generations_count", &count.to_string());
+    form.text("model_parameters", &mp_json);
+    form.file("assets", &filename, mime, &req.image_bytes);
+    let (content_type, body_bytes) = form.finish();
+
+    let create_url = format!("{base}/v3/image");
+    let agent = http_agent(Duration::from_secs(60));
+    let deadline = Instant::now() + max_wait;
+
+    // Bước 1: Tạo tác vụ bất đồng bộ `POST /v3/image` (tự thử lại nếu gặp 429 hoặc 503 server_busy).
+    let mut create_root: Option<Value> = None;
+    for attempt in 0..3u32 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Đã huỷ yêu cầu render.".into());
         }
-    });
+        let mut res = agent
+            .post(&create_url)
+            .header("xi-api-key", &key)
+            .header("content-type", &content_type)
+            .send(&body_bytes)
+            .map_err(|e| format!("Không kết nối được tới api.ai33.pro. Kiểm tra mạng Internet rồi thử lại. ({e})"))?;
+        let status = res.status().as_u16();
+        let retry_s = retry_after_secs(&res, 2 * (attempt as u64 + 1));
+        let body = res.body_mut().with_config().limit(2 * 1024 * 1024).read_to_string().unwrap_or_default();
 
-    let payload_bytes = serde_json::to_vec(&payload)
-        .map_err(|e| format!("Không đóng gói được dữ liệu gửi Gemini API: {e}"))?;
-    let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
-    let mut res = http_agent(Duration::from_secs(180))
-        .post(&url)
-        .header("x-goog-api-key", &key)
-        .header("content-type", "application/json")
-        .send(&payload_bytes)
-        .map_err(|e| {
-            let msg = e.to_string();
-            if msg.to_lowercase().contains("timeout") || msg.to_lowercase().contains("timed out") {
-                "Yêu cầu render quá thời gian chờ. Hãy thử lại hoặc chọn độ phân giải 1K / 2K.".into()
+        if (status == 429 || is_server_busy(status, &body)) && attempt < 2 {
+            let wait = if base_poll < Duration::from_millis(200) {
+                base_poll
             } else {
-                format!("Không kết nối được tới Google Gemini API. Kiểm tra mạng Internet rồi thử lại. ({msg})")
+                Duration::from_secs(retry_s)
+            };
+            if !sleep_cancelable(wait, cancel) {
+                return Err("Đã huỷ yêu cầu render.".into());
             }
-        })?;
-
-    let status = res.status().as_u16();
-    // Ảnh 4K PNG base64 có thể đạt ~30–40 MB.
-    let body = res
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024 * 1024)
-        .read_to_string()
-        .map_err(|e| format!("Không đọc được dữ liệu ảnh từ Gemini API: {e}"))?;
-
-    if status >= 400 {
-        return Err(translate_api_error(status, &body));
-    }
-
-    let root: Value = serde_json::from_str(&body).map_err(|_| "Phản hồi từ Gemini API không đúng định dạng JSON.".to_string())?;
-
-    if let Some(reason) = root.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
-        return Err(format!("Yêu cầu bị bộ lọc an toàn của Google từ chối ({reason}). Hãy diễn đạt lại mô tả ngắn gọn, tập trung vào vật liệu nội thất."));
-    }
-
-    let cand = root
-        .get("candidates")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .ok_or_else(|| "Gemini không trả về kết quả nào. Hãy thử lại hoặc rút gọn mô tả.".to_string())?;
-
-    let parts = cand.pointer("/content/parts").and_then(Value::as_array);
-    let mut texts: Vec<String> = Vec::new();
-    let mut final_img: Option<(String, String)> = None;
-
-    if let Some(parts) = parts {
-        for p in parts {
-            // Bỏ qua các ảnh nháp nội bộ của chế độ Thinking (`thought: true`).
-            if p.get("thought").and_then(Value::as_bool) == Some(true) {
-                continue;
-            }
-            if let Some(t) = p.get("text").and_then(Value::as_str) {
-                let t = t.trim();
-                if !t.is_empty() {
-                    texts.push(t.to_string());
-                }
-            }
-            let inline = p.get("inlineData").or_else(|| p.get("inline_data"));
-            if let Some(d) = inline
-                && let Some(b64) = d.get("data").and_then(Value::as_str)
-                && !b64.trim().is_empty()
-            {
-                let mime = d
-                    .get("mimeType")
-                    .or_else(|| d.get("mime_type"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("image/png")
-                    .to_string();
-                final_img = Some((mime, b64.to_string()));
-            }
+            continue;
         }
+        if status >= 400 {
+            return Err(translate_api_error(status, &body));
+        }
+        let parsed: Value = serde_json::from_str(&body)
+            .map_err(|_| "Phản hồi tạo tác vụ từ api.ai33.pro không đúng định dạng JSON.".to_string())?;
+        if parsed.get("success").and_then(Value::as_bool) == Some(false) {
+            return Err(translate_api_error(400, &body));
+        }
+        create_root = Some(parsed);
+        break;
     }
 
-    let Some((raw_mime, b64)) = final_img else {
-        let finish = cand.get("finishReason").and_then(Value::as_str).unwrap_or("");
-        let note = texts.join(" ");
-        return Err(if !finish.is_empty() && finish != "STOP" {
-            format!("Gemini dừng sinh ảnh (lý do: {finish}). {}", note)
-        } else if !note.is_empty() {
-            format!("Gemini chỉ trả về chữ mà chưa tạo ảnh: {note}")
+    let create_root = create_root.ok_or_else(|| "Máy chủ api.ai33.pro đang bận, hãy thử lại sau vài giây.".to_string())?;
+    let task_id = create_root
+        .get("task_id")
+        .or_else(|| create_root.pointer("/data/task_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "api.ai33.pro không trả về mã tác vụ (task_id). Hãy thử lại.".to_string())?
+        .to_string();
+    let credits_used = create_root.get("credits_used").and_then(json_u64);
+    let mut remain_credits = extract_credits(&create_root);
+
+    // Bước 2: Thăm dò `GET /v3/task/{task_id}` cho tới khi `status == "done"` hoặc lỗi.
+    let poll_url = format!("{base}/v3/task/{task_id}");
+    let mut poll_step = 0u32;
+    let result_entries: Vec<Value> = loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Đã huỷ chờ kết quả render.".into());
+        }
+        if Instant::now() >= deadline {
+            return Err("Quá thời gian chờ ảnh từ Imagen v3. Hãy thử lại hoặc chọn độ phân giải 1K / 2K.".into());
+        }
+
+        let wait = if poll_step == 0 {
+            base_poll
+        } else if base_poll < Duration::from_millis(200) {
+            base_poll
         } else {
-            "Gemini chưa trả về ảnh trong phản hồi. Hãy thử lại.".into()
-        });
+            Duration::from_millis((base_poll.as_millis() as u64 + u64::from(poll_step.min(5)) * 300).min(3000))
+        };
+        if !sleep_cancelable(wait, cancel) {
+            return Err("Đã huỷ chờ kết quả render.".into());
+        }
+        poll_step += 1;
+
+        let mut res = match agent
+            .get(&poll_url)
+            .header("xi-api-key", &key)
+            .header("content-type", "application/json")
+            .call()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                if Instant::now() + Duration::from_secs(3) < deadline {
+                    continue;
+                }
+                return Err(format!("Mất kết nối khi theo dõi tiến trình render: {e}"));
+            }
+        };
+
+        let status = res.status().as_u16();
+        let retry_s = retry_after_secs(&res, 2);
+        let body = res.body_mut().with_config().limit(2 * 1024 * 1024).read_to_string().unwrap_or_default();
+
+        if status == 429 || is_server_busy(status, &body) {
+            let backoff = if base_poll < Duration::from_millis(200) {
+                base_poll
+            } else {
+                Duration::from_secs(retry_s)
+            };
+            if !sleep_cancelable(backoff, cancel) {
+                return Err("Đã huỷ chờ kết quả render.".into());
+            }
+            continue;
+        }
+        if status >= 400 {
+            return Err(translate_api_error(status, &body));
+        }
+
+        let root: Value = serde_json::from_str(&body)
+            .map_err(|_| "Phản hồi kiểm tra tác vụ từ api.ai33.pro không đúng định dạng JSON.".to_string())?;
+        if let Some(rc) = extract_credits(&root) {
+            remain_credits = Some(rc);
+        }
+        let task = root.get("data").filter(|v| v.is_object()).unwrap_or(&root);
+        let st = task.get("status").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+
+        match st.as_str() {
+            "done" | "completed" | "succeeded" => {
+                let imgs = task
+                    .pointer("/metadata/result_images")
+                    .or_else(|| root.pointer("/metadata/result_images"))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if imgs.is_empty() {
+                    return Err("Imagen v3 báo hoàn tất nhưng không có đường dẫn ảnh kết quả.".into());
+                }
+                break imgs;
+            }
+            "error" | "failed" | "cancelled" | "canceled" => {
+                let msg = task
+                    .get("error_message")
+                    .or_else(|| root.get("error_message"))
+                    .or_else(|| task.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                return Err(if msg.is_empty() {
+                    "Tác vụ render trên Imagen v3 thất bại. Hãy thử lại hoặc điều chỉnh mô tả.".into()
+                } else {
+                    format!("Imagen v3 báo lỗi khi render: {msg}")
+                });
+            }
+            _ => continue,
+        }
     };
 
-    let bytes = b64_decode(&b64).map_err(|_| "Không giải mã được dữ liệu ảnh từ Gemini API.".to_string())?;
-    if bytes.len() < 16 {
-        return Err("Ảnh trả về từ Gemini API bị lỗi hoặc trống.".into());
+    // Bước 3: Tải từng ảnh hoàn chỉnh từ `imageUrl` (KHÔNG gửi `xi-api-key` ra máy chủ CDN bên ngoài).
+    let dl_agent = http_agent(Duration::from_secs(60));
+    let mut images: Vec<GeneratedImage> = Vec::with_capacity(result_entries.len());
+
+    for entry in &result_entries {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Đã huỷ tải ảnh kết quả.".into());
+        }
+        let Some(url) = entry
+            .get("imageUrl")
+            .or_else(|| entry.get("image_url"))
+            .or_else(|| entry.get("url"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if !allowed_image_url(url, base) {
+            return Err("Đường dẫn ảnh trả về không hợp lệ (chỉ chấp nhận HTTPS).".into());
+        }
+        let mut img_res = dl_agent
+            .get(url)
+            .call()
+            .map_err(|e| format!("Không tải được ảnh kết quả từ Imagen v3: {e}"))?;
+        let status = img_res.status().as_u16();
+        if status >= 400 {
+            return Err(format!("Không tải được ảnh kết quả từ máy chủ lưu trữ (mã {status})."));
+        }
+        let content_type_hdr = img_res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("image/webp")
+            .split(';')
+            .next()
+            .unwrap_or("image/webp")
+            .trim()
+            .to_ascii_lowercase();
+        let bytes = img_res
+            .body_mut()
+            .with_config()
+            .limit(40 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("Lỗi đọc dữ liệu ảnh tải về: {e}"))?;
+        if bytes.len() < 16 {
+            continue;
+        }
+        let mime = sniff_mime(&bytes, &content_type_hdr).to_string();
+        let width = entry.get("width").and_then(json_u64).map(|n| n as u32);
+        let height = entry.get("height").and_then(json_u64).map(|n| n as u32);
+        let seed = entry.get("seed").and_then(json_u64);
+        images.push(GeneratedImage { bytes, mime, width, height, seed });
     }
-    let mime = sniff_mime(&bytes, &raw_mime).to_string();
-    Ok(GenerateOut { bytes, mime, text: texts.join("\n") })
+
+    if images.is_empty() {
+        return Err("Không tải được ảnh nào từ kết quả Imagen v3. Hãy thử lại.".into());
+    }
+
+    Ok(GenerateOut { images, task_id, credits_used, remain_credits })
 }
 
 // ------------------------------------------------------------- Lưu thư viện ảnh render theo thiết kế
@@ -841,8 +1181,8 @@ pub fn load_render(root: &Path, design_id: i64, rid: &str) -> Result<Option<(Vec
         .ok()
         .and_then(|b| serde_json::from_slice::<RenderItem>(&b).ok())
         .map(|m| m.mime)
-        .unwrap_or_else(|| "image/png".to_string());
-    for ext in [ext_for_mime(&mime), "png", "jpg", "webp"] {
+        .unwrap_or_else(|| "image/webp".to_string());
+    for ext in [ext_for_mime(&mime), "webp", "png", "jpg"] {
         let p = dir.join(format!("{rid}.{ext}"));
         if p.exists() {
             let bytes = std::fs::read(&p)?;

@@ -1210,18 +1210,30 @@ pub struct Settings {
     /// Tự hỏi GitHub xem có bản phát hành mới không.
     #[serde(default = "yes")]
     pub auto_update: bool,
-    /// Gemini API Key (BYOK) lưu cục bộ để render ảnh phối cảnh Nano Banana.
+    /// (Cũ) Gemini API Key giữ lại để tương thích khi đọc tệp dữ liệu phiên bản trước.
     #[serde(default)]
     pub gemini_api_key: String,
-    /// Model Nano Banana mặc định khi render ảnh 3D.
-    #[serde(default = "default_gemini_model")]
+    /// (Cũ) Model Gemini giữ lại để tương thích ngược.
+    #[serde(default)]
     pub gemini_image_model: String,
+    /// OpenSpeaker / AI33 API Key (`xi-api-key`) lưu cục bộ để render ảnh phối cảnh Imagen v3.
+    #[serde(default)]
+    pub ai33_api_key: String,
+    /// Độ phân giải mặc định cho Imagen v3 (`1K`, `2K`, `4K`).
+    #[serde(default = "default_ai33_resolution")]
+    pub ai33_resolution: String,
+    /// Định dạng ảnh mặc định cho Imagen v3 (`webp`, `png`).
+    #[serde(default = "default_ai33_format")]
+    pub ai33_output_format: String,
 }
 fn yes() -> bool {
     true
 }
-fn default_gemini_model() -> String {
-    "gemini-nano-banana-3".into()
+fn default_ai33_resolution() -> String {
+    "2K".into()
+}
+fn default_ai33_format() -> String {
+    "webp".into()
 }
 
 impl Settings {

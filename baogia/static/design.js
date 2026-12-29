@@ -220,7 +220,7 @@ function applyCatalog(D) {
     extras: D.extras || [], bindings: D.bindings || {}, stoneProducts: D.stoneProducts || [], finishProducts: D.finishProducts || [],
     styles: D.styles, pulls: D.pulls, racks: D.racks, cuts: D.cuts, milled: D.milled, thick: D.thick,
     cornerHinge: D.cornerHinge, diagHinge: D.diagHinge, company: D.company,
-    ai: D.ai || { configured: false, model: 'gemini-nano-banana-3', models: [] },
+    ai: D.ai || { configured: false, model: 'image-v3', resolution: '2K', output_format: 'webp', models: [] },
     product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])),
     combo: new Map((D.combos || []).map(c => [c.combo.id, c])), stylePreset: new Map((D.stylePresets || []).map(p => [p.id, p])),
     board: new Map(D.boards), hexes: new Map(D.finishes.map(f => [f[0], f])),
@@ -977,7 +977,7 @@ function toolbar() {
     tick('magnet', 'Bắt điểm', 'magnet', 'Bắt điểm vào góc, trung điểm, giao điểm, cạnh tường (F3)', ['Đã bật bắt điểm: góc, trung điểm, giao điểm, cạnh tường', 'Đã tắt bắt điểm']),
     tick('keep', 'Giữ góc', 'keep', 'Giữ nguyên góc giữa các tường khi kéo chấm tròn. Giữ Alt để tạm đổi.', ['Kéo góc phòng, đầu tường: các tường giữ nguyên hướng', 'Kéo góc phòng, đầu tường: tường được phép xiên']), btn('fit', 'Vừa màn hình', () => plan.fit()));
   if (v3) aid3.replaceChildren(
-    btn('sparkle', 'Render AI', openRenderAI, { wide: true, cls: 'tk-ai-btn', title: 'Render phối cảnh siêu thực bằng Nano Banana (Gemini API)' }),
+    btn('sparkle', 'Render AI', openRenderAI, { wide: true, cls: 'tk-ai-btn', title: 'Render phối cảnh siêu thực bằng Imagen v3 (api.ai33.pro)' }),
     btn('open', 'Mở cánh', () => { v3.setOpen(!v3.open); toolbar(); }, { on: v3.open, wide: true }),
     btn('walk', 'Đi trong phòng', walk, { on: !!v3.walk, wide: true }),
     btn('cam', 'Lưu ảnh 3D', photo),
@@ -988,7 +988,7 @@ const quoteText = q => (!q ? 'Tạo báo giá' : !q.stale ? 'Mở báo giá' : q
 /** Menu thả xuống từ một nút; bấm lại nút khi đang mở thì đóng. */
 const under = (el, build, label) => { if (menu.from === el) { menu.from = null; return; } const r = el.getBoundingClientRect(); menu.open(r.left, r.bottom + 6, build, label); };
 const goTo = url => flush().then(() => { location = url; }).catch(e => toast(e.message));
-const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt ván', () => goTo(`/thiet-ke/${id}/vat-tu`), { off: !S.info.lines.length }), menu.item(icon('dung'), 'Bản vẽ sản xuất, lỗ khoan, tem', () => goTo(`/thiet-ke/${id}/ban-ve`), { off: !S.info.lines.length }), menu.item(icon('print'), 'In bản vẽ', printSheet), menu.item(icon('dung'), 'In mặt đứng, chi tiết tủ', () => printPages(md.allPages)), v3 && menu.item(icon('sparkle'), 'Render ảnh AI (Nano Banana)', openRenderAI), v3 && menu.item(icon('cam'), 'Lưu ảnh 3D', photo), menu.sep(),
+const extras = el => under(el, () => [menu.item(icon('part'), 'Vật tư & cắt ván', () => goTo(`/thiet-ke/${id}/vat-tu`), { off: !S.info.lines.length }), menu.item(icon('dung'), 'Bản vẽ sản xuất, lỗ khoan, tem', () => goTo(`/thiet-ke/${id}/ban-ve`), { off: !S.info.lines.length }), menu.item(icon('print'), 'In bản vẽ', printSheet), menu.item(icon('dung'), 'In mặt đứng, chi tiết tủ', () => printPages(md.allPages)), v3 && menu.item(icon('sparkle'), 'Render ảnh AI (Imagen v3)', openRenderAI), v3 && menu.item(icon('cam'), 'Lưu ảnh 3D', photo), menu.sep(),
   menu.item(icon('text'), 'Khách hàng, ghi chú khảo sát', () => { S.pick(null); toggle('pan', true); setTimeout(() => { const d = panBox.querySelector('[data-k=khach]'); if (d) { d.open = true; d.scrollIntoView({ block: 'nearest' }); } }, 30); }), menu.sub('phim', icon('gear'), 'Phím tắt', '', () => h('dl.mi-keys', {}, [['Chuột phải', 'chỉnh vật dưới con trỏ'], ['Bấm đúp', 'mở bảng thông số'], ['R', 'xoay 90°'], ['Ctrl D', 'nhân bản'], ['Delete', 'xoá'], ['← ↑ → ↓', 'nhích 10 mm'], ['Ctrl Z', 'hoàn tác'], ['F3', 'bắt điểm'], ['Shift', 'kéo tự do'], ['Esc', 'thôi, bỏ chọn']].map(([k, t]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, t)])))], 'Thêm');
 function walk() {
   if (v3.walk) { v3.stopWalk(); return; }
