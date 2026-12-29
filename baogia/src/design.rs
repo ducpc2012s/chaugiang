@@ -1128,7 +1128,7 @@ fn finishing(d: &Design, n: usize, book: &PriceBook) -> Vec<(&'static str, Strin
 }
 
 /// Phòng nhỏ nhất chứa vật, để đồ đặt trong phòng con không tính cho phòng bao ngoài.
-fn room_of(d: &Design, o: &Object) -> Option<usize> {
+pub fn room_of(d: &Design, o: &Object) -> Option<usize> {
     let p = if o.sunk() { o.front(30.0) } else { [o.x, o.y] };
     (0..d.rooms.len()).filter(|i| d.rooms[*i].contains(p)).min_by_key(|i| d.rooms[*i].area2().abs()).or_else(|| {
         let near = d.rooms.iter().enumerate().map(|(i, r)| (i, r.edge_dist(p))).min_by(|a, b| a.1.total_cmp(&b.1))?;

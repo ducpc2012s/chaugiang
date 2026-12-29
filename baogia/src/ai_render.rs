@@ -303,11 +303,20 @@ fn surface_prompt(board: &Board) -> &'static str {
 
 /// Tạo bản tóm tắt vật liệu & bố cục phòng hiện tại (tiếng Việt để hiển thị cho người dùng xem trước).
 pub fn scene_summary(d: &Design, lib: &Library) -> String {
+    scene_summary_for(d, lib, None)
+}
+
+/// Tóm tắt vật liệu lọc theo đúng phòng đang chụp (`room_id = Some(id)`) hoặc toàn bộ căn hộ (`None`).
+pub fn scene_summary_for(d: &Design, lib: &Library, room_id: Option<u32>) -> String {
+    let target_idx = room_id.and_then(|rid| d.rooms.iter().position(|r| r.id == rid));
     let mut lines: Vec<String> = Vec::new();
     if !d.name.trim().is_empty() {
         lines.push(format!("Công trình: {}", d.name.trim()));
     }
-    for r in &d.rooms {
+    for (idx, r) in d.rooms.iter().enumerate() {
+        if target_idx.is_some_and(|t| t != idx) {
+            continue;
+        }
         let mut s = format!("• {}: cao trần {} mm, sàn {}, tường màu {}", r.name, r.h, floor_label(&r.floor), r.wall);
         if r.ceil.drop > 0 {
             s.push_str(&format!(", trần thạch cao giật cấp {}{}", r.ceil.drop, if r.ceil.led { " có hắt LED" } else { "" }));
@@ -317,6 +326,11 @@ pub fn scene_summary(d: &Design, lib: &Library) -> String {
     let mut wood_count = 0usize;
     let mut decor_names: Vec<String> = Vec::new();
     for o in &d.objects {
+        if let Some(tidx) = target_idx
+            && crate::design::room_of(d, o) != Some(tidx)
+        {
+            continue;
+        }
         if o.kind == crate::design::PRODUCT {
             wood_count += 1;
             if wood_count <= 14 {
@@ -373,6 +387,22 @@ pub fn scene_summary(d: &Design, lib: &Library) -> String {
 
 /// Dựng prompt kiến trúc nội thất chuẩn xác cho Nano Banana từ thiết kế 3D + tuỳ chọn người dùng.
 pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user_prompt: &str, is_refine: bool) -> String {
+    build_prompt_with_camera(d, lib, lighting, style, user_prompt, "", None, is_refine)
+}
+
+/// Dựng prompt kèm thông số ống kính / góc máy kiến trúc và lọc vật liệu theo đúng phòng đang chụp.
+#[allow(clippy::too_many_arguments)]
+pub fn build_prompt_with_camera(
+    d: &Design,
+    lib: &Library,
+    lighting: &str,
+    style: &str,
+    user_prompt: &str,
+    camera_note: &str,
+    room_id: Option<u32>,
+    is_refine: bool,
+) -> String {
+    let target_idx = room_id.and_then(|rid| d.rooms.iter().position(|r| r.id == rid));
     let light_clause = match lighting {
         "warm_evening" => "Warm evening interior lighting: cozy 3000K recessed ceiling downlights, glowing warm recessed LED strips inside glass/display/under-cabinet niches, subtle twilight outside windows, rich atmospheric shadows.",
         "studio" => "Bright, clean, neutral architectural showroom lighting: crisp soft diffused light, balanced white point, accurate true-to-life wood grain and paint colors, minimal harsh glare.",
@@ -383,12 +413,15 @@ pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user
     let style_clause = match style {
         "strict" => "STRICT GEOMETRIC FIDELITY MODE: Preserve 100% of the exact camera perspective, room boundaries, cabinet dimensions, door/drawer divisions, handles, stone countertops, appliances, and fixtures shown in the reference image. Do NOT add, move, or remove furniture. Focus exclusively on photorealistic materials, realistic lighting, reflections, shadows, and surface textures.",
         "magazine" => "EDITORIAL ARCHITECTURAL MAGAZINE MODE: Transform the 3D scene into a luxury interior design photograph (Architectural Digest / Elle Decor quality) while keeping all built-in cabinetry, dimensions, layout, and camera perspective faithful. You may add tasteful, understated finishing touches (subtle sheer curtains on windows, minimal ceramic decor on open shelves or countertops, neat towels in bathroom) without obscuring or altering any cabinets.",
-        _ => "PHOTOREALISTIC INTERIOR PHOTOGRAPHY MODE: Transform the 3D CAD preview into a crisp, ultra-realistic architectural interior photograph captured on a full-frame camera with a 24mm tilt-shift lens (vertical lines straight, f/8 sharpness). Strictly preserve the camera angle, room geometry, every cabinet's placement, proportions, door divisions, handles, appliances, and fixtures, upgrading all surfaces into true-to-life materials.",
+        _ => "PHOTOREALISTIC INTERIOR PHOTOGRAPHY MODE: Transform the 3D CAD preview into a crisp, ultra-realistic architectural interior photograph captured on a full-frame camera with a tilt-shift lens (vertical lines straight, f/8 sharpness). Strictly preserve the camera angle, room geometry, every cabinet's placement, proportions, door divisions, handles, appliances, and fixtures, upgrading all surfaces into true-to-life materials.",
     };
 
-    // Chi tiết bề mặt vật liệu chuẩn từ bảng giá / mẫu 3D.
+    // Chi tiết bề mặt vật liệu chuẩn từ bảng giá / mẫu 3D (ưu tiên đúng phòng đang chụp).
     let mut mat_hints: Vec<String> = Vec::new();
-    for r in &d.rooms {
+    for (idx, r) in d.rooms.iter().enumerate() {
+        if target_idx.is_some_and(|t| t != idx) {
+            continue;
+        }
         mat_hints.push(format!(
             "Room '{}' (ceiling {}mm): floor {}, wall color {}, {}.",
             r.name,
@@ -402,7 +435,8 @@ pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user
             }
         ));
     }
-    for o in d.objects.iter().filter(|o| o.kind == crate::design::PRODUCT).take(14) {
+    let in_scope = |o: &&crate::design::Object| target_idx.is_none_or(|t| crate::design::room_of(d, o) == Some(t));
+    for o in d.objects.iter().filter(|o| o.kind == crate::design::PRODUCT && in_scope(o)).take(14) {
         let name = if !o.name.is_empty() { o.name.as_str() } else { o.product.as_ref().map_or("Cabinet", |p| p.name.as_str()) };
         let spec = o.spec.as_ref().or_else(|| o.product.as_ref().map(|p| &p.spec));
         let front_fin = finish_label(&o.color, lib).unwrap_or_else(|| "matching cabinetry finish".into());
@@ -417,7 +451,7 @@ pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user
         mat_hints.push(line);
     }
     let decor_list: Vec<&str> = d.objects.iter()
-        .filter(|o| o.kind != crate::design::PRODUCT)
+        .filter(|o| o.kind != crate::design::PRODUCT && in_scope(o))
         .filter_map(|o| scene::DECOR.iter().find(|x| x.kind == o.kind).map(|x| x.name))
         .take(16)
         .collect();
@@ -428,13 +462,18 @@ pub fn build_prompt(d: &Design, lib: &Library, lighting: &str, style: &str, user
         ));
     }
 
-    let mut prompt = String::with_capacity(1400);
+    let mut prompt = String::with_capacity(1600);
     if is_refine {
         prompt.push_str("You are refining an existing photorealistic interior render. Keep the room layout, camera perspective, cabinetry proportions, and photorealistic architectural quality intact, and apply ONLY the requested adjustments cleanly without artifacts.\n\n");
     } else {
         prompt.push_str("Convert the attached 3D interior layout viewport into a high-resolution photorealistic architectural interior photograph.\n\n");
     }
     prompt.push_str(style_clause);
+    let cam = camera_note.trim();
+    if !cam.is_empty() && !is_refine {
+        prompt.push_str("\n\nCAMERA & LENS COMPOSITION:\n");
+        prompt.push_str(&cam.chars().take(400).collect::<String>());
+    }
     prompt.push_str("\n\nLIGHTING & MOOD:\n");
     prompt.push_str(light_clause);
     if !mat_hints.is_empty() {

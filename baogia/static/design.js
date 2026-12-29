@@ -2117,7 +2117,18 @@ addEventListener('keydown', e => {
   P2.append(aid2); P3.append(walkPad, aid3);
   craft = crafts({ h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own, spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o), hex: c => C.hexes.get(c)?.[2] || '#f3f1ec', panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
     handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); } });
-  renderAI = createRenderAI({ h, icon, api, toast, getDesignId: () => id, capture3D: (w, hPx) => (v3 ? (v3.sync(), v3.shot(w, hPx)) : ''), flushDesign: flush, getAiMeta: () => C.ai, fileName });
+  renderAI = createRenderAI({
+    h, icon, api, toast,
+    getDesignId: () => id,
+    getDesign: () => S.d,
+    getSel: () => S.sel,
+    isWalkMode: () => !!v3?.walk,
+    captureShot: (camSpec, w, hPx) => (v3 ? (v3.sync(), v3.shotWith(camSpec, w, hPx)) : ''),
+    applyCamera3D: camSpec => { if (v3) { if (flat()) setView('both'); v3.applyShot(camSpec); } },
+    flushDesign: flush,
+    getAiMeta: () => C.ai,
+    fileName,
+  });
   md = elevations({ h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts, lay: o => layOf(o)?.lay || null, bayBox, hex: c => C.hexes.get(c)?.[2] || '#d8d2c8', finish: c => C.hexes.get(c)?.[1], board: c => C.board.get(c), hardware: c => C.hwMap.get(c), company: () => C.company, print: printPages,
     setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; objTab = 'khoang'; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
     opening: o => { const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0); return { kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''), leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1), leaf: C.hexes.get(q.color || 'soi')?.[2], frame: q.kind === 'di' ? '#f1ede5' : C.hexes.get(q.color)?.[2] || '#55555a', hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s] }; } });

@@ -1,5 +1,7 @@
-// Hộp thoại Render AI (Nano Banana · Gemini API) trong trang Thiết kế 3D.
+// Hộp thoại Render AI (Nano Banana · Gemini API) tích hợp Đạo diễn góc máy tự động.
 // Dùng phần tử <dialog> chuẩn theo Modern Web Guidance, tuân thủ CSP tuyệt đối.
+
+import { pickDefaultRoom, suggestShots, applyShotTweaks } from './camera_director.js';
 
 const LIGHTS = [
   ['daylight', 'Ban ngày'],
@@ -43,7 +45,10 @@ function labelOf(list, id) {
   return list.find(x => x[0] === id)?.[1] || id;
 }
 
-export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, flushDesign, getAiMeta, fileName }) {
+export function createRenderAI({
+  h, icon, api, toast, getDesignId, getDesign, getSel, isWalkMode,
+  captureShot, applyCamera3D, flushDesign, getAiMeta, fileName,
+}) {
   let dlg = null;
   let meta = null;
   let items = [];
@@ -51,13 +56,23 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
   let snapUrl = '';
   let active = null; // RenderItem đang xem
   let refineItem = null; // nếu khác null: chỉnh sửa tiếp từ ảnh render này
-  let stageMode = 'compare'; // 'source' | 'compare' | 'result'
+  let stageMode = 'source'; // 'source' | 'compare' | 'result'
+  let dockTab = 'shots'; // 'shots' | 'gallery'
   let splitPct = 50;
   let busy = false;
   let errMsg = '';
   let abortCtrl = null;
   let timerId = 0;
   let startedAt = 0;
+
+  // Trạng thái Đạo diễn góc máy tự động
+  let selectedRoomId = 'all'; // number | 'all'
+  let shots = [];
+  let selectedShotId = 'hero-corner';
+  let shotThumbs = new Map(); // shot.id -> dataURL (256×160)
+  let showTweaks = false;
+  let tweaks = { lensMm: null, heightMm: null, yawDeg: 0, shift: null, virtualBack: null };
+  let liveTimer = 0;
 
   // Cấu hình người dùng chọn trong phiên làm việc
   const cfg = {
@@ -93,11 +108,67 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
     return SHOT_DIMS[cfg.aspect] || SHOT_DIMS.auto;
   }
 
-  function takeSnapshot() {
+  function aspectNum() {
     const [w, hPx] = shotDims();
-    const url = capture3D(w, hPx);
+    return w / hPx;
+  }
+
+  function baseShot() {
+    return shots.find(s => s.id === selectedShotId) || shots[0] || { id: 'current', name: 'Góc 3D hiện tại', mode: 'current', lensMm: 32, heightMm: 1250, shift: 0 };
+  }
+
+  function effectiveShot() {
+    const s = baseShot();
+    if (s.mode === 'current') return s;
+    return applyShotTweaks(s, {
+      lensMm: tweaks.lensMm ?? s.lensMm,
+      heightMm: tweaks.heightMm ?? s.heightMm,
+      yawDeg: tweaks.yawDeg || 0,
+      shift: tweaks.shift ?? s.shift ?? 0,
+      virtualBack: tweaks.virtualBack ?? s.virtualBack,
+    });
+  }
+
+  function resetTweaks() {
+    tweaks = { lensMm: null, heightMm: null, yawDeg: 0, shift: null, virtualBack: null };
+  }
+
+  function takeSnapshot(previewOnly = false) {
+    const [w, hPx] = shotDims();
+    const scale = previewOnly ? 0.65 : 1;
+    const eff = effectiveShot();
+    const url = captureShot(eff, Math.round(w * scale), Math.round(hPx * scale));
     if (url) snapUrl = url;
     return url;
+  }
+
+  function rebuildShots(preferId = null) {
+    const d = getDesign();
+    shots = suggestShots(d, selectedRoomId, aspectNum());
+    shotThumbs.clear();
+    const fallbackId = isWalkMode?.() ? 'current' : (shots.find(s => s.id === 'hero-corner')?.id || shots[1]?.id || 'current');
+    if (preferId && shots.some(s => s.id === preferId)) selectedShotId = preferId;
+    else if (!shots.some(s => s.id === selectedShotId)) selectedShotId = fallbackId;
+    resetTweaks();
+    // Chụp ngay ảnh thu nhỏ cho tất cả góc gợi ý (240×150px, siêu nhanh trên GPU cục bộ).
+    for (const s of shots) {
+      try {
+        const u = captureShot(s, 240, 150);
+        if (u) shotThumbs.set(s.id, u);
+      } catch { /* bỏ qua góc lỗi */ }
+    }
+    takeSnapshot(false);
+  }
+
+  function scheduleLivePreview() {
+    if (liveTimer) cancelAnimationFrame(liveTimer);
+    liveTimer = requestAnimationFrame(() => {
+      liveTimer = 0;
+      const url = takeSnapshot(true);
+      if (!url || !dlg) return;
+      const img = dlg.querySelector('.rai-img-before, .rai-single .rai-img');
+      if (img && !refineItem) img.src = url;
+    });
   }
 
   function currentModelInfo() {
@@ -145,7 +216,8 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
 
   async function refreshState() {
     const id = getDesignId();
-    const res = await (await api(`/thiet-ke/${id}/render`)).json();
+    const qs = typeof selectedRoomId === 'number' ? `?room=${selectedRoomId}` : '';
+    const res = await (await api(`/thiet-ke/${id}/render${qs}`)).json();
     meta = res;
     items = res.items || [];
     sceneSummary = res.sceneSummary || '';
@@ -160,7 +232,15 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
     const d = ensureDialog();
     errMsg = '';
     refineItem = null;
-    takeSnapshot();
+    showTweaks = false;
+    dockTab = 'shots';
+    stageMode = 'source';
+
+    const des = getDesign();
+    const defRoom = pickDefaultRoom(des, getSel?.());
+    selectedRoomId = defRoom ? defRoom.id : 'all';
+    rebuildShots(isWalkMode?.() ? 'current' : 'hero-corner');
+
     const initMeta = getAiMeta();
     if (!meta && initMeta) {
       meta = { ...initMeta };
@@ -171,12 +251,21 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
     try {
       await flushDesign();
       await refreshState();
-      if (!active && items.length && stageMode === 'result') stageMode = 'source';
       render();
     } catch (e) {
       errMsg = e.message || 'Không tải được trạng thái Render AI.';
       render();
     }
+  }
+
+  function cameraPromptNote(eff) {
+    if (!eff || eff.mode === 'current') return '';
+    const bits = [];
+    if (eff.promptHint) bits.push(eff.promptHint);
+    if (eff.mode === 'interior') {
+      bits.push(`Optical spec: ${eff.lensMm}mm full-frame lens, camera height ${(eff.heightMm / 1000).toFixed(2)}m, level 2-point architectural perspective (strict vertical edges).`);
+    }
+    return bits.join(' ');
   }
 
   async function runRender() {
@@ -186,8 +275,10 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
       render();
       return;
     }
-    if (!refineItem && !snapUrl) {
-      takeSnapshot();
+    const eff = effectiveShot();
+    if (!refineItem) {
+      // Luôn chụp lại bản nét đầy đủ trước khi gửi lên Nano Banana.
+      takeSnapshot(false);
       if (!snapUrl) {
         errMsg = 'Chưa chụp được góc nhìn 3D. Hãy bật khung nhìn 3D rồi thử lại.';
         render();
@@ -208,6 +299,8 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
       const payload = {
         image: refineItem ? '' : snapUrl,
         source_render_id: refineItem ? refineItem.id : '',
+        room_id: typeof selectedRoomId === 'number' ? selectedRoomId : null,
+        camera_note: refineItem ? '' : cameraPromptNote(eff),
         model: cfg.model,
         size: cfg.size,
         aspect: cfg.aspect,
@@ -226,6 +319,7 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
         items = [data.item, ...items.filter(x => x.id !== data.item.id)];
         active = data.item;
         stageMode = refineItem ? 'result' : 'compare';
+        dockTab = 'gallery';
         splitPct = 52;
         refineItem = null;
         toast('Render phối cảnh AI thành công!', true);
@@ -257,7 +351,7 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
       items = items.filter(x => x.id !== it.id);
       if (active?.id === it.id) active = items[0] || null;
       if (refineItem?.id === it.id) refineItem = null;
-      if (!active) stageMode = 'source';
+      if (!active) { stageMode = 'source'; dockTab = 'shots'; }
       toast('Đã xoá ảnh render.', true);
       render();
     } catch (e) {
@@ -272,11 +366,113 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
     a.click();
   }
 
+  function selectRoom(nextId) {
+    selectedRoomId = nextId === 'all' ? 'all' : Number(nextId);
+    refineItem = null;
+    stageMode = 'source';
+    dockTab = 'shots';
+    rebuildShots('hero-corner');
+    render();
+    refreshState().then(() => render()).catch(() => { /* giữ tóm tắt cũ */ });
+  }
+
+  function selectShot(sid) {
+    selectedShotId = sid;
+    refineItem = null;
+    resetTweaks();
+    takeSnapshot(false);
+    stageMode = 'source';
+    render();
+  }
+
+  function buildTweakBar(eff) {
+    if (!showTweaks || eff.mode === 'current') return null;
+    const isInterior = eff.mode === 'interior';
+    const base = baseShot();
+    const slider = (lbl, valTxt, attrs) => h('label.rai-tw', {},
+      h('span', {}, lbl, h('b', {}, valTxt)),
+      h('input', { type: 'range', ...attrs })
+    );
+    return h('div.rai-tweaks', {},
+      slider('Ống kính', `${eff.lensMm}mm`, {
+        min: 18, max: 52, step: 1, value: String(eff.lensMm),
+        oninput: e => {
+          tweaks.lensMm = Number(e.target.value);
+          e.target.previousSibling.lastChild.textContent = `${tweaks.lensMm}mm`;
+          scheduleLivePreview();
+        },
+        onchange: () => { takeSnapshot(false); render(); },
+      }),
+      isInterior && slider('Độ cao máy', `${(eff.heightMm / 1000).toFixed(2)}m`, {
+        min: 900, max: 1800, step: 20, value: String(eff.heightMm),
+        oninput: e => {
+          tweaks.heightMm = Number(e.target.value);
+          e.target.previousSibling.lastChild.textContent = `${(tweaks.heightMm / 1000).toFixed(2)}m`;
+          scheduleLivePreview();
+        },
+        onchange: () => { takeSnapshot(false); render(); },
+      }),
+      slider('Lia trái/phải', `${tweaks.yawDeg > 0 ? '+' : ''}${tweaks.yawDeg}°`, {
+        min: -25, max: 25, step: 1, value: String(tweaks.yawDeg),
+        oninput: e => {
+          tweaks.yawDeg = Number(e.target.value);
+          e.target.previousSibling.lastChild.textContent = `${tweaks.yawDeg > 0 ? '+' : ''}${tweaks.yawDeg}°`;
+          scheduleLivePreview();
+        },
+        onchange: () => { takeSnapshot(false); render(); },
+      }),
+      isInterior && slider('Khung lên/xuống', `${Math.round((eff.shift || 0) * -100)}%`, {
+        min: -15, max: 15, step: 1, value: String(Math.round((eff.shift || 0) * -100)),
+        title: 'Dịch khung kiểu ống kính Tilt-Shift (giữ tường đứng thẳng tắp)',
+        oninput: e => {
+          const pct = Number(e.target.value);
+          tweaks.shift = -pct / 100;
+          e.target.previousSibling.lastChild.textContent = `${pct > 0 ? '+' : ''}${pct}%`;
+          scheduleLivePreview();
+        },
+        onchange: () => { takeSnapshot(false); render(); },
+      }),
+      h('div.rai-tw-acts', {},
+        isInterior && h('label.rai-tw-chk', {},
+          h('input', {
+            type: 'checkbox', checked: !!eff.virtualBack,
+            onchange: e => { tweaks.virtualBack = e.target.checked; takeSnapshot(false); render(); },
+          }),
+          h('span', {}, 'Xuyên tường sau lưng')
+        ),
+        h('button', {
+          type: 'button', title: 'Trở về thông số gợi ý chuẩn của góc máy này',
+          onclick: () => { resetTweaks(); takeSnapshot(false); render(); },
+        }, 'Mặc định'),
+        base.pos && h('button', {
+          type: 'button', title: 'Đưa góc máy này ra khung nhìn 3D chính',
+          onclick: () => { applyCamera3D?.(effectiveShot()); toast('Đã áp dụng góc máy này ra khung 3D.', true); },
+        }, 'Đưa ra 3D')
+      )
+    );
+  }
+
   function buildStage() {
+    const d = getDesign();
+    const rooms = d?.rooms || [];
     const hasResult = !!active;
     const effMode = hasResult ? stageMode : 'source';
+    const eff = effectiveShot();
     const srcImg = refineItem ? refineItem.url : snapUrl;
-    const srcLabel = refineItem ? `Ảnh nguồn (${refineItem.created_label})` : '3D gốc';
+    const srcLabel = refineItem
+      ? `Ảnh nguồn (${refineItem.created_label})`
+      : eff.mode === 'current'
+        ? 'Góc 3D hiện tại'
+        : `${eff.name} · ${eff.lensMm}mm${eff.mode === 'interior' ? ' · 2 điểm tụ' : ''}`;
+
+    const roomSel = rooms.length > 0 && h('select.rai-room-sel', {
+      'aria-label': 'Chọn phòng để tự động gợi ý góc máy',
+      disabled: busy,
+      onchange: e => selectRoom(e.target.value),
+    },
+      rooms.map(r => h('option', { value: String(r.id), selected: selectedRoomId === r.id }, `Phòng: ${r.name || 'Không tên'}`)),
+      h('option', { value: 'all', selected: selectedRoomId === 'all' }, 'Toàn bộ căn hộ')
+    );
 
     const modeSeg = hasResult && h('div.tk-seg.rai-mode', { role: 'group', 'aria-label': 'Chế độ xem ảnh' },
       [['source', '3D gốc'], ['compare', 'So sánh'], ['result', 'Render AI']].map(([k, t]) =>
@@ -286,21 +482,26 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
         }, t)));
 
     const topTools = h('div.rai-stage-bar', {},
-      modeSeg || h('span.rai-pill-src', {}, srcLabel),
+      h('div.rai-stage-left', {}, roomSel, modeSeg),
       h('div.rai-stage-acts', {},
+        eff.mode !== 'current' && !refineItem && h('button' + (showTweaks ? '.on' : ''), {
+          type: 'button', disabled: busy, 'aria-pressed': String(showTweaks),
+          title: 'Tinh chỉnh tiêu cự ống kính, độ cao máy và dịch khung Tilt-Shift',
+          onclick: () => { showTweaks = !showTweaks; render(); },
+        }, icon('gear'), h('span', {}, 'Tinh chỉnh góc')),
         h('button', {
-          type: 'button', disabled: busy, title: 'Chụp lại khung nhìn 3D hiện tại theo đúng tỷ lệ đã chọn',
-          onclick: () => { refineItem = null; takeSnapshot(); stageMode = active ? stageMode : 'source'; render(); toast('Đã cập nhật ảnh chụp góc 3D hiện tại.', true); },
-        }, icon('cam'), h('span', {}, 'Chụp lại 3D')),
+          type: 'button', disabled: busy, title: 'Chụp lại tất cả góc gợi ý theo bố cục 3D mới nhất',
+          onclick: () => { refineItem = null; rebuildShots(selectedShotId); stageMode = 'source'; dockTab = 'shots'; render(); toast('Đã cập nhật các góc chụp 3D.', true); },
+        }, icon('cam'), h('span', {}, 'Chụp lại')),
         hasResult && h('button' + (refineItem?.id === active.id ? '.on' : ''), {
           type: 'button', disabled: busy,
-          title: 'Dùng ảnh Render AI này làm đầu vào để yêu cầu chỉnh sửa tiếp (đổi ánh sáng, thêm đồ decor…)',
+          title: 'Dùng ảnh Render AI này làm đầu vào để yêu cầu chỉnh sửa tiếp',
           onclick: () => {
             refineItem = refineItem?.id === active.id ? null : active;
             render();
             if (refineItem) dlg?.querySelector('.rai-prompt')?.focus();
           },
-        }, icon('sparkle'), h('span', {}, refineItem?.id === active.id ? 'Đang chỉnh tiếp' : 'Chỉnh tiếp ảnh này')),
+        }, icon('sparkle'), h('span', {}, refineItem?.id === active.id ? 'Đang chỉnh tiếp' : 'Chỉnh tiếp')),
         hasResult && h('button.primary', { type: 'button', onclick: downloadActive }, icon('save'), h('span', {}, 'Tải ảnh'))
       )
     );
@@ -350,14 +551,43 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
       )
     );
 
-    const noteLine = active?.note && effMode !== 'source' && h('p.rai-note', {}, active.note);
+    const tweakBar = !refineItem && buildTweakBar(eff);
+    const noteLine = !tweakBar && active?.note && effMode !== 'source' && h('p.rai-note', {}, active.note);
 
-    const strip = h('div.rai-strip', {},
-      h('div.rai-strip-head', {},
-        h('b', {}, `Ảnh đã render (${items.length})`),
-        items.length > 0 && h('small.mute', {}, 'Bấm để so sánh, chỉnh tiếp hoặc tải về')
+    // Dải chân 2 tab: Góc máy tự động (điện ảnh) ↔ Ảnh đã render
+    const stripTabs = h('div.rai-strip-head', {},
+      h('div.tk-seg.rai-dock-tabs', { role: 'tablist', 'aria-label': 'Chọn góc máy hoặc xem lịch sử ảnh' },
+        h('button' + (dockTab === 'shots' ? '.on' : ''), {
+          type: 'button', role: 'tab', 'aria-selected': String(dockTab === 'shots'),
+          onclick: () => { dockTab = 'shots'; render(); },
+        }, `Góc máy tự động (${shots.length})`),
+        h('button' + (dockTab === 'gallery' ? '.on' : ''), {
+          type: 'button', role: 'tab', 'aria-selected': String(dockTab === 'gallery'),
+          onclick: () => { dockTab = 'gallery'; render(); },
+        }, `Ảnh đã render (${items.length})`)
       ),
-      items.length
+      h('small.mute', {}, dockTab === 'shots'
+        ? 'Tự động căn thẳng tường 2 điểm tụ · Bấm để đổi góc ngay'
+        : 'Bấm ảnh để so sánh, chỉnh tiếp hoặc tải về')
+    );
+
+    const stripBody = dockTab === 'shots'
+      ? h('div.rai-thumbs.rai-shot-thumbs', {}, shots.map(s => {
+        const isOn = !refineItem && selectedShotId === s.id;
+        const thumb = shotThumbs.get(s.id);
+        return h('div.rai-thumb-wrap.rai-shot-card' + (isOn ? '.on' : ''), {},
+          h('button.rai-thumb', {
+            type: 'button', disabled: busy,
+            title: `${s.name} (${s.badge})${s.virtualBack ? ' · Tự ẩn tường sau lưng' : ''}`,
+            onclick: () => selectShot(s.id),
+          },
+            thumb ? h('img', { src: thumb, alt: s.name }) : h('div.rai-shot-ph', {}, icon('cam')),
+            h('strong', {}, s.name),
+            h('span', {}, s.badge)
+          )
+        );
+      }))
+      : items.length
         ? h('div.rai-thumbs', {}, items.map(it =>
           h('div.rai-thumb-wrap' + (active?.id === it.id ? '.on' : ''), {},
             h('button.rai-thumb', {
@@ -377,10 +607,11 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
               onclick: e => { e.stopPropagation(); deleteItem(it); },
             }, '×')
           )))
-        : h('p.mute.rai-strip-empty', {}, 'Chưa có ảnh render nào cho bản vẽ này. Chọn ánh sáng bên phải rồi bấm “Tạo ảnh Render AI”.')
-    );
+        : h('p.mute.rai-strip-empty', {}, 'Chưa có ảnh render nào cho bản vẽ này. Chọn 1 góc máy ở tab “Góc máy tự động” rồi bấm “Tạo ảnh Render AI”.');
 
-    return h('section.rai-stage', {}, topTools, viewBox, noteLine, strip);
+    const strip = h('div.rai-strip', {}, stripTabs, stripBody);
+
+    return h('section.rai-stage', {}, topTools, viewBox, tweakBar || noteLine, strip);
   }
 
   function buildSide() {
@@ -442,7 +673,7 @@ export function createRenderAI({ h, icon, api, toast, getDesignId, capture3D, fl
           onclick: () => {
             cfg.aspect = k;
             savePrefs();
-            if (!refineItem) takeSnapshot();
+            if (!refineItem) takeSnapshot(false);
             render();
           },
         }, t)))

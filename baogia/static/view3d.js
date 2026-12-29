@@ -8,6 +8,7 @@ import {
 import { relief } from './panel.js';
 import { texture, props } from './texture.js';
 import { walls, segs, poly, arcInfo, outer, holes, niches, bounds, rad, depth, top, labelPoint, roomAt, roomFor, sunken, freePoly, level, parent, blocks, inset, tray, arm, pieces, toPlan } from './geom.js';
+import { lensToFov } from './camera_director.js';
 
 const M = 0.001;
 let seed = 7;
@@ -243,7 +244,7 @@ function buildBent(d, w, mats) {
   for (const [k, j] of [[0, 1], [n - 1, n - 2]]) { const [a, b] = at(k), [c] = at(j), l = Math.hypot(a[0] - c[0], a[1] - c[1]) || 1; quadTo(face, V(a, 0), V(b, 0), V(b, H), V(a, H), [(a[0] - c[0]) / l, 0, (a[1] - c[1]) / l]); }
   const r = roomAt(d, (w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2);
   grp.add(meshOf(face, mats.paint(w.wall), true), meshOf(top, r && w.h < r.h - 5 ? mats.paint(w.wall) : cap())); grp.userData.free = w.id; root.add(grp);
-  return { root, parts: [{ always: true, grp, stub: new Group(), cut: new Group(), doors: [], a: new Vector3(), n: new Vector3() }] };
+  return { root, parts: [{ always: true, grp, stub: new Group(), cut: new Group(), doors: [], a: new Vector3((w.a[0] + w.b[0]) / 2 * M, H / 2, (w.a[1] + w.b[1]) / 2 * M), n: new Vector3() }] };
 }
 /** Tường tự do: khối hai mặt, có cửa, luôn nhìn thấy. */
 function buildFree(d, w, mats) {
@@ -260,7 +261,7 @@ function buildFree(d, w, mats) {
   grp.add(meshOf(face, mats.paint(w.wall), true), meshOf(top, r && w.h < r.h - 5 ? mats.paint(w.wall) : cap())); if (rim.p.length) grp.add(meshOf(rim, rimMat()));
   grp.userData.free = w.id; root.add(grp);
   const doors = w.openings.map(o => { const g = buildOpening(o, mats); g.position.set(...P(o.at * M, o.sill * M, t / 2)); g.rotation.y = -Math.atan2(f.u[1], f.u[0]); g.userData.opening = o.id; root.add(g); return g; });
-  return { root, parts: [{ always: true, grp, stub: new Group(), cut: new Group(), doors, a: new Vector3(), n: new Vector3() }] };
+  return { root, parts: [{ always: true, grp, stub: new Group(), cut: new Group(), doors, a: new Vector3((w.a[0] + w.b[0]) / 2 * M, H / 2, (w.a[1] + w.b[1]) / 2 * M), n: new Vector3() }] };
 }
 /** Trần giật cấp: viền thấp quanh tường, thành đứng và ánh đèn hắt. */
 function buildTray(r, edge, mats, dy) {
@@ -620,6 +621,110 @@ export class View3D {
     const url = this.el.toDataURL('image/png');
     this.marks.visible = true; this.r.setPixelRatio(ratio); this.r.setSize(ow / ratio, oh / ratio, false); this.cam.aspect = ow / oh; this.cam.updateProjectionMatrix(); this.size();
     return url;
+  }
+  /** Chụp ảnh sạch theo góc máy kiến trúc tự động (phối cảnh 2 điểm tụ Tilt-Shift, giữ trần, ẩn tường sau lưng khi phòng hẹp). */
+  shotWith(camSpec, w = 1280, h = 800) {
+    if (!camSpec || camSpec.mode === 'current' || !camSpec.pos || !camSpec.target) return this.shot(w, h);
+    const [ow, oh] = [this.el.width, this.el.height], ratio = this.r.getPixelRatio();
+    const oldPos = this.cam.position.clone(), oldQuat = this.cam.quaternion.clone(), oldFov = this.cam.fov, oldSky = this.sky.intensity;
+    const hiddenItems = [];
+    const interior = camSpec.mode === 'interior';
+    try {
+      this.marks.visible = false;
+      this.r.setPixelRatio(1);
+      this.r.setSize(w, h, false);
+      this.cam.aspect = w / h;
+      this.cam.fov = lensToFov(camSpec.lensMm);
+      this.cam.position.set(camSpec.pos[0], camSpec.pos[1], camSpec.pos[2]);
+      this.cam.lookAt(camSpec.target[0], camSpec.target[1], camSpec.target[2]);
+      const shiftPx = Math.round((camSpec.shift || 0) * h);
+      if (shiftPx !== 0) this.cam.setViewOffset(w, h, 0, shiftPx, w, h);
+      else this.cam.clearViewOffset();
+      this.cam.updateProjectionMatrix();
+      this.cam.updateMatrixWorld();
+      this.sky.intensity = interior ? 1.48 : 0.95;
+
+      const c = this.cam.position, v = new Vector3(), seen = new Set();
+      // Khi lùi máy ra sau tường của phòng hẹp (`virtualBack`), gom các bức tường sau lưng của phòng mục tiêu để ẩn sạch vật chắn ở phòng kế bên.
+      const backWalls = [];
+      if (interior && camSpec.virtualBack && camSpec.roomId) {
+        const targetRoom = this.rooms.get(camSpec.roomId);
+        if (targetRoom) {
+          for (const part of targetRoom.parts) {
+            if (!part.always && v.copy(c).sub(part.a).dot(part.n) <= 0.02) backWalls.push(part);
+          }
+        }
+      }
+      const behindBack = pt => backWalls.some(bw => v.copy(pt).sub(bw.a).dot(bw.n) < -0.02);
+
+      for (const [rid, { parts }] of this.rooms) {
+        const isTarget = camSpec.roomId && rid === camSpec.roomId;
+        for (const part of parts) {
+          let on;
+          if (!interior) {
+            on = part.always || v.copy(c).sub(part.a).dot(part.n) > 0;
+          } else if (isTarget) {
+            on = part.always || !camSpec.virtualBack || v.copy(c).sub(part.a).dot(part.n) > 0.02;
+          } else if (backWalls.length) {
+            // Ẩn tường phòng khác / tường rời nằm phía sau bức tường vừa ẩn (che ống kính).
+            on = !behindBack(part.a) && (part.always || v.copy(c).sub(part.a).dot(part.n) > 0);
+          } else {
+            on = part.always || true;
+          }
+          part.grp.visible = on;
+          part.stub.visible = !interior && !on;
+          if (part.cut) part.cut.visible = !interior;
+          if (on) {
+            part.doors.forEach(d => seen.add(d.userData.opening));
+            (part.see || []).forEach(id => seen.add(id));
+          }
+        }
+      }
+      for (const { parts } of this.rooms.values()) for (const part of parts) for (const d of part.doors) d.visible = seen.has(d.userData.opening);
+      for (const { tray: t } of this.rooms.values()) if (t) { t.risers.visible = c.y < t.y; t.line.visible = c.y >= t.y; }
+
+      if (backWalls.length) {
+        for (const o of this.st.d.objects) {
+          if (roomFor(this.st.d, o)?.id === camSpec.roomId) continue;
+          const it = this.items.get(o.id);
+          if (!it) continue;
+          const pt = new Vector3(o.x * M, (o.z + o.h / 2) * M, o.y * M);
+          if (behindBack(pt)) {
+            it.g.visible = false;
+            hiddenItems.push(it.g);
+          }
+        }
+      }
+
+      this.r.render(this.scene, this.cam);
+      return this.el.toDataURL('image/png');
+    } finally {
+      for (const g of hiddenItems) g.visible = true;
+      this.cam.clearViewOffset();
+      this.cam.fov = oldFov;
+      this.cam.position.copy(oldPos);
+      this.cam.quaternion.copy(oldQuat);
+      this.sky.intensity = oldSky;
+      this.marks.visible = true;
+      this.r.setPixelRatio(ratio);
+      this.r.setSize(ow / ratio, oh / ratio, false);
+      this.cam.aspect = ow / oh;
+      this.cam.updateProjectionMatrix();
+      this.size();
+    }
+  }
+  /** Đưa một góc máy tự động ra khung nhìn 3D chính để người dùng xem hoặc xoay thêm bằng tay. */
+  applyShot(camSpec) {
+    if (!camSpec || !camSpec.pos || !camSpec.target) return;
+    this.stopWalk();
+    this.auto = null;
+    this.cam.clearViewOffset();
+    this.cam.fov = camSpec.mode === 'interior' ? Math.max(38, Math.min(58, lensToFov(camSpec.lensMm))) : 42;
+    this.cam.position.set(camSpec.pos[0], camSpec.pos[1], camSpec.pos[2]);
+    this.ctl.target.set(camSpec.target[0], camSpec.target[1], camSpec.target[2]);
+    this.cam.updateProjectionMatrix();
+    this.ctl.update();
+    this.draw();
   }
 }
 

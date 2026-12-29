@@ -497,12 +497,18 @@ fn render_item_json(design_id: i64, it: &crate::ai_render::RenderItem) -> Value 
     v
 }
 
-pub async fn render_list(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
+#[derive(Deserialize, Default)]
+pub struct RenderListQuery {
+    #[serde(default)]
+    room: Option<u32>,
+}
+
+pub async fn render_list(State(app): S, Path(id): Path<i64>, Query(q): Query<RenderListQuery>) -> Res<Json<Value>> {
     let (d, lib, set) = {
         let s = app.store();
         (load(&s, id)?.0, s.library()?, s.settings()?)
     };
-    let summary = crate::ai_render::scene_summary(&d, &lib);
+    let summary = crate::ai_render::scene_summary_for(&d, &lib, q.room);
     let items: Vec<Value> = crate::ai_render::list_renders(&app.dir, id)?
         .iter()
         .map(|it| render_item_json(id, it))
@@ -521,6 +527,10 @@ pub struct RenderReq {
     image: String,
     #[serde(default)]
     source_render_id: String,
+    #[serde(default)]
+    room_id: Option<u32>,
+    #[serde(default)]
+    camera_note: String,
     #[serde(default)]
     model: String,
     #[serde(default)]
@@ -573,7 +583,16 @@ pub async fn render_run(State(app): S, Path(id): Path<i64>, Json(req): Json<Rend
         (mime, b64, String::new())
     };
 
-    let full_prompt = crate::ai_render::build_prompt(&d, &lib, &lighting, &style, &user_prompt, !refined_from.is_empty());
+    let full_prompt = crate::ai_render::build_prompt_with_camera(
+        &d,
+        &lib,
+        &lighting,
+        &style,
+        &user_prompt,
+        &req.camera_note,
+        req.room_id,
+        !refined_from.is_empty(),
+    );
     let gen_req = crate::ai_render::GenerateReq {
         model: model.clone(),
         prompt: full_prompt,

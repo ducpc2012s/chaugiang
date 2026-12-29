@@ -136,8 +136,26 @@ fn prompt_extracts_real_materials_from_sample_design() {
     let d = design::sample(&lib);
     let summary = ai_render::scene_summary(&d, &lib);
     assert!(summary.contains("Phòng"), "thiếu tên phòng trong tóm tắt: {summary}");
-    let p_fresh = ai_render::build_prompt(&d, &lib, "warm_evening", "strict", "Bật sáng đèn hắt tủ", false);
+    // Lọc đúng theo 1 phòng cụ thể (vd phòng đầu tiên vs phòng vệ sinh).
+    let first_room = &d.rooms[0];
+    let room_sum = ai_render::scene_summary_for(&d, &lib, Some(first_room.id));
+    assert!(room_sum.contains(&first_room.name));
+    if d.rooms.len() > 1 {
+        assert!(!room_sum.contains(&format!("• {}:", d.rooms[1].name)), "lọc phòng không được trộn phòng khác");
+    }
+    let p_fresh = ai_render::build_prompt_with_camera(
+        &d,
+        &lib,
+        "warm_evening",
+        "strict",
+        "Bật sáng đèn hắt tủ",
+        "Hero corner diagonal, 24mm tilt-shift wide lens",
+        Some(first_room.id),
+        false,
+    );
     assert!(p_fresh.contains("STRICT GEOMETRIC FIDELITY"));
+    assert!(p_fresh.contains("CAMERA & LENS COMPOSITION"));
+    assert!(p_fresh.contains("24mm tilt-shift"));
     assert!(p_fresh.contains("3000K"));
     assert!(p_fresh.contains("Bật sáng đèn hắt tủ"));
     let p_refine = ai_render::build_prompt(&d, &lib, "daylight", "magazine", "Thêm rèm voan trắng", true);
@@ -358,9 +376,15 @@ async fn end_to_end_settings_security_render_gallery_and_refine() {
     assert_eq!(r.status(), StatusCode::OK);
     assert!(String::from_utf8(b).unwrap().contains("Chưa cấu hình Gemini API Key"));
 
-    // 11. Asset render_ai.js phục vụ chuẩn
+    // 11. Asset render_ai.js & camera_director.js phục vụ chuẩn, lọc tóm tắt theo phòng hoạt động
     let (r, _) = call(&e.local, "GET", "/static/render_ai.js", "text/plain", "").await;
     assert_eq!(r.status(), StatusCode::OK);
+    let (r, _) = call(&e.local, "GET", "/static/camera_director.js", "text/plain", "").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let (r, b) = call(&e.local, "GET", "/thiet-ke/1/render?room=1", "text/plain", "").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let room_meta: Value = serde_json::from_slice(&b).unwrap();
+    assert!(room_meta["sceneSummary"].as_str().unwrap().contains("Công trình"));
 
     unsafe { std::env::remove_var(ai_render::BASE_URL_ENV) };
 }
