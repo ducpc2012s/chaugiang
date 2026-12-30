@@ -1,6 +1,6 @@
 [package]
 name = "baogia"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 description = "CabiPro — Phần mềm thiết kế 3D, bóc tách CNC và báo giá nội thất"
 publish = false
