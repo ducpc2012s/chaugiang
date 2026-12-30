@@ -13,8 +13,8 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("cai-dat/bieu-tuong.ico")
         .set_manifest_file("cai-dat/ung-dung.manifest")
-        .set("ProductName", "Báo giá Châu Giang")
-        .set("FileDescription", "Báo giá Châu Giang")
+        .set("ProductName", "CabiPro")
+        .set("FileDescription", "CabiPro — Thiết kế 3D, CNC & Báo giá nội thất")
         .set("CompanyName", "Nội Thất Châu Giang")
         .set("ProductVersion", &version)
         .set("FileVersion", &version)

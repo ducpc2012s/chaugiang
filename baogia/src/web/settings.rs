@@ -219,7 +219,7 @@ pub fn login(failed: bool) -> Html {
     page("Đăng nhập", Tab::None, html! {
         form.login.card method="post" action="/dang-nhap" {
             img src="/static/favicon.svg" alt="" width="48" height="48";
-            h1 { "Báo giá Châu Giang" }
+            h1 { "CabiPro" }
             label.f { span { "Mật khẩu" } input type="password" name="password" autofocus required autocomplete="current-password"; }
             @if failed { p.lo { "Mật khẩu chưa đúng." } }
             button.primary { "Vào" }

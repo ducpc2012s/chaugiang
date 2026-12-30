@@ -2,9 +2,9 @@
      trị, nhờ vậy phần mềm tự cập nhật được. Dữ liệu nằm ở
      %LOCALAPPDATA%\BaoGiaChauGiang, bộ cài không đụng tới, kể cả khi gỡ. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Báo giá Châu Giang" Manufacturer="Nội Thất Châu Giang" Version="$(Version)" Language="1033" Codepage="65001"
+  <Package Name="CabiPro" Manufacturer="Nội Thất Châu Giang" Version="$(Version)" Language="1033" Codepage="65001"
            UpgradeCode="7C0B6A52-3D0E-4F1B-9A44-6E2B1C5D8F30" Scope="perUser" InstallerVersion="500" Compressed="yes">
-    <SummaryInformation Description="Phần mềm báo giá đồ gỗ nội thất" />
+    <SummaryInformation Description="CabiPro — Phần mềm thiết kế 3D, bóc tách CNC và báo giá nội thất" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="Máy này đang có bản mới hơn. Hãy gỡ bản đó trong Cài đặt của Windows nếu thật sự muốn dùng bản cũ." />
 
@@ -19,7 +19,7 @@
       </Directory>
     </StandardDirectory>
 
-    <Feature Id="ChinhThuc" Title="Báo giá Châu Giang" Level="1">
+    <Feature Id="ChinhThuc" Title="CabiPro" Level="1">
       <Component Id="UngDung" Directory="INSTALLFOLDER" Guid="B2C1A7E4-58D9-4C3A-8F17-0D9E6A4B7C21">
         <RegistryValue Root="HKCU" Key="Software\BaoGiaChauGiang" Name="UngDung" Type="integer" Value="1" KeyPath="yes" />
         <File Id="BaoGiaExe" Source="$(Exe)" Name="baogia.exe" />
@@ -28,8 +28,8 @@
       </Component>
       <Component Id="LoiTat" Directory="INSTALLFOLDER" Guid="E5D3F0B8-1A6C-4B72-93E5-2F8C7D4A6B19">
         <RegistryValue Root="HKCU" Key="Software\BaoGiaChauGiang" Name="LoiTat" Type="integer" Value="1" KeyPath="yes" />
-        <Shortcut Id="LoiTatStart" Directory="ProgramMenuFolder" Name="Báo giá Châu Giang" Target="[INSTALLFOLDER]baogia.exe" WorkingDirectory="INSTALLFOLDER" Icon="BieuTuong.ico" />
-        <Shortcut Id="LoiTatManHinh" Directory="DesktopFolder" Name="Báo giá Châu Giang" Target="[INSTALLFOLDER]baogia.exe" WorkingDirectory="INSTALLFOLDER" Icon="BieuTuong.ico" />
+        <Shortcut Id="LoiTatStart" Directory="ProgramMenuFolder" Name="CabiPro" Target="[INSTALLFOLDER]baogia.exe" WorkingDirectory="INSTALLFOLDER" Icon="BieuTuong.ico" />
+        <Shortcut Id="LoiTatManHinh" Directory="DesktopFolder" Name="CabiPro" Target="[INSTALLFOLDER]baogia.exe" WorkingDirectory="INSTALLFOLDER" Icon="BieuTuong.ico" />
       </Component>
     </Feature>
     <StandardDirectory Id="ProgramMenuFolder" />

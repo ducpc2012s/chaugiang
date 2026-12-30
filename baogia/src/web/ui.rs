@@ -42,7 +42,7 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
-                title { (title) " · Báo giá Châu Giang" }
+                title { (title) " · CabiPro" }
                 link rel="icon" href="/static/favicon.svg";
                 link rel="stylesheet" href="/static/app.css";
                 script src="/static/early.js" {}
@@ -53,7 +53,7 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
                 @if has_shell {
                     a.skip-link.visually-hidden href="#app" { "Chuyển tới nội dung chính" }
                     header.rail.top {
-                        a.brand href="/" title="Báo giá Châu Giang" aria-label="Báo giá Châu Giang" {
+                        a.brand href="/" title="CabiPro" aria-label="CabiPro" {
                             img src="/static/favicon.svg" alt="" width="30" height="30";
                         }
                         nav aria-label="Chính" {
@@ -79,7 +79,7 @@ pub fn page_with(title: &str, tab: Tab, body: Html, module: Option<&str>) -> Htm
                 @if has_shell {
                     footer.statusbar.noprint {
                         span.sb-left {
-                            b { "Châu Giang" }
+                            b { "CabiPro" }
                             span.sb-sep { "·" }
                             span.sb-hint { (hint) }
                         }

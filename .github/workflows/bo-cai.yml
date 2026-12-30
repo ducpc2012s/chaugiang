@@ -115,10 +115,10 @@ jobs:
             if [ -n "$truoc" ]; then git log --no-merges --format='- %s' "$truoc..$TAG" -- baogia | head -40 > ghi-chu.md; else echo 'Bản phát hành đầu tiên.' > ghi-chu.md; fi
           fi
           jq --rawfile n ghi-chu.md '.notes = ($n | sub("\\s+$"; "") | .[0:4000])' bo-cai/cap-nhat.json > tam.json && mv tam.json bo-cai/cap-nhat.json
-          (cat ghi-chu.md; printf '\n---\n**Cài đặt:** tải `BaoGiaChauGiang.msi` bên dưới, bấm đúp. Máy đã cài sẽ tự thấy bản mới.\n') > trang.md
+          (cat ghi-chu.md; printf '\n---\n**Cài đặt:** tải `CabiPro.msi` bên dưới, bấm đúp. Máy đã cài sẽ tự thấy bản mới.\n') > trang.md
           if [ "$co" = 1 ]; then
-            gh release upload "$TAG" bo-cai/BaoGiaChauGiang.msi --clobber
+            gh release upload "$TAG" bo-cai/CabiPro.msi --clobber
             gh release upload "$TAG" bo-cai/cap-nhat.json --clobber
           else
-            gh release create "$TAG" bo-cai/BaoGiaChauGiang.msi bo-cai/cap-nhat.json --verify-tag --title "Báo giá Châu Giang $V" --notes-file trang.md
+            gh release create "$TAG" bo-cai/CabiPro.msi bo-cai/cap-nhat.json --verify-tag --title "CabiPro $V" --notes-file trang.md
           fi

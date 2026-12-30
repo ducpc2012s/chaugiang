@@ -21,7 +21,7 @@ use tao::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-pub const NAME: &str = "Báo giá Châu Giang";
+pub const NAME: &str = "CabiPro";
 /// Trình cài WebView2 chính thức của Microsoft (Evergreen Bootstrapper).
 const WEBVIEW2_SETUP: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 /// Chờ trang lưu nốt thay đổi trước khi đóng.

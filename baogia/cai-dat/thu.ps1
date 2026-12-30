@@ -22,7 +22,7 @@ function Shot($name) {
 }
 function Procs { @(Get-Process baogia -ErrorAction SilentlyContinue) }
 function Ver { (Invoke-WebRequest "$at/phien-ban" -TimeoutSec 2).Content }
-function Uninst { @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node' | ForEach-Object { Get-ItemProperty "$_\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -like '*Châu Giang*' -or $_.URLInfoAbout -like '*chaugiang*' }) }
+function Uninst { @('HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node' | ForEach-Object { Get-ItemProperty "$_\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -like '*CabiPro*' -or $_.DisplayName -like '*Châu Giang*' -or $_.URLInfoAbout -like '*chaugiang*' }) }
 function Close-App { (Procs) | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Until 'phần mềm đóng' { (Procs).Count -eq 0 } 20 }
 function Drive($step) { node "$env:RUNNER_TEMP\thu\thu.mjs" $step $anh $Version; if ($LASTEXITCODE) { throw "HỎNG bước $step" } }
 function Msi($msiArgs, $log) { $p = Start-Process msiexec -ArgumentList ($msiArgs + " /l*v `"$anh\$log.log`"") -Wait -PassThru; $p.ExitCode }
@@ -33,14 +33,14 @@ try {
   Copy-Item cai-dat/thu.mjs "$env:RUNNER_TEMP\thu\"
   Push-Location "$env:RUNNER_TEMP\thu"; npm init -y | Out-Null; npm install --no-audit --no-fund playwright-core@1 | Out-Null; Pop-Location
 
-  Need ((Msi "/i `"$((Resolve-Path "$Old\BaoGiaChauGiang.msi").Path)`" /qn" 'cai') -eq 0) 'cài bộ cài im lặng'
+  Need ((Msi "/i `"$((Resolve-Path "$Old\CabiPro.msi").Path)`" /qn" 'cai') -eq 0) 'cài bộ cài im lặng'
   Need (Test-Path $exe) 'phần mềm nằm trong hồ sơ người dùng'
   Need ((Procs).Count -eq 0) 'cài im lặng không tự mở'
-  $u = Uninst; Need ($u.Count -eq 1 -and $u[0].DisplayName -ceq 'Báo giá Châu Giang' -and $u[0].DisplayVersion -eq '0.0.1') "có trong danh sách ứng dụng: $($u.DisplayName) $($u.DisplayVersion), $($u.PSPath -replace '.*::')"
+  $u = Uninst; Need ($u.Count -eq 1 -and $u[0].DisplayName -ceq 'CabiPro' -and $u[0].DisplayVersion -eq '0.0.1') "có trong danh sách ứng dụng: $($u.DisplayName) $($u.DisplayVersion), $($u.PSPath -replace '.*::')"
   $kieu = (New-Object -ComObject WindowsInstaller.Installer).ProductInfo($u[0].PSChildName, 'AssignmentType')
   Need ("$kieu" -eq '0') 'cài cho riêng người dùng, không phải cho cả máy'
-  foreach ($d in 'Desktop', 'Programs') { Need (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'Báo giá Châu Giang.lnk')) "lối tắt ở $d" }
-  Need ((Get-Item $exe).VersionInfo.ProductName -ceq 'Báo giá Châu Giang') 'thông tin tệp chạy tiếng Việt'
+  foreach ($d in 'Desktop', 'Programs') { Need (Test-Path (Join-Path ([Environment]::GetFolderPath($d)) 'CabiPro.lnk')) "lối tắt ở $d" }
+  Need ((Get-Item $exe).VersionInfo.ProductName -ceq 'CabiPro') 'thông tin tệp chạy CabiPro'
 
   $web = Start-Process python -ArgumentList "-m http.server 8799 --bind 127.0.0.1 --directory `"$((Resolve-Path $New).Path)`"" -PassThru -WindowStyle Hidden
   Until 'nguồn cập nhật thử' { (Invoke-WebRequest 'http://127.0.0.1:8799/cap-nhat.json' -TimeoutSec 2).StatusCode -eq 200 }
@@ -77,11 +77,11 @@ try {
   Close-App; Start-Process $exe; Until 'mở lại khi bật mạng nội bộ' { (Ver) -eq "baogia $Version" }; Start-Sleep 2
   Start-Process $exe -Wait; Need ((Procs).Count -eq 1) 'bật mạng nội bộ vẫn chỉ một bản chạy'
 
-  Need ((Msi "/i `"$((Resolve-Path "$Old\BaoGiaChauGiang.msi").Path)`" /qn" 'ha-cap') -ne 0) 'không cho cài đè bản cũ'
+  Need ((Msi "/i `"$((Resolve-Path "$Old\CabiPro.msi").Path)`" /qn" 'ha-cap') -ne 0) 'không cho cài đè bản cũ'
   Close-App
-  Need ((Msi "/x `"$((Resolve-Path "$New\BaoGiaChauGiang.msi").Path)`" /qn" 'go') -eq 0) 'gỡ cài đặt'
+  Need ((Msi "/x `"$((Resolve-Path "$New\CabiPro.msi").Path)`" /qn" 'go') -eq 0) 'gỡ cài đặt'
   Need (-not (Test-Path $exe) -and (Uninst).Count -eq 0) 'gỡ sạch phần mềm'
-  Need (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Báo giá Châu Giang.lnk'))) 'gỡ sạch lối tắt'
+  Need (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'CabiPro.lnk'))) 'gỡ sạch lối tắt'
   Need (Test-Path "$data\du-lieu\baogia.db") 'gỡ xong vẫn giữ dữ liệu'
 
   # Tài khoản thường, không có quyền quản trị, tự cài được. Máy dựng là Windows Server, mặc định cấm
@@ -89,8 +89,8 @@ try {
   $k = 'HKLM:\Software\Policies\Microsoft\Windows\Installer'; New-Item $k -Force | Out-Null; Set-ItemProperty $k DisableMSI 0 -Type DWord
   $mk = 'Thu-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'; $sec = ConvertTo-SecureString $mk -AsPlainText -Force
   New-LocalUser khachthu -Password $sec | Out-Null; Add-LocalGroupMember Users khachthu -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Force C:\thu-msi | Out-Null; Copy-Item "$New\BaoGiaChauGiang.msi" C:\thu-msi\; icacls C:\thu-msi /grant 'Users:(OI)(CI)M' | Out-Null
-  $p = Start-Process msiexec -ArgumentList '/i C:\thu-msi\BaoGiaChauGiang.msi /qn /l*v C:\thu-msi\cai.log' -Credential (New-Object pscredential 'khachthu', $sec) -LoadUserProfile -WorkingDirectory C:\thu-msi -Wait -PassThru
+  New-Item -ItemType Directory -Force C:\thu-msi | Out-Null; Copy-Item "$New\CabiPro.msi" C:\thu-msi\; icacls C:\thu-msi /grant 'Users:(OI)(CI)M' | Out-Null
+  $p = Start-Process msiexec -ArgumentList '/i C:\thu-msi\CabiPro.msi /qn /l*v C:\thu-msi\cai.log' -Credential (New-Object pscredential 'khachthu', $sec) -LoadUserProfile -WorkingDirectory C:\thu-msi -Wait -PassThru
   if ($p.ExitCode) { Get-Content C:\thu-msi\cai.log -Tail 40 -ErrorAction SilentlyContinue }
   Need ($p.ExitCode -eq 0 -and (Test-Path 'C:\Users\khachthu\AppData\Local\Programs\BaoGiaChauGiang\baogia.exe')) 'tài khoản không có quyền quản trị cài được'
 } catch {

@@ -1,6 +1,6 @@
-# Báo giá Châu Giang
+# CabiPro
 
-Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ công nghiệp. Viết bằng Rust, là **ứng dụng Windows có cửa sổ riêng**, cài bằng một file MSI, làm việc không cần Internet và tự cập nhật khi có bản mới.
+Phần mềm thiết kế 3D, bóc tách CNC và báo giá cho xưởng sản xuất, thi công nội thất gỗ công nghiệp. Viết bằng Rust, là **ứng dụng Windows có cửa sổ riêng**, cài bằng một file MSI, làm việc không cần Internet và tự cập nhật khi có bản mới.
 
 - **Thiết kế 3D**: dựng lại căn nhà từ số đo khảo sát, kéo thả nội thất, ra khối lượng vật tư và báo giá từ chính bản vẽ.
 - Báo giá cho khách theo **md / m² / cái**, in A4 hoặc lưu PDF, xuất Excel có công thức.
@@ -9,7 +9,7 @@ Phần mềm báo giá cho xưởng sản xuất, thi công nội thất gỗ c�
 
 ## Cài đặt
 
-1. Tải **[BaoGiaChauGiang.msi](https://github.com/ducpc2012s/chaugiang/releases/latest/download/BaoGiaChauGiang.msi)** (Windows 10 hoặc 11, 64-bit). Đường dẫn này luôn trỏ tới bản mới nhất, gửi cho máy khác dùng được ngay.
+1. Tải **[CabiPro.msi](https://github.com/ducpc2012s/chaugiang/releases/latest/download/CabiPro.msi)** (Windows 10 hoặc 11, 64-bit). Đường dẫn này luôn trỏ tới bản mới nhất, gửi cho máy khác dùng được ngay.
 2. Bấm đúp. Không cần quyền quản trị. Cài xong phần mềm tự mở, có lối tắt ở màn hình chính và menu Start.
 
 Bộ cài chưa có chữ ký số nên Windows có thể hiện “Windows protected your PC”: bấm **More info → Run anyway**. Phần mềm dùng Microsoft Edge WebView2 để hiển thị; Windows 11 và phần lớn Windows 10 đã có sẵn, máy thiếu thì phần mềm hỏi rồi tự tải từ Microsoft.
@@ -44,7 +44,7 @@ Trên Windows cần [Rust](https://rustup.rs), Visual Studio Build Tools (C++) v
 cd baogia
 cargo run --release                       # chạy ngay trong cửa sổ
 dotnet tool install --global wix --version 5.0.2
-cai-dat/dung.ps1 -Version 1.0.1           # ra phat-hanh/BaoGiaChauGiang.msi
+cai-dat/dung.ps1 -Version 1.0.1           # ra phat-hanh/CabiPro.msi
 ```
 
 Trên Linux, macOS phần mềm chạy phần máy chủ và mở bằng trình duyệt, chỉ để phát triển. Tuỳ chọn: `--du-lieu <thư mục>`, `--cong <số>`, `--khong-mo` (chỉ chạy máy chủ, không mở cửa sổ).

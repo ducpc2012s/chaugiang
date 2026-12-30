@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::net::TcpListener;
 
-const HELP: &str = "Báo giá Châu Giang — phần mềm báo giá đồ gỗ nội thất
+const HELP: &str = "CabiPro — phần mềm thiết kế 3D, bóc tách CNC và báo giá nội thất
 
 Tuỳ chọn:
   --du-lieu <thư mục>   nơi lưu dữ liệu
@@ -61,7 +61,7 @@ fn start() -> Result<()> {
         baogia::desktop::ensure_webview()?;
     }
     let app = rt.block_on(serve(port, probe, &dir))?;
-    println!("BÁO GIÁ CHÂU GIANG {VERSION} đang chạy tại http://localhost:{port}/\nDữ liệu: {}", dir.display());
+    println!("CabiPro {VERSION} đang chạy tại http://localhost:{port}/\nDữ liệu: {}", dir.display());
     web::watch(app.clone());
 
     #[cfg(windows)]

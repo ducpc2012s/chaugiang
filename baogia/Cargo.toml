@@ -2,7 +2,7 @@
 name = "baogia"
 version = "1.7.0"
 edition = "2024"
-description = "Phần mềm báo giá đồ gỗ nội thất công nghiệp — Nội Thất Châu Giang"
+description = "CabiPro — Phần mềm thiết kế 3D, bóc tách CNC và báo giá nội thất"
 publish = false
 
 [dependencies]
