@@ -68,10 +68,10 @@ fn v8_library_adds_all_10_models_and_keeps_upgrade_non_destructive() {
 }
 
 #[test]
-fn all_18_builtin_combos_are_valid_priced_and_cuttable() {
+fn all_20_builtin_combos_are_valid_priced_and_cuttable() {
     let lib = seed::library();
     let list = combos::builtin_combos(&lib);
-    assert_eq!(list.len(), 18, "phải có đủ 18 bộ combo dựng sẵn");
+    assert_eq!(list.len(), 20, "phải có đủ 20 bộ combo dựng sẵn");
 
     for c in &list {
         assert!(!c.pieces.is_empty(), "combo {} trống", c.id);
@@ -188,11 +188,11 @@ async fn custom_combo_http_crud_and_group_roundtrip() {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers().get("x-goto").unwrap(), "/thiet-ke/1");
 
-    // 1. GET /thiet-ke/1/du-lieu trả về đủ 18 combo mẫu và 6 phong cách
+    // 1. GET /thiet-ke/1/du-lieu trả về đủ 20 combo mẫu và 6 phong cách
     let (s, txt) = req(&e.local, "GET", "/thiet-ke/1/du-lieu", None).await;
     assert_eq!(s, StatusCode::OK);
     let data: Value = serde_json::from_str(&txt).unwrap();
-    assert_eq!(data["combos"].as_array().unwrap().len(), 18);
+    assert_eq!(data["combos"].as_array().unwrap().len(), 20);
     assert_eq!(data["stylePresets"].as_array().unwrap().len(), 6);
 
     // 2. Lưu Combo của xưởng qua POST /thiet-ke/combo (tự chuẩn hoá dx, dy về tâm)
@@ -214,11 +214,11 @@ async fn custom_combo_http_crud_and_group_roundtrip() {
     // Kiểm tra chuẩn hoá tâm: dx của cả hai tủ có cùng x=1000 nên sau chuẩn hoá dx = 0.0
     assert_eq!(saved["combo"]["pieces"][0]["dx"].as_f64().unwrap(), 0.0);
 
-    // Kiểm tra xuất hiện trong /du-lieu (18 + 1 = 19)
+    // Kiểm tra xuất hiện trong /du-lieu (20 + 1 = 21)
     let (s, txt2) = req(&e.local, "GET", "/thiet-ke/1/du-lieu", None).await;
     assert_eq!(s, StatusCode::OK);
     let data2: Value = serde_json::from_str(&txt2).unwrap();
-    assert_eq!(data2["combos"].as_array().unwrap().len(), 19);
+    assert_eq!(data2["combos"].as_array().unwrap().len(), 21);
 
     // 3. Từ chối payload lỗi
     let (s, _) = req(&e.local, "POST", "/thiet-ke/combo", Some(json!({ "name": "   ", "pieces": [] }))).await;
@@ -234,7 +234,7 @@ async fn custom_combo_http_crud_and_group_roundtrip() {
     assert_eq!(s, StatusCode::OK);
     let (_, txt3) = req(&e.local, "GET", "/thiet-ke/1/du-lieu", None).await;
     let data3: Value = serde_json::from_str(&txt3).unwrap();
-    assert_eq!(data3["combos"].as_array().unwrap().len(), 18);
+    assert_eq!(data3["combos"].as_array().unwrap().len(), 20);
 
     // 5. Object.group lưu và đọc lại nguyên vẹn qua PUT /thiet-ke/1
     let mut design_val = data3["design"].clone();

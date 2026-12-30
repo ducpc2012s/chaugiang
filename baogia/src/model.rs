@@ -163,10 +163,75 @@ Shape {
     Box = "thung", "Thùng tủ";
     Corner = "goc", "Tủ góc liền khối (chữ L)";
     Flat = "tamphang", "Tấm phẳng (vách ốp, mặt)";
+    Wall = "vach", "Vách ốp tường / vách ngăn";
+    Altar = "bantho", "Bàn thờ / Tủ thờ";
     Bed = "giuong", "Giường";
     Desk = "ban", "Bàn";
     Free = "tudo", "Tự khai báo chi tiết";
 });
+
+choices!(/// 12 kiểu cấu tạo vách ốp tường & vách ngăn trang trí.
+WallStyle {
+    TvMarble = "tv-da", "Vách TV đá vân mây + lam sóng LED";
+    FullSlats = "lam-inox", "Vách lam sóng toàn khổ + nẹp inox";
+    ShadowGap = "ron-am", "Vách phẳng ghép khổ lớn chạy ron đen";
+    Headboard = "dau-giuong", "Vách đầu giường bọc nỉ / da + chỉ đồng";
+    Wainscot = "phao-chi", "Vách phào chỉ tân cổ điển";
+    FlutedArch = "bo-cong", "Vách rãnh sáo bo cong Japandi + LED";
+    MirrorGlass = "kinh-nhom", "Vách gương thủy trà & kính sọc khung nhôm";
+    LayeredNiche = "giat-cap", "Vách giật cấp 3D + hốc kệ LED";
+    DividerCnc = "ngan-cnc", "Vách ngăn nan gỗ + CNC + bệ tủ";
+    ConcreteWood = "be-tong", "Vách bê tông / đá xám ghép gỗ + LED";
+    HiddenDoor = "cua-an", "Vách ốp kết hợp cửa ẩn / giấu khuôn";
+    AltarWall = "vach-tho", "Vách thờ CNC + hậu ốp gỗ & tranh Trúc Chỉ";
+});
+
+impl Default for WallStyle {
+    fn default() -> Self {
+        WallStyle::TvMarble
+    }
+}
+
+impl WallStyle {
+    pub fn is_default(&self) -> bool {
+        *self == WallStyle::TvMarble
+    }
+    /// Vách sử dụng 2 tông màu/vật liệu (màu gỗ chính + màu đá/nỉ/bê tông/hốc kệ).
+    pub fn two_tone(self) -> bool {
+        matches!(
+            self,
+            WallStyle::TvMarble
+                | WallStyle::Headboard
+                | WallStyle::LayeredNiche
+                | WallStyle::DividerCnc
+                | WallStyle::ConcreteWood
+                | WallStyle::AltarWall
+        )
+    }
+    /// Vách ngăn phòng độc lập thay vì ốp sát tường.
+    pub fn is_divider(self) -> bool {
+        self == WallStyle::DividerCnc
+    }
+}
+
+choices!(/// 3 kiểu cấu tạo bàn thờ / tủ thờ chuẩn thước Lỗ Ban.
+AltarStyle {
+    Hanging = "treo", "Bàn thờ treo tường + tấm chống ám khói";
+    Standing = "dung", "Bàn thờ đứng hiện đại + bàn cơm lồng gọn";
+    Cabinet = "tu-tho", "Tủ thờ kín có khay rút + ngăn kéo & cánh";
+});
+
+impl Default for AltarStyle {
+    fn default() -> Self {
+        AltarStyle::Standing
+    }
+}
+
+impl AltarStyle {
+    pub fn is_default(&self) -> bool {
+        *self == AltarStyle::Standing
+    }
+}
 
 choices!(/// Kiểu bề mặt ván, quyết định khả năng phay CNC, độ bóng 3D và kiểm tra tương thích.
 BoardSurface {
@@ -933,6 +998,9 @@ pub struct Spec {
     /// Kiểu cánh và tay nắm chung của tủ; từng ô, từng cánh có thể đặt khác.
     pub style: DoorStyle,
     pub pull: Pull,
+    /// Vị trí đặt tay nắm chung của tủ (Tự động / Trên / Dưới / Trái / Phải).
+    #[serde(default, skip_serializing_if = "PullPos::is_auto")]
+    pub pull_pos: PullPos,
     /// Kiểu riêng của từng cánh lùa, từ trái sang.
     pub leaves: Vec<Leaf>,
     /// Nét khoét trên các tấm không thuộc khoang nào (tủ cánh lùa, tủ góc, bàn, kệ…).
@@ -952,6 +1020,12 @@ pub struct Spec {
     /// Các tấm ván rời đặt thêm trực tiếp trong 3D của tủ.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_panels: Vec<ExtraPanel>,
+    /// Kiểu cấu tạo vách ốp / vách ngăn (dùng khi `shape == Shape::Wall`).
+    #[serde(default, skip_serializing_if = "WallStyle::is_default")]
+    pub wall_style: WallStyle,
+    /// Kiểu cấu tạo bàn thờ / tủ thờ (dùng khi `shape == Shape::Altar`).
+    #[serde(default, skip_serializing_if = "AltarStyle::is_default")]
+    pub altar_style: AltarStyle,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -969,8 +1043,9 @@ impl Default for Spec {
             end_panels: 0, hinge: s(), slide: s(), handle: s(), leg: s(),
             sliding: 0, slider: s(), track: s(), arm: 0, cabins: vec![], ends: [End::default(); 2],
             parts: vec![], extras: vec![],
-            style: DoorStyle::Flat, pull: Pull::Bar, leaves: vec![], cuts: vec![], plan: CornerPlan::Ell, recess: 0,
+            style: DoorStyle::Flat, pull: Pull::Bar, pull_pos: PullPos::Auto, leaves: vec![], cuts: vec![], plan: CornerPlan::Ell, recess: 0,
             wall_mount: false, led: false, panel_edits: std::collections::BTreeMap::new(), extra_panels: vec![],
+            wall_style: WallStyle::default(), altar_style: AltarStyle::default(),
         }
     }
 }

@@ -119,8 +119,42 @@ pub fn shapes(x: &Exploded, s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, b
             let panel = p.panel.map(|i| &x.panels[i]);
             let area = book.board(&p.board).is_some_and(|b| b.by_area);
             let (k, m, r) = match p.role {
-                Role::Insert => (Kind::Box, match p.board.as_str() { "may" => "may", "guong" => "guong", _ => "kinh" }, 0),
-                _ if area => (Kind::Box, "kinh", 0),
+                Role::Insert => (
+                    Kind::Box,
+                    match p.board.as_str() {
+                        "may" => "may",
+                        "guong" => "guong",
+                        "kinh-soc" => "kinhsoc",
+                        "mdf-cnc" => "cnc",
+                        "pvc-da" | "boc-ni" => "thung",
+                        "lam-song" => "canh",
+                        _ => "kinh",
+                    },
+                    0,
+                ),
+                Role::Cushion => (Kind::Round, "thung", 12),
+                Role::TrimGold => (Kind::Box, "vang", 0),
+                Role::TrimDark => (Kind::Box, "denmo", 0),
+                Role::TrimFront => (Kind::Box, "canh", 0),
+                Role::CncDecor => (Kind::Box, "cnc", 0),
+                Role::Halo => (Kind::CylZ, "trucchi", 0),
+                Role::MetalLight => (Kind::Box, "inox", 0),
+                Role::MetalDark => (Kind::Box, "inoxtoi", 0),
+                Role::GlassDark => (Kind::Box, "kinhden", 0),
+                Role::Ceramic => (Kind::Round, "su", 4),
+                _ if area => (
+                    Kind::Box,
+                    match p.board.as_str() {
+                        "pvc-da" | "boc-ni" => "thung",
+                        "lam-song" => "canh",
+                        "kinh-soc" => "kinhsoc",
+                        "mdf-cnc" => "cnc",
+                        "guong" => "guong",
+                        "may" => "may",
+                        _ => "kinh",
+                    },
+                    0,
+                ),
                 Role::Front => (Kind::Box, "canh", 0),
                 Role::Carcass => (Kind::Box, "thung", 0),
                 Role::Back => (Kind::Box, "hau", 0),
@@ -140,6 +174,8 @@ pub fn shapes(x: &Exploded, s: &Spec, (w, d, h): (i64, i64, i64), stone: bool, b
                 Motion::Shift(n) => Some([3, n, 0]),
                 Motion::Fold(x, fold) => Some([4, x, fold]),
                 Motion::Lift(y, z) => Some([5, y, z]),
+                Motion::LiftFold(top_y, mid_y) => Some([6, top_y, mid_y]),
+                Motion::PullDown(dz, dy) => Some([7, dz, dy]),
             };
             let (mut o, mut size, mut shape) = (p.o, p.d, None);
             if let Some(q) = panel.filter(|q| !q.form.plain()) {
@@ -237,8 +273,10 @@ pub const DECOR: &[Decor] = &[
     dc(BE, "bep-tu", "Bếp từ âm", [750, 440, 8], 850, true, "den", "mat"),
     dc(BE, "chau", "Chậu rửa 2 hố + vòi", [800, 460, 330], 850, true, "trang", "mat"),
     dc(BE, "chau-don", "Chậu rửa 1 hố lớn + vòi rút", [680, 460, 360], 850, true, "xam-dam", "mat"),
-    dc(BE, "hut-mui", "Hút mùi áp tường", [750, 480, 650], 1550, true, "den", "tren-bep"),
-    dc(BE, "hut-mui-am", "Hút mùi âm tủ", [700, 320, 260], 1450, true, "xam-nhat", "tren-bep"),
+    dc(BE, "hut-mui", "Hút mùi áp tường chữ T", [750, 480, 650], 1550, true, "den", "tren-bep"),
+    dc(BE, "hut-mui-am", "Hút mùi âm tủ kéo rút", [700, 320, 260], 1450, true, "xam-nhat", "tren-bep"),
+    dc(BE, "hut-mui-kinh-vat", "Hút mùi kính vát nghiêng", [700, 400, 820], 1450, true, "den", "tren-bep"),
+    dc(BE, "hut-mui-kinh-cong", "Hút mùi kính cong áp tường", [700, 480, 620], 1450, true, "xam-nhat", "tren-bep"),
     dc(BE, "lo-nuong", "Lò nướng âm tủ", [595, 550, 595], 850, true, "den", "lo"),
     dc(BE, "lo-vi-song", "Lò vi sóng âm tủ", [595, 420, 385], 1450, true, "den", "lo"),
     dc(BE, "tu-ruou-lanh", "Tủ bảo quản rượu vang", [600, 580, 810], 0, true, "den", "khoang"),
@@ -307,7 +345,7 @@ pub fn is_soft(kind: &str) -> bool {
             | "gia-khan" | "binh-nong-lanh"
             | "may-tinh" | "tv" | "den-ban" | "cay-nho" | "ghe-an" | "ghe-bar" | "ghe-xoay" | "don"
             | "rem" | "tranh" | "guong" | "den-tha" | "den-op" | "quat-tran" | "den-tuong"
-            | "dieu-hoa" | "hut-mui" | "hut-mui-am"
+            | "dieu-hoa" | "hut-mui" | "hut-mui-am" | "hut-mui-kinh-vat" | "hut-mui-kinh-cong"
     ) || is_point(kind)
 }
 /// Điểm chờ điện, nước đo tại hiện trường.
@@ -522,6 +560,33 @@ pub fn decor_prims(kind: &str, (w, d, h): (i64, i64, i64)) -> Vec<Prim> {
             add!(Box, [w * 20 / 100, 0, 24], [w * 18 / 100, 5, 34], "densang");
             add!(Box, [w * 62 / 100, 0, 24], [w * 18 / 100, 5, 34], "densang");
             add!(Box, [18, visor / 2 - 9, d - 2], [w - 36, 18, 3], "kinhden");
+        }
+        "hut-mui-kinh-vat" => {
+            // Hút mùi kính vát nghiêng: ống khói đứng áp tường + hộp động cơ sau + mặt kính đen nghiêng 26° + nẹp inox + LED
+            let chim_w = (w * 38 / 100).clamp(180, 280);
+            let body_h = (h * 52 / 100).clamp(240, 420);
+            add!(Box, [(w - chim_w) / 2, body_h * 60 / 100, 0], [chim_w, (h - body_h * 60 / 100).max(80), (d * 56 / 100).max(120)], M);
+            add!(Box, [18, 28, 0], [(w - 36).max(80), (body_h * 75 / 100).max(100), (d * 48 / 100).max(100)], "denmo");
+            let cy = 22 + body_h / 2;
+            let cz = (d * 62 / 100).max(110);
+            p.push(Prim { t: Some([0, cy, cz, 2600]), ..prim(Kind::Box, [0, 22, (cz - 22).max(10)], [w, body_h, 44], "kinhden", 0) });
+            p.push(Prim { t: Some([0, cy, cz, 2600]), ..prim(Kind::Box, [10, 22 + body_h * 58 / 100, (cz + 20).max(30)], [(w - 20).max(40), 12, 4], "inox", 0) });
+            p.push(Prim { t: Some([0, cy, cz, 2600]), ..prim(Kind::Box, [w / 2 - 60, 22 + body_h * 72 / 100, (cz + 20).max(30)], [120, 8, 4], "densang", 0) });
+            add!(Box, [w * 20 / 100, 12, (d * 34 / 100).max(40)], [w * 16 / 100, 6, 36], "densang");
+            add!(Box, [w * 64 / 100, 12, (d * 34 / 100).max(40)], [w * 16 / 100, 6, 36], "densang");
+        }
+        "hut-mui-kinh-cong" => {
+            // Hút mùi kính cong áp tường: ống khói inox + thân hộp động cơ + vòm kính cong cường lực + lưới lọc + LED
+            let chim_w = (w * 38 / 100).clamp(180, 280);
+            let box_w = (w * 64 / 100).max(260);
+            add!(Box, [(w - chim_w) / 2, 130, 0], [chim_w, (h - 130).max(80), (d * 54 / 100).max(120)], "inox");
+            add!(Round, [(w - box_w) / 2, 24, 10], [box_w, 115, (d * 78 / 100).max(160)], "inox", 6);
+            add!(Round, [0, 48, 0], [w, 20, d], "kinh", 10);
+            add!(Round, [16, 62, 12], [(w - 32).max(60), 14, (d - 28).max(60)], "kinh", 8);
+            add!(Box, [(w - box_w) / 2 + 24, 20, 32], [(box_w - 48).max(60), 6, (d * 62 / 100).max(100)], "inoxtoi");
+            add!(Box, [(w - box_w) / 2 + 30, 54, (d * 78 / 100).max(160) + 6], [(box_w - 60).max(60), 34, 6], "kinhden");
+            add!(Box, [w * 22 / 100, 22, 24], [w * 14 / 100, 5, 32], "densang");
+            add!(Box, [w * 64 / 100, 22, 24], [w * 14 / 100, 5, 32], "densang");
         }
         "lo-nuong" => {
             add!(Box, [0, 0, 0], [w, h, d - 20], "xamtoi");

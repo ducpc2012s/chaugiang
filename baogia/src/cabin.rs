@@ -86,11 +86,13 @@ pub struct Zone {
     /// Màu riêng của đợt / vách bên trong ô này; rỗng = theo màu thùng của tủ.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub box_color: String,
-    /// Kiểu cánh, tay nắm riêng của ô; không có = theo tủ.
+    /// Kiểu cánh, tay nắm và vị trí tay nắm riêng của ô; không có = theo tủ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<DoorStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pull: Option<Pull>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_pos: Option<PullPos>,
     /// Kiểu riêng của từng cánh (từ trái sang) hoặc từng ngăn kéo (từ dưới lên).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub leaves: Vec<Leaf>,
@@ -127,7 +129,7 @@ impl Default for Zone {
         Zone {
             kind: ZoneKind::Door, h: 0, n: 0, side: 0, shelves: 0, inner: 0, rod: false, front: String::new(),
             front_color: String::new(), box_color: String::new(),
-            style: None, pull: None, leaves: vec![], cuts: vec![], rack: Rack::None, rack_h: 0, led: false,
+            style: None, pull: None, pull_pos: None, leaves: vec![], cuts: vec![], rack: Rack::None, rack_h: 0, led: false,
             shelf_ys: vec![], shelf_inset: 0, drawer_hs: vec![], slide: String::new(), hinge: String::new(), extras: vec![],
         }
     }
@@ -138,6 +140,109 @@ impl Zone {
     pub fn look(&self, s: &Spec, j: usize) -> (DoorStyle, Pull) {
         let l = self.leaves.get(j).copied().unwrap_or_default();
         (l.style.or(self.style).unwrap_or(s.style), l.pull.or(self.pull).unwrap_or(s.pull))
+    }
+    /// Vị trí đặt tay nắm của cánh / mặt ngăn kéo thứ `j`.
+    pub fn pull_pos(&self, s: &Spec, j: usize) -> PullPos {
+        let l = self.leaves.get(j).copied().unwrap_or_default();
+        l.pull_pos.or(self.pull_pos).unwrap_or(s.pull_pos)
+    }
+}
+
+crate::choices!(/// Kiểu cấu tạo khoang tủ bếp trên để lắp máy hút mùi (01–06).
+HoodStyle {
+    None = "khong", "Khoang tủ thường";
+    Telescopic = "am-keo", "01 · Hút mùi âm tủ kéo rút";
+    Integrated = "am-kin", "02 · Hút mùi âm toàn phần cánh phủ kín";
+    TWall = "chu-t", "03 · Hút mùi chữ T áp tường + tủ trán";
+    SlantedGlass = "kinh-vat", "04 · Hút mùi kính vát / kính cong + hộp che ống";
+    MantelCanopy = "co-dien", "05 · Chụp ống khói Tân Cổ Điển";
+    SpiceLed = "ke-led", "06 · Giật cấp kệ gia vị hở LED";
+});
+
+impl Default for HoodStyle {
+    fn default() -> Self {
+        HoodStyle::None
+    }
+}
+
+impl HoodStyle {
+    pub fn is_none(&self) -> bool {
+        *self == HoodStyle::None
+    }
+    /// Nhãn ngắn dùng trên mặt đứng 2D và tóm tắt cấu tạo.
+    pub fn short(self) -> &'static str {
+        match self {
+            HoodStyle::None => "",
+            HoodStyle::Telescopic => "Hút mùi âm kéo",
+            HoodStyle::Integrated => "Hút mùi âm kín",
+            HoodStyle::TWall => "Hút mùi chữ T",
+            HoodStyle::SlantedGlass => "Hút mùi kính vát",
+            HoodStyle::MantelCanopy => "Chụp cổ điển",
+            HoodStyle::SpiceLed => "Hút mùi + kệ LED",
+        }
+    }
+}
+
+crate::choices!(/// Kiểu khoang giá bát đĩa 2 tầng (tủ bếp trên), đi kèm sẵn giá bát inox 304 và thiết bị nâng hạ cánh.
+DishRack {
+    None = "khong", "Khoang tủ thường";
+    PullDownBlumHf = "nh-blum-hf", "Giá bát 2 tầng nâng hạ + Tay nâng gập đôi Blum Aventos HF";
+    PullDownBlumHk = "nh-blum-hk", "Giá bát 2 tầng nâng hạ + Tay nâng 1 cánh Blum Aventos HK";
+    PullDownPiston = "nh-thuy-luc", "Giá bát 2 tầng nâng hạ + Tay nâng thủy lực";
+    PullDownSwing = "nh-canh-mo", "Giá bát 2 tầng nâng hạ + Cánh mở đôi";
+    FixedBlumHf = "cd-blum-hf", "Giá bát 2 tầng cố định + Tay nâng gập đôi Blum Aventos HF";
+});
+
+#[allow(clippy::derivable_impls)]
+impl Default for DishRack {
+    fn default() -> Self {
+        DishRack::None
+    }
+}
+
+impl DishRack {
+    pub fn is_none(&self) -> bool {
+        *self == DishRack::None
+    }
+    /// Có phải giá bát nâng hạ (kéo xuống được) hay không.
+    pub fn is_pulldown(self) -> bool {
+        !matches!(self, DishRack::None | DishRack::FixedBlumHf)
+    }
+    /// Cánh gập đôi nâng lên (Blum Aventos HF).
+    pub fn is_bifold(self) -> bool {
+        matches!(self, DishRack::PullDownBlumHf | DishRack::FixedBlumHf)
+    }
+    /// 1 cánh nâng nguyên tấm (Blum Aventos HK / tay nâng thủy lực).
+    pub fn is_single_lift(self) -> bool {
+        matches!(self, DishRack::PullDownBlumHk | DishRack::PullDownPiston)
+    }
+    /// Mã phụ kiện giá bát đĩa inox 304 đi kèm trong bảng giá.
+    pub fn rack_hw(self) -> Option<&'static str> {
+        match self {
+            DishRack::None => None,
+            DishRack::FixedBlumHf => Some("gia-bat"),
+            _ => Some("gia-bat-nh"),
+        }
+    }
+    /// Mã phụ kiện tay nâng cánh đi kèm trong bảng giá.
+    pub fn lift_hw<'a>(self, default_lift: &'a str) -> Option<&'a str> {
+        match self {
+            DishRack::PullDownBlumHf | DishRack::FixedBlumHf => Some("tay-nang-blum"),
+            DishRack::PullDownBlumHk => Some("tay-nang-blum-hk"),
+            DishRack::PullDownPiston => Some(default_lift),
+            DishRack::PullDownSwing | DishRack::None => None,
+        }
+    }
+    /// Nhãn ngắn dùng trên mặt đứng 2D và tóm tắt cấu tạo.
+    pub fn short(self) -> &'static str {
+        match self {
+            DishRack::None => "",
+            DishRack::PullDownBlumHf => "Giá bát nâng hạ · Blum HF",
+            DishRack::PullDownBlumHk => "Giá bát nâng hạ · Blum HK",
+            DishRack::PullDownPiston => "Giá bát nâng hạ · Thủy lực",
+            DishRack::PullDownSwing => "Giá bát nâng hạ · 2 cánh",
+            DishRack::FixedBlumHf => "Giá bát cố định · Blum HF",
+        }
     }
 }
 
@@ -163,6 +268,15 @@ pub struct Cabin {
     /// Chiều sâu riêng của khoang (mm; 0 = theo chiều sâu tủ).
     #[serde(skip_serializing_if = "is_zero_i64")]
     pub depth: i64,
+    /// Kiểu khoang lắp máy hút mùi (áp dụng cho tủ bếp trên).
+    #[serde(default, skip_serializing_if = "HoodStyle::is_none")]
+    pub hood: HoodStyle,
+    /// Ẩn hình minh hoạ máy hút mùi 3D tích hợp (khi xưởng muốn tự đặt thiết bị rời).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_hood: bool,
+    /// Kiểu khoang giá bát đĩa 2 tầng (kèm sẵn giá bát inox 304 và tay nâng Blum / thủy lực).
+    #[serde(default, skip_serializing_if = "DishRack::is_none")]
+    pub dish: DishRack,
 }
 
 /// Quy cách tấm ván hồi ở đầu kết thúc tủ (trái hoặc phải).
@@ -490,7 +604,15 @@ impl Spec {
         if self.cabins.is_empty() { (self.drawer_modules > 0 && !self.slides()) || self.inner_drawers > 0 } else { self.zones().any(|z| z.kind == ZoneKind::Drawer || z.inner > 0) }
     }
     pub fn has_lift(&self) -> bool {
-        !self.slides() && self.zones().any(|z| z.kind == ZoneKind::Lift)
+        !self.slides()
+            && (self.zones().any(|z| z.kind == ZoneKind::Lift)
+                || self.cabins.iter().any(|c| c.dish == DishRack::PullDownPiston))
+    }
+    pub fn has_hood(&self) -> bool {
+        self.shape == Shape::Box && !self.slides() && self.cabins.iter().any(|c| !c.hood.is_none())
+    }
+    pub fn has_dish(&self) -> bool {
+        self.shape == Shape::Box && !self.slides() && self.cabins.iter().any(|c| !c.dish.is_none())
     }
     /// Các cặp kiểu cánh, tay nắm đang dùng trên tủ.
     pub fn looks(&self) -> Vec<(DoorStyle, Pull)> {
@@ -519,10 +641,12 @@ impl Spec {
         let mut out = vec![];
         let mut say = |k: &str, v: serde_json::Value| out.push(format!("{k}{v}"));
         let (plain, z0) = (Spec::default(), Zone::default());
-        if self.style != plain.style || self.pull != plain.pull { say("s", json!((self.style, self.pull))); }
+        if self.style != plain.style || self.pull != plain.pull || self.pull_pos != plain.pull_pos { say("s", json!((self.style, self.pull, self.pull_pos))); }
         if self.slides() && !self.leaves.is_empty() { say("l", json!(self.leaves)); }
         if !self.cuts.is_empty() { say("c", json!(self.cuts)); }
         if self.shape == Shape::Corner && self.plan != plain.plan { say("p", json!(self.plan)); }
+        if self.shape == Shape::Wall && !self.wall_style.is_default() { say("ws", json!(self.wall_style)); }
+        if self.shape == Shape::Altar && !self.altar_style.is_default() { say("as", json!(self.altar_style)); }
         if self.recess > 0 { say("r", json!(self.recess)); }
         if self.led { say("led", json!(true)); }
         if self.ends.iter().any(|e| e.finish != EndFinish::Auto || e.wide_edge.is_some() || e.covered) {
@@ -533,14 +657,16 @@ impl Spec {
         for (i, c) in self.cabins.iter().enumerate() {
             if c.tip.side > 0 { say(&format!("t{i}"), json!(c.tip)); }
             if c.depth > 0 { say(&format!("d{i}"), json!(c.depth)); }
+            if !c.hood.is_none() { say(&format!("h{i}"), json!((c.hood, c.hide_hood))); }
+            if !c.dish.is_none() { say(&format!("dr{i}"), json!(c.dish)); }
             if !c.cuts.is_empty() { say(&format!("k{i}"), json!(c.cuts)); }
             for (n, z) in c.zones.iter().chain(&c.up).enumerate() {
-                let a_diff = (z.style, z.pull, &z.leaves, &z.cuts, z.rack, z.rack_h, z.led)
-                    != (z0.style, z0.pull, &z0.leaves, &z0.cuts, z0.rack, z0.rack_h, z0.led);
+                let a_diff = (z.style, z.pull, z.pull_pos, &z.leaves, &z.cuts, z.rack, z.rack_h, z.led)
+                    != (z0.style, z0.pull, z0.pull_pos, &z0.leaves, &z0.cuts, z0.rack, z0.rack_h, z0.led);
                 let b_diff = (&z.front_color, &z.box_color, &z.shelf_ys, z.shelf_inset, &z.drawer_hs, &z.slide, &z.hinge, &z.extras)
                     != (&z0.front_color, &z0.box_color, &z0.shelf_ys, z0.shelf_inset, &z0.drawer_hs, &z0.slide, &z0.hinge, &z0.extras);
                 if a_diff || b_diff {
-                    say(&format!("z{i}.{n}"), json!(((z.style, z.pull, &z.leaves, &z.cuts, (z.rack, z.rack_h), z.led), (&z.front_color, &z.box_color, &z.shelf_ys, z.shelf_inset, &z.drawer_hs, &z.slide, &z.hinge, &z.extras))));
+                    say(&format!("z{i}.{n}"), json!(((z.style, z.pull, z.pull_pos, &z.leaves, &z.cuts, (z.rack, z.rack_h), z.led), (&z.front_color, &z.box_color, &z.shelf_ys, z.shelf_inset, &z.drawer_hs, &z.slide, &z.hinge, &z.extras))));
                 }
             }
         }

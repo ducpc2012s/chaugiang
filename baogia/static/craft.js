@@ -27,6 +27,15 @@ const PULL = {
   vat: () => [['path', { d: 'M24 1h5v40h-5z', class: 'dam' }], ['path', { d: 'M24 1V41' }]], lo: () => [['circle', { cx: 23, cy: 21, r: 3, class: 'lo' }]],
   khe: () => [['rect', { x: 21, y: 13, width: 4.5, height: 16, rx: 2.2, class: 'lo' }]], nhan: () => [['circle', { cx: 24, cy: 21, r: 4 }], ['circle', { cx: 24, cy: 21, r: 1.4, class: 'nam' }]], khong: () => [['path', { d: 'M20 17l8 8M28 17l-8 8' }]],
 };
+const PULL_POS = {
+  'tu-dong': () => [['rect', { x: 20, y: 10, width: 2.2, height: 10, rx: 1, class: 'nam' }], ['path', { d: 'M8 15h8M12 11v8', stroke: '#8f8475', 'stroke-width': 1.2 }]],
+  tren: () => [['rect', { x: 7, y: 4.5, width: 12, height: 2.4, rx: 1, class: 'nam' }]],
+  duoi: () => [['rect', { x: 7, y: 23.1, width: 12, height: 2.4, rx: 1, class: 'nam' }]],
+  trai: () => [['rect', { x: 4.5, y: 9, width: 2.4, height: 12, rx: 1, class: 'nam' }]],
+  phai: () => [['rect', { x: 19.1, y: 9, width: 2.4, height: 12, rx: 1, class: 'nam' }]],
+};
+const posPic = (c, tone) => E('svg', { viewBox: '0 0 26 30', class: 'ck pos', 'aria-hidden': 'true' }, E('rect', { x: 1.5, y: 1.5, width: 23, height: 27, rx: 1.5, class: 'nen', fill: tone }), ...(PULL_POS[c] ? PULL_POS[c]() : []).map(([t, a]) => E(t, a)));
+const POS_SHORT = { 'tu-dong': 'Tự động', tren: 'Trên', duoi: 'Dưới', trai: 'Trái', phai: 'Phải' };
 const pic = (list, tone) => E('svg', { viewBox: '0 0 30 42', class: 'ck', 'aria-hidden': 'true' }, E('rect', { x: 1, y: 1, width: 28, height: 40, class: 'nen', fill: tone }), ...list.map(([t, a]) => E(t, a)));
 const TIP = [['', 'Vuông', 'M3 3H37V23H3Z'], ['bo', 'Bo tròn', 'M3 3H37V6A17 17 0 0 1 20 23H3Z'], ['vat', 'Vát góc', 'M3 3H37V10L24 23H3Z']];
 
@@ -38,7 +47,11 @@ const SETS = [
 ];
 
 const NAMES = { 0: ['trái', 'phải'], 1: ['dưới', 'trên'], 2: ['sau', 'trước'] }, LONG = { 0: 'Ngang', 1: 'Cao', 2: 'Sâu' };
-const FRONTS = { 'Cánh tủ': 'Cánh', 'Mặt ngăn kéo': 'Ngăn kéo', 'Cánh nâng': 'Cánh nâng', 'Mặt giả': 'Mặt giả', 'Cánh lùa': 'Cánh lùa', 'Cánh chéo': 'Cánh' };
+const FRONTS = {
+  'Cánh tủ': 'Cánh', 'Mặt ngăn kéo': 'Ngăn kéo', 'Cánh nâng': 'Cánh nâng', 'Mặt giả': 'Mặt giả', 'Cánh lùa': 'Cánh lùa', 'Cánh chéo': 'Cánh',
+  'Cánh trên gập đôi': 'Cánh trên', 'Cánh dưới gập đôi': 'Cánh dưới', 'Cánh nâng khoang giá bát': 'Cánh nâng', 'Cánh khoang giá bát': 'Cánh',
+  'Cánh nâng khoang hút mùi': 'Cánh nâng', 'Cánh khoang hút mùi': 'Cánh',
+};
 /** Khoá tấm: nơi chứa (khoang, ô), tên và số thứ tự. */
 export function readKey(key) {
   const m = /^(?:(s|ex)|c(\d+)\.(\d+)|z(\d+)\.(\d+)\.(\d+))\/(.*)#(\d+)$/.exec(key || ''); if (!m) return null; const n = m.slice(2, 7).map(v => (v === undefined ? null : +v));
@@ -59,20 +72,22 @@ export function crafts(x) {
 
   // ---- Kiểu cánh, tay nắm
   const leaf = o => { const p = part(o), k = p && readKey(p.key); return k && FRONTS[k.name] && (k.at === 'z' || k.name === 'Cánh lùa') ? { ...k, p } : null; };
+  const defField = f => (f === 'pull_pos' ? 'tu-dong' : undefined);
   /** Kiểu đang dùng ở phạm vi `at`. */
   function now(o, at, f) {
-    const s = spec(o), k = leaf(o), b = x.bay(o); if (at === 'tu' || (!split(o) && at !== 'canh')) return s[f];
-    if (lua(o)) return s.leaves?.[k?.n]?.[f] || s[f]; const q = at === 'canh' || (k && at === 'o') ? k : b, z = q && slots(o, q.i, q.t)?.[q.z]; return (at === 'canh' && z?.leaves?.[k.n]?.[f]) || z?.[f] || s[f];
+    const s = spec(o), k = leaf(o), b = x.bay(o), base = s[f] ?? defField(f);
+    if (at === 'tu' || (!split(o) && at !== 'canh')) return base;
+    if (lua(o)) return s.leaves?.[k?.n]?.[f] || base; const q = at === 'canh' || (k && at === 'o') ? k : b, z = q && slots(o, q.i, q.t)?.[q.z]; return (at === 'canh' && z?.leaves?.[k.n]?.[f]) || z?.[f] || base;
   }
   const trim = l => { while (l.length && !Object.keys(l.at(-1)).length) l.pop(); return l; };
   const strip = (z, f) => { delete z[f]; if (z.leaves) z.leaves = trim(z.leaves.map(l => { const q = { ...l }; delete q[f]; return q; })); };
   function put(o, at, f, v) {
-    if (at !== 'tu' && split(o) && !own(o)) return; const s = o.spec || (o.spec = copy(spec(o))), k = leaf(o), b = k || x.bay(o);
+    if (at !== 'tu' && split(o) && !own(o)) return; const s = o.spec || (o.spec = copy(spec(o))), k = leaf(o), b = k || x.bay(o), base = s[f] ?? defField(f);
     if (at === 'tu') { strip(s, f); s[f] = v; for (const c of s.cabins || []) for (const z of [...c.zones, ...c.up]) strip(z, f); return; }
-    const one = (z, j, base) => { z.leaves = z.leaves || []; while (z.leaves.length <= j) z.leaves.push({}); if (v === base) delete z.leaves[j][f]; else z.leaves[j][f] = v; trim(z.leaves); };
-    if (lua(o)) { one(s, k.n, s[f]); return; }
-    const each = z => { strip(z, f); if (v !== s[f]) z[f] = v; };
-    if (at === 'canh') { const z = slots(o, k.i, k.t, true)[k.z]; one(z, k.n, z[f] || s[f]); } else if (at === 'o') each(slots(o, b.i, b.t, true)[b.z]); else for (const t of (x.lay(o)?.tiers || [0]).keys()) slots(o, b.i, t, true).forEach(each);
+    const one = (z, j, up) => { z.leaves = z.leaves || []; while (z.leaves.length <= j) z.leaves.push({}); if (v === up) delete z.leaves[j][f]; else z.leaves[j][f] = v; trim(z.leaves); };
+    if (lua(o)) { one(s, k.n, base); return; }
+    const each = z => { strip(z, f); if (v !== base) z[f] = v; };
+    if (at === 'canh') { const z = slots(o, k.i, k.t, true)[k.z]; one(z, k.n, z[f] || base); } else if (at === 'o') each(slots(o, b.i, b.t, true)[b.z]); else for (const t of (x.lay(o)?.tiers || [0]).keys()) slots(o, b.i, t, true).forEach(each);
   }
   let scope = 'tu', seenKey = '';
   function scopes(o) {
@@ -91,8 +106,30 @@ export function crafts(x) {
     return h('div.tk-warn', {}, `Kiểu này phay vào mặt ván. ${C.board.get(spec(o).front)} đã phủ sẵn nên phay sẽ lộ lõi. `, pname && h('button', { type: 'button', onclick: () => { const q = (o.spec ||= copy(spec(o))); q.front = pid; const ed = C.boardMeta?.[pid]?.default_edge; if (ed) q.front_edge = ed; commit(); } }, `Đổi sang ${pname}`));
   }
   const stylePart = o => { scopes(o); return [pickScope(o), grid(o, 'style', C.styles, c => pic(DOOR[c](), x.hex(o.color))), paintNote(o)]; };
-  const pullPart = o => { scopes(o); return [pickScope(o), grid(o, 'pull', C.pulls, c => pic(PULL[c](), x.hex(o.color))), now(o, scope, 'pull') === 'thanh' && x.handles(o)]; };
-  const lookText = (o, f) => { scopes(o); return labelOf(f === 'style' ? C.styles : C.pulls, now(o, scope, f)).replace(/ \(.*/, ''); };
+  const posPart = o => {
+    const curPull = now(o, scope, 'pull') || 'thanh';
+    if (curPull === 'khong' || curPull === 'nhan') return null;
+    const cur = now(o, scope, 'pull_pos') || 'tu-dong';
+    const list = C.pullPositions?.length ? C.pullPositions : [['tu-dong', 'Tự động'], ['tren', 'Phía trên'], ['duoi', 'Phía dưới'], ['trai', 'Bên trái'], ['phai', 'Bên phải']];
+    return [
+      h('h5', {}, 'Vị trí đặt tay nắm'),
+      h('div.ck-pos', { role: 'group', 'aria-label': 'Vị trí đặt tay nắm' }, list.map(([c, name]) =>
+        h('button' + (c === cur ? '.on' : ''), {
+          type: 'button', title: `${name} — đặt lùi mép chuẩn kỹ thuật`, 'aria-pressed': String(c === cur),
+          onclick: () => { put(o, scope, 'pull_pos', c); commit(); }
+        }, posPic(c, x.hex(o.color)), h('span', {}, POS_SHORT[c] || name))
+      )),
+      h('small.mute', {}, 'Căn lùi mép chuẩn 39 mm · tự xoay ngang/đứng · cảnh báo nếu trùng cạnh bản lề.'),
+    ];
+  };
+  const pullPart = o => { scopes(o); return [pickScope(o), grid(o, 'pull', C.pulls, c => pic(PULL[c](), x.hex(o.color))), posPart(o), now(o, scope, 'pull') === 'thanh' && x.handles(o)]; };
+  const lookText = (o, f) => {
+    scopes(o);
+    const main = labelOf(f === 'style' ? C.styles : C.pulls, now(o, scope, f)).replace(/ \(.*/, '');
+    if (f !== 'pull') return main;
+    const pos = now(o, scope, 'pull_pos') || 'tu-dong';
+    return pos !== 'tu-dong' && POS_SHORT[pos] ? `${main} · ${POS_SHORT[pos]}` : main;
+  };
 
   // ---- Bộ phong cách
   let wideSet = false;
@@ -482,7 +519,7 @@ export function crafts(x) {
     if (!x.byParts(o)) return null; const st = styled(o);
     return [
       st && h('details', { 'data-k': 'kieu' }, h('summary', {}, `Kiểu cánh: ${labelOf(C.styles, spec(o).style)}`), stylePart(o)),
-      st && h('details', { 'data-k': 'nam' }, h('summary', {}, `Tay nắm: ${labelOf(C.pulls, spec(o).pull).replace(/ \(.*/, '')}`), pullPart(o)),
+      st && h('details', { 'data-k': 'nam' }, h('summary', {}, `Tay nắm: ${labelOf(C.pulls, spec(o).pull).replace(/ \(.*/, '')}${spec(o).pull_pos && spec(o).pull_pos !== 'tu-dong' && POS_SHORT[spec(o).pull_pos] ? ' · ' + POS_SHORT[spec(o).pull_pos] : ''}`), pullPart(o)),
       split(o) && h('details', { 'data-k': 'dau' }, h('summary', {}, 'Bo đầu tủ'), tipPart(o)),
       st && h('details', { 'data-k': 'bo' }, h('summary', {}, 'Bộ phong cách chi tiết (12 mẫu)'), setPart(o)),
     ];

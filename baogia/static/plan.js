@@ -10,7 +10,7 @@ const KEYS = {
 const BLUE = '#3f6f8f';
 /** Góc chữ dọc theo hướng `u`, luôn đọc xuôi. */
 const flat = u => { const a = Math.atan2(u[1], u[0]); return a > Math.PI / 2 + 0.01 || a <= -Math.PI / 2 + 0.01 ? a + Math.PI : a; };
-const FAINT = new Set(['den-tha', 'den-op', 'quat-tran', 'den-tuong', 'dieu-hoa', 'binh-nong-lanh', 'dam', 'rem', 'hut-mui', 'hut-mui-am']);
+const FAINT = new Set(['den-tha', 'den-op', 'quat-tran', 'den-tuong', 'dieu-hoa', 'binh-nong-lanh', 'dam', 'rem', 'hut-mui', 'hut-mui-am', 'hut-mui-kinh-vat', 'hut-mui-kinh-cong']);
 
 export class Plan {
   constructor(el, st) {
@@ -27,7 +27,11 @@ export class Plan {
   X(x) { return x * this.s + this.ox; } Y(y) { return y * this.s + this.oy; }
   at(e) { const b = this.el.getBoundingClientRect(); return [(e.clientX - b.left - this.ox) / this.s, (e.clientY - b.top - this.oy) / this.s]; }
   px(e) { const b = this.el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
-  extent() { const d = this.st.d, p = d.rooms.flatMap(r => outer(r)).concat(d.walls.flatMap(w => freePoly(d, w)), d.objects.flatMap(corners)); return p.length ? bounds(p) : [-300, -300, 6000, 4500]; }
+  extent() {
+    if (this.st.focus?.bounds) { const b = this.st.focus.bounds; return [b[0] - 250, b[1] - 250, b[2] + 250, b[3] + 250]; }
+    const d = this.st.d, p = d.rooms.flatMap(r => outer(r)).concat(d.walls.flatMap(w => freePoly(d, w)), d.objects.flatMap(corners));
+    return p.length ? bounds(p) : [-300, -300, 6000, 4500];
+  }
   fit(b = this.extent()) {
     if (!this.w) return;
     const m = Math.min(46, this.w * 0.08); this.auto = b;
@@ -39,7 +43,7 @@ export class Plan {
 
   path(g, pts, close = true) { g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.X(p[0]), this.Y(p[1]))); if (close) g.closePath(); }
   paint(g, ratio, clean = false) {
-    const { d, mats } = this.st, sel = clean ? null : this.st.sel, w = this.w, h = this.h;
+    const { d, mats } = this.st, sel = clean ? null : this.st.sel, F = clean ? null : this.st.focus, w = this.w, h = this.h;
     g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, w, h); g.fillStyle = clean ? '#fff' : '#f6f5f2'; g.fillRect(0, 0, w, h);
     this.boxes = []; g.lineJoin = 'round';
     if (!clean) this.grid(g);
@@ -63,10 +67,31 @@ export class Plan {
     const bad = new Set(clean ? [] : this.st.badIds());
     const list = [...d.objects].sort((a, b) => (a.kind === 'tham' ? -1 : top(a)) - (b.kind === 'tham' ? -1 : top(b)));
     for (const o of list) this.object(g, o, bad.has(o.id));
+    // Khi bật Chế độ thiết kế riêng từng phòng: làm mờ dịu mọi khu vực nằm ngoài phòng đang chọn.
+    if (F?.poly?.length >= 3) {
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, w, h);
+      F.poly.forEach((pt, idx) => g[idx ? 'lineTo' : 'moveTo'](this.X(pt[0]), this.Y(pt[1])));
+      g.closePath();
+      g.fillStyle = 'rgba(246, 245, 242, 0.74)';
+      g.fill('evenodd');
+      g.beginPath();
+      F.poly.forEach((pt, idx) => g[idx ? 'lineTo' : 'moveTo'](this.X(pt[0]), this.Y(pt[1])));
+      g.closePath();
+      g.strokeStyle = OAK; g.lineWidth = 2; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]);
+      g.restore();
+    }
     const notes = this.dims && sel?.type !== 'object' ? this.clearDims(g, sel, clean) : null; // nét DIM nằm dưới mọi nhãn chữ
-    for (const r of d.rooms) this.roomName(g, r, sel);
+    if (F?.kind === 'zone') {
+      const [zx, zy] = labelPoint({ pts: F.poly });
+      this.text(g, F.name, this.X(zx), this.Y(zy) - 8, { size: 13, bold: true, bg: 'rgba(253,252,250,.88)', fg: '#a04012' });
+      this.text(g, F.area + ' m²', this.X(zx), this.Y(zy) + 9, { size: 11.5, fg: '#5c544b', bg: 'rgba(253,252,250,.88)' });
+    } else {
+      for (const r of d.rooms) if (!F || r.id === F.roomId) this.roomName(g, r, sel);
+    }
     if (sel?.type === 'object') { const o = this.st.picked(); if (o) this.selected(g, o); }
-    else if (notes) { for (const r of hosts(d)) this.wallDims(g, r, clean); notes.forEach(f => f()); }
+    else if (notes) { for (const r of hosts(d)) if (!F || r.id === F.roomId || r.a) this.wallDims(g, r, clean); notes.forEach(f => f()); }
     if (!clean) { this.handles(g, sel); this.toolGhost(g); }
   }
   grid(g) {
@@ -295,8 +320,8 @@ export class Plan {
     // Bấm đúng thân tường thì ưu tiên tường, dù có đồ kê sát.
     const wall = d.walls.some(w => inPoly(freePoly(d, w), mx, my)) || d.rooms.some(r => segs(r).some(w => { const s = (mx - w.a[0]) * w.u[0] + (my - w.a[1]) * w.u[1], k = -((mx - w.a[0]) * w.n[0] + (my - w.a[1]) * w.n[1]); return s > 0 && s < w.len && k > 0 && k < w.thick; }));
     const inside = o => { if (cutCorner(o)) return inPoly(outlineLocal(o).map(p => toPlan(o, ...p)), mx, my); const [lx, lz] = toLocal(o, mx, my), m = wall ? 0 : 3 / this.s; const a = arm(o); return Math.abs(lx) < o.w / 2 + m && Math.abs(lz) < Math.max(depth(o) / 2 + m, wall ? 0 : 7 / this.s) && (!a || lx < a - o.w / 2 + m || lz < a - o.d / 2 + m); };
-    const cur = this.st.picked(); if (cur && inside(cur)) return { o: cur };
-    const o = d.objects.filter(inside).sort((a, b) => (b.kind === 'tham' ? -1 : top(b)) - (a.kind === 'tham' ? -1 : top(a)))[0];
+    const cur = this.st.picked(); if (cur && (!this.st.focus || this.st.inFocus(cur)) && inside(cur)) return { o: cur };
+    const o = d.objects.filter(q => (!this.st.focus || this.st.inFocus(q)) && inside(q)).sort((a, b) => (b.kind === 'tham' ? -1 : top(b)) - (a.kind === 'tham' ? -1 : top(a)))[0];
     if (o) return { o };
     for (const r of hosts(d)) for (const w of walls(r)) {
       const s = (mx - w.a[0]) * w.u[0] + (my - w.a[1]) * w.u[1], k = -((mx - w.a[0]) * w.n[0] + (my - w.a[1]) * w.n[1]), m = 5 / this.s;

@@ -297,7 +297,7 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         .filter(|p| p.group == "Hoàn thiện phòng" || bound_finishes.contains(&p.id.as_str()))
         .map(|p| json!([p.id, p.name, p.unit.code(), p.price]))
         .collect();
-    Ok(Json(json!({
+    let mut out = json!({
         "design": d, "rev": rev, "library_rev": library_rev, "info": full_info(&s, &d, &lib, &set)?,
         "products": products, "combos": combos, "stylePresets": style_presets, "decor": decor, "finishes": finishes, "colorMeta": color_meta, "floors": scene::FLOORS,
         "boards": named(lib.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect()),
@@ -311,13 +311,24 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         "extras": extras, "bindings": lib.book.bindings,
         "stoneProducts": stone_products, "finishProducts": finish_products,
         "thick": lib.book.boards.iter().map(|b| (b.id.clone(), json!(b.thickness))).collect::<serde_json::Map<_, _>>(),
-        "styles": DoorStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "pulls": Pull::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
-        "racks": Rack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(), "cuts": CutKind::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>(),
-        "milled": DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>(),
-        "cornerHinge": lib.book.bindings.corner_hinge, "diagHinge": lib.book.bindings.diag_hinge,
-        "company": set.company.name,
-        "ai": ai_meta(&set),
-    })))
+    });
+    if let Some(m) = out.as_object_mut() {
+        m.insert("styles".into(), json!(DoorStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("pulls".into(), json!(Pull::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("pullPositions".into(), json!(crate::style::PullPos::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("wallStyles".into(), json!(WallStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("altarStyles".into(), json!(AltarStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("hoodStyles".into(), json!(crate::cabin::HoodStyle::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("dishRacks".into(), json!(crate::cabin::DishRack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("racks".into(), json!(Rack::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("cuts".into(), json!(CutKind::ALL.iter().map(|v| (v.code(), v.label())).collect::<Vec<_>>()));
+        m.insert("milled".into(), json!(DoorStyle::ALL.iter().filter(|v| v.milled()).map(|v| v.code()).collect::<Vec<_>>()));
+        m.insert("cornerHinge".into(), json!(lib.book.bindings.corner_hinge));
+        m.insert("diagHinge".into(), json!(lib.book.bindings.diag_hinge));
+        m.insert("company".into(), json!(set.company.name));
+        m.insert("ai".into(), ai_meta(&set));
+    }
+    Ok(Json(out))
 }
 
 fn ai_meta(set: &Settings) -> Value {

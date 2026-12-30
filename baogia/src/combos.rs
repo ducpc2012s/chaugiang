@@ -390,6 +390,32 @@ pub fn builtin_combos(lib: &Library) -> Vec<Combo> {
         dec("guong-tron", 350.0, -321.0, Some(1280), 0.0, Some([680, 38, 680])),
     ]);
 
+    // 19. Combo Góc Thờ Đứng Hiện Đại (1600 × 700): Vách hậu Trúc Chỉ + Bàn thờ đứng kèm bàn cơm + 2 vách CNC che 2 bên
+    let side_cnc = |dx: f64, rot: f64| {
+        sp(lib, "vach-ngan-cnc", dx, 30.0, Some(0), rot, Some([640, 50, 2700]), "ac-440rl", "oc-cho", Some(false)).map(|mut pc| {
+            if let Some(base_p) = lib.products.iter().find(|x| x.id == "vach-ngan-cnc") {
+                let mut s = base_p.spec.clone();
+                s.plinth = 0;
+                pc.spec = Some(s);
+            }
+            pc
+        })
+    };
+    let cb_tho = "Combo Phòng thờ & Vách";
+    push("cb-phong-tho", cb_tho, "Combo Góc thờ đứng + Vách Trúc Chỉ & CNC", "Vách hậu ốp gỗ gắn tranh Trúc Chỉ LED, bàn thờ đứng + bàn cơm rút và 2 vách CNC che 2 bên", "indochine", vec![
+        sp(lib, "vach-tho", 0.0, -320.0, Some(0), 0.0, Some([1600, 60, 2700]), "ac-440rl", "oc-cho", Some(false)),
+        sp(lib, "ban-tho-dung", 0.0, 20.0, Some(0), 0.0, Some([1270, 610, 1270]), "ac-440rl", "oc-cho", Some(false)),
+        side_cnc(-775.0, 270.0),
+        side_cnc(775.0, 90.0),
+    ]);
+
+    // 20. Combo Vách TV Đá Vân Mây + Lam Sóng LED + Kệ TV treo (3200 × 460)
+    push("cb-vach-tv", cb_tho, "Combo Vách TV Đá Lam Sóng + Kệ TV", "Vách TV đá vân mây phối lam sóng LED, kệ tivi treo đồng bộ & TV 65 inch", "hiendai", vec![
+        sp(lib, "vach-tv-da", 0.0, -200.0, Some(0), 0.0, Some([3200, 60, 2700]), "ac-440rl", "da-trang", Some(false)),
+        sp(lib, "ke-tv-lam", 0.0, 30.0, Some(220), 0.0, Some([2400, 400, 360]), "ac-440rl", "trang", Some(false)),
+        dec("tv", 0.0, -135.0, Some(920), 0.0, None),
+    ]);
+
     out
 }
 

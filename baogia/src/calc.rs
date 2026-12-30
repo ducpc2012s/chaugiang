@@ -153,6 +153,10 @@ pub enum Motion {
     Fold(i64, i64),
     /// Cánh nâng: lật lên quanh cạnh trên ở cao độ `0`, mặt sau cánh ở `1`.
     Lift(i64, i64),
+    /// Cánh dưới của bộ cánh gập đôi nâng lên (Blum Aventos HF): bản lề trên tại `0`, bản lề gập giữa tại `1`.
+    LiftFold(i64, i64),
+    /// Giá bát đĩa nâng hạ 2 tầng: trượt ra trước `0` mm và hạ xuống `1` mm khi mở cánh 3D.
+    PullDown(i64, i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,12 +169,32 @@ pub enum Role {
     Mattress,
     Pillow,
     Knob,
-    /// Kính, mây, gương lắp trong khung cánh.
+    /// Kính, mây, gương, đá ốp, CNC lắp trong khung.
     Insert,
     Led,
     Bottle,
     /// Thanh treo ly.
     Rail,
+    /// Nẹp inox / chỉ đồng mạ PVD vàng.
+    TrimGold,
+    /// Nẹp nhôm đen / khe ron âm / khung bao tối.
+    TrimDark,
+    /// Nan lam sóng, thanh phào nổi đồng màu mặt chính (phần vật tư đã tính riêng theo m² / m dài).
+    TrimFront,
+    /// Lưới hoa văn CNC trang trí của phụ kiện mua bộ (tấm chống ám khói trần).
+    CncDecor,
+    /// Tranh Trúc Chỉ tròn có đèn LED hắt sáng.
+    Halo,
+    /// Tấm bọc nỉ / da mút bo tròn đầu giường.
+    Cushion,
+    /// Thân inox / nhôm xước sáng của máy hút mùi minh hoạ.
+    MetalLight,
+    /// Lưới lọc mỡ / thân động cơ kim loại tối của máy hút mùi minh hoạ.
+    MetalDark,
+    /// Mặt kính cường lực đen / bảng cảm ứng của máy hút mùi minh hoạ.
+    GlassDark,
+    /// Bát đĩa gốm sứ trắng minh hoạ trên giá bát 2 tầng.
+    Ceramic,
 }
 
 /// Vị trí của một tấm trong hình 3D. Gốc ở góc trái – sau – dưới, x sang phải,
@@ -435,6 +459,14 @@ impl Exploded {
     fn show(&mut self, role: Role, o: [i64; 3], d: [i64; 3], motion: Motion) {
         self.placed.push(Placed { role, board: String::new(), color: String::new(), o, d, grain: Axis::X, motion, panel: None, tilt: None });
     }
+    /// Khối hiển thị 3D gắn trục vân (ví dụ từng nan lam sóng, thanh phào nổi) khi vật tư đã tính riêng theo m² / m dài.
+    fn show_mat(&mut self, role: Role, o: [i64; 3], d: [i64; 3], grain: Axis, motion: Motion) {
+        self.placed.push(Placed { role, board: String::new(), color: String::new(), o, d, grain, motion, panel: None, tilt: None });
+    }
+    /// Khối hiển thị 3D đặt nghiêng (ví dụ mặt kính vát nghiêng của máy hút mùi), không vào bảng cắt.
+    fn show_tilt(&mut self, role: Role, o: [i64; 3], d: [i64; 3], tilt: Tilt) {
+        self.placed.push(Placed { role, board: String::new(), color: String::new(), o, d, grain: Axis::X, motion: Motion::Fixed, panel: None, tilt: Some(tilt) });
+    }
     fn hw(&mut self, id: &str, qty: i64) {
         if id.is_empty() || qty <= 0 {
             return;
@@ -477,6 +509,163 @@ struct Face<'a> {
     end: u8,
 }
 
+/// Vai trò mặt cánh để định vị tay nắm đúng kỹ thuật tiêu chuẩn ngành gỗ.
+#[derive(Clone, Copy)]
+enum FaceRole {
+    /// Cánh mở bản lề: `hinge_left` = bản lề bên trái, `def_top` = mặc định gần mép trên (tủ dưới), `tall` = cánh cao (>1300 mm), `waist_y` = cao độ tầm tay (mm).
+    Swing { hinge_left: bool, def_top: bool, tall: bool, waist_y: i64 },
+    /// Mặt ngăn kéo.
+    Drawer,
+    /// Cánh nâng lên trên (bản lề ở cạnh trên).
+    Lift,
+    /// Cánh lùa trượt ngang (`def_left` = mặc định tay nắm âm ở mép trái).
+    Slide { def_left: bool, waist_y: i64 },
+}
+
+/// Định vị tay nắm theo `PullPos` đúng kỹ thuật tiêu chuẩn (lùi mép 39 mm tránh xé ván & khớp khung Shaker,
+/// tự xoay ngang/đứng, núm tròn ở góc mở tạo đòn bẩy, cảnh báo khi trùng cạnh bản lề).
+#[allow(clippy::too_many_arguments)]
+fn place_pull(
+    x: &mut Exploded,
+    role: FaceRole,
+    pos: PullPos,
+    pull: Pull,
+    o: [i64; 3],
+    w: i64,
+    h: i64,
+    tf: i64,
+) -> (Option<([i64; 3], [i64; 3])>, u8, u8) {
+    let z = o[2] + tf;
+    let silent = matches!(pull, Pull::None | Pull::Push);
+    let is_slide = matches!(role, FaceRole::Slide { .. });
+    let mx = 39.min((w / 3).max(16));
+    let my = 39.min((h / 3).max(16));
+    let h_bar_len = 160.min((w - 70).max(40)).min((w - 20).max(20));
+    let v_bar_len = 160.min((h - 70).max(40)).min((h - 20).max(20));
+
+    let swing_y = |def_top: bool, tall: bool, waist_y: i64, hl: i64, point: bool| -> i64 {
+        if tall {
+            waist_y.clamp(o[1] + hl / 2 + 40, (o[1] + h - hl / 2 - 40).max(o[1] + hl / 2 + 40))
+        } else if h < 340 {
+            o[1] + h / 2
+        } else if def_top {
+            if point { o[1] + h - 50.min(h / 3) } else { (o[1] + h - hl / 2 - 45).max(o[1] + h / 2) }
+        } else if point {
+            o[1] + 50.min(h / 3)
+        } else {
+            (o[1] + hl / 2 + 45).min(o[1] + h / 2)
+        }
+    };
+
+    match pos {
+        PullPos::Auto => match role {
+            FaceRole::Swing { hinge_left, def_top, tall, waist_y } => {
+                let hl = 160.min((h / 2).max(20));
+                let hy = if tall {
+                    (waist_y - hl / 2).max(o[1] + 49)
+                } else if def_top {
+                    o[1] + h - hl - 51
+                } else {
+                    o[1] + 49
+                };
+                let bar = Some(([if hinge_left { o[0] + w - 45 } else { o[0] + 33 }, hy, z], [12, hl, 24]));
+                let side = u8::from(hinge_left);
+                let end = if tall { side } else if hy + hl / 2 > o[1] + h / 2 { 3 } else { 2 };
+                (bar, side, end)
+            }
+            FaceRole::Drawer => {
+                let hl = 160.min((w / 2).max(20));
+                let bar = Some(([o[0] + (w - hl) / 2, o[1] + h - 45.min(h / 2), z], [hl, 12, 24]));
+                (bar, 3, 3)
+            }
+            FaceRole::Lift => {
+                let hl = 160.min((w / 2).max(20));
+                let bar = Some(([o[0] + (w - hl) / 2, o[1] + 32.min(h / 2), z], [hl, 12, 24]));
+                (bar, 2, 2)
+            }
+            FaceRole::Slide { def_left, waist_y } => {
+                let hl = 160.min((h / 2).max(20));
+                let hx = if def_left { o[0] + 25 } else { o[0] + w - 50 };
+                let hy = (waist_y - o[1] + 15).clamp(60, (h - 200).max(60)) + o[1] - 15;
+                let bar = Some(([hx, hy, z], [25, hl, 6]));
+                let side = u8::from(!def_left);
+                (bar, side, side)
+            }
+        },
+        PullPos::Top => {
+            if matches!(role, FaceRole::Lift) && !silent {
+                x.warn("Tay nắm đặt phía trên đang trùng cạnh bản lề cánh nâng: nên đặt phía dưới để dễ kéo mở");
+            }
+            let bar = if is_slide {
+                let by = o[1] + h - 25 - 25.min(h / 4);
+                Some(([o[0] + (w - h_bar_len) / 2, by, z], [h_bar_len, 25, 6]))
+            } else if matches!(pull, Pull::Knob | Pull::Finger) {
+                let cx = match role {
+                    FaceRole::Swing { hinge_left, .. } => if hinge_left { o[0] + w - mx } else { o[0] + mx },
+                    _ => o[0] + w / 2,
+                };
+                let cy = o[1] + h - my;
+                Some(([cx - 6, cy - 6, z], [12, 12, 24]))
+            } else {
+                let cy = o[1] + h - my;
+                Some(([o[0] + (w - h_bar_len) / 2, cy - 6, z], [h_bar_len, 12, 24]))
+            };
+            (bar, 3, 3)
+        }
+        PullPos::Bottom => {
+            let bar = if is_slide {
+                let by = o[1] + 25.min(h / 4);
+                Some(([o[0] + (w - h_bar_len) / 2, by, z], [h_bar_len, 25, 6]))
+            } else if matches!(pull, Pull::Knob | Pull::Finger) {
+                let cx = match role {
+                    FaceRole::Swing { hinge_left, .. } => if hinge_left { o[0] + w - mx } else { o[0] + mx },
+                    _ => o[0] + w / 2,
+                };
+                let cy = o[1] + my;
+                Some(([cx - 6, cy - 6, z], [12, 12, 24]))
+            } else {
+                let cy = o[1] + my;
+                Some(([o[0] + (w - h_bar_len) / 2, cy - 6, z], [h_bar_len, 12, 24]))
+            };
+            (bar, 2, 2)
+        }
+        PullPos::Left => {
+            if matches!(role, FaceRole::Swing { hinge_left: true, .. }) && !silent {
+                x.warn("Tay nắm đặt bên trái đang trùng phía bản lề trái: nên đổi bản lề sang phải hoặc chọn vị trí tay nắm khác");
+            }
+            let point = matches!(pull, Pull::Knob | Pull::Finger);
+            let cy = match role {
+                FaceRole::Swing { def_top, tall, waist_y, .. } => swing_y(def_top, tall, waist_y, v_bar_len, point),
+                FaceRole::Slide { waist_y, .. } => waist_y.clamp(o[1] + v_bar_len / 2 + 40, (o[1] + h - v_bar_len / 2 - 40).max(o[1] + v_bar_len / 2 + 40)),
+                FaceRole::Drawer | FaceRole::Lift => o[1] + h / 2,
+            };
+            let bar = if is_slide {
+                Some(([o[0] + 25.min(w / 4), cy - v_bar_len / 2, z], [25, v_bar_len, 6]))
+            } else {
+                Some(([o[0] + mx - 6, cy - v_bar_len / 2, z], [12, v_bar_len, 24]))
+            };
+            (bar, 0, 0)
+        }
+        PullPos::Right => {
+            if matches!(role, FaceRole::Swing { hinge_left: false, .. }) && !silent {
+                x.warn("Tay nắm đặt bên phải đang trùng phía bản lề phải: nên đổi bản lề sang trái hoặc chọn vị trí tay nắm khác");
+            }
+            let point = matches!(pull, Pull::Knob | Pull::Finger);
+            let cy = match role {
+                FaceRole::Swing { def_top, tall, waist_y, .. } => swing_y(def_top, tall, waist_y, v_bar_len, point),
+                FaceRole::Slide { waist_y, .. } => waist_y.clamp(o[1] + v_bar_len / 2 + 40, (o[1] + h - v_bar_len / 2 - 40).max(o[1] + v_bar_len / 2 + 40)),
+                FaceRole::Drawer | FaceRole::Lift => o[1] + h / 2,
+            };
+            let bar = if is_slide {
+                Some(([o[0] + w - 25 - 25.min(w / 4), cy - v_bar_len / 2, z], [25, v_bar_len, 6]))
+            } else {
+                Some(([o[0] + w - mx - 6, cy - v_bar_len / 2, z], [12, v_bar_len, 24]))
+            };
+            (bar, 1, 1)
+        }
+    }
+}
+
 /// Dựng một cánh theo kiểu cánh, kiểu tay nắm: tấm cắt, phần phay, kính lắp trong, tay nắm và phụ kiện.
 fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
     use Axis::*;
@@ -504,7 +693,20 @@ fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
     let z = o[2] + f.t;
     let hand = f.bar.map_or([o[0] + w / 2, o[1] + h / 2], |(a, d)| [a[0] + d[0] / 2, a[1] + d[1] / 2]);
     let edge = if pull.whole_edge() { f.end } else { f.side };
-    let mid = if edge < 2 { if pull.whole_edge() { h / 2 } else { (hand[1] - o[1]).clamp(h.min(140) / 2, h - h.min(140) / 2) } } else { w / 2 };
+    let run = if edge < 2 { h } else { w };
+    let margin = match pull {
+        Pull::Finger => 35.min(run / 2),
+        Pull::Moon => (90.min(run / 2) / 2 + 10).min(run / 2),
+        Pull::Slit => (110.min(run / 2) / 2 + 15).min(run / 2),
+        _ => run.min(140) / 2,
+    };
+    let mid = if pull.whole_edge() {
+        run / 2
+    } else if edge < 2 {
+        (hand[1] - o[1]).clamp(margin, (h - margin).max(margin))
+    } else {
+        (hand[0] - o[0]).clamp(margin, (w - margin).max(margin))
+    };
     x.shape(f.name, h, w, grip(pull, edge, mid, h, w).into_iter().collect(), style);
     let inner = dress(&mut x.next.0, style, h, w);
     match pull {
@@ -533,7 +735,7 @@ fn front(x: &mut Exploded, s: &Spec, book: &PriceBook, f: Face) {
         },
         Pull::Knob => show(Role::Knob, hand, [30, 30, 28], z),
         Pull::Long if upright => { let l = (h * 6 / 10).clamp(h.min(160), 1400); show(Role::Handle, [hand[0], o[1] + h / 2], [12, l, 28], z) }
-        Pull::Long => show(Role::Handle, hand, [w * 6 / 10, 12, 28], z),
+        Pull::Long => { let l = (w * 6 / 10).clamp(w.min(120), (w - 40).max(20).min(1400)); show(Role::Handle, [o[0] + w / 2, hand[1]], [l, 12, 28], z) }
         Pull::Cup if upright => show(Role::Handle, hand, [36, 130.min(h / 2), 3], z - 2),
         Pull::Cup => show(Role::Handle, hand, [130.min(w / 2), 36, 3], z - 2),
         Pull::Lip | Pull::Gola => {
@@ -629,6 +831,8 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
         Shape::Corner if s.plan == CornerPlan::Cut => explode_diagonal(&mut x, s, w, d, h, book),
         Shape::Corner => explode_corner(&mut x, s, w, d, h, book),
         Shape::Flat => explode_flat(&mut x, s, w, h, book),
+        Shape::Wall => explode_wall(&mut x, s, w, d, h, book),
+        Shape::Altar => explode_altar(&mut x, s, w, d, h, book),
         Shape::Bed => explode_bed(&mut x, s, w, d, h, book),
         Shape::Desk => explode_desk(&mut x, s, w, d, h, book),
         Shape::Free => {}
@@ -667,7 +871,7 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
     }
     // Khoang tự chia đếm suốt treo áo theo từng ô; tủ treo tường tự đếm bát treo theo số thùng.
     let rods_by_zone = s.shape == Shape::Box && !s.cabins.is_empty();
-    let auto_brackets = s.wall_mount && s.is_cabinet();
+    let auto_brackets = s.wall_mount && (s.is_cabinet() || (s.shape == Shape::Altar && s.altar_style == AltarStyle::Hanging));
     for e in s.extras.iter().filter(|e| !(rods_by_zone && e.hw == book.bindings.rod) && !(auto_brackets && e.hw == book.bindings.wall_bracket)) {
         x.hw(&e.hw, e.qty);
     }
@@ -781,6 +985,930 @@ fn explode_desk(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &Price
     }
 }
 
+// ------------------------------------------------ Vách ốp tường & vách ngăn (12 kiểu)
+
+fn sheet_limits(book: &PriceBook, board: &str) -> (i64, i64) {
+    match book.board(board) {
+        Some(b) if !b.by_area => (
+            (b.sheet_l - 2 * book.rates.trim).max(200),
+            (b.sheet_w - 2 * book.rates.trim).max(200),
+        ),
+        _ => (i64::MAX / 4, i64::MAX / 4),
+    }
+}
+
+fn hw_safe(x: &mut Exploded, book: &PriceBook, id: &str, qty: i64, what: &str) {
+    if qty <= 0 || id.is_empty() {
+        return;
+    }
+    if book.hw(id).is_some() {
+        x.hw(id, qty);
+    } else {
+        x.warn(format!("Bảng giá không có phụ kiện mã “{id}” nên {what} chưa được tính tiền"));
+    }
+}
+
+fn run_safe(x: &mut Exploded, book: &PriceBook, id: &str, mm: i64, what: &str) {
+    if mm <= 0 || id.is_empty() {
+        return;
+    }
+    if book.hw(id).is_some() {
+        *x.runs.entry(id.into()).or_default() += mm;
+    } else {
+        x.warn(format!("Bảng giá không có phụ kiện mã “{id}” nên {what} chưa được tính tiền"));
+    }
+}
+
+fn led_strip(x: &mut Exploded, book: &PriceBook, o: [i64; 3], d: [i64; 3]) {
+    let span = d[0].max(d[1]).max(d[2]);
+    if span <= 0 {
+        return;
+    }
+    x.show(Role::Led, o, d, Motion::Fixed);
+    let led_id = book.bindings.led.as_str();
+    if !led_id.is_empty() && book.hw(led_id).is_some() {
+        *x.runs.entry(led_id.into()).or_default() += span;
+    } else if !led_id.is_empty() {
+        x.warn(format!("Bảng giá không có phụ kiện mã “{led_id}” nên đèn LED chưa được tính tiền"));
+    }
+}
+
+fn area_board<'a>(x: &mut Exploded, book: &PriceBook, prefer: &'a str, fallback: &'a str, what: &str) -> (&'a str, i64) {
+    if let Some(b) = book.board(prefer) {
+        (prefer, b.thickness.max(4))
+    } else {
+        x.warn(format!("Bảng giá thiếu vật tư mã “{prefer}” cho {what}, đang tạm tính bằng ván thay thế"));
+        (fallback, book.board(fallback).map_or(17, |b| b.thickness).max(4))
+    }
+}
+
+/// Chia một mảng ván đứng (trục dài Y, rộng X) vừa khít khổ tấm `sl × sw` (trừ trim), có thể chừa khe ron `gap`.
+#[allow(clippy::too_many_arguments)]
+fn put_wall_sheets(
+    x: &mut Exploded,
+    name: &str,
+    board: &str,
+    edge: &str,
+    o: [i64; 3],
+    [w, h]: [i64; 2],
+    min_cols: i64,
+    min_rows: i64,
+    gap: i64,
+    band: (i64, i64),
+    role: Role,
+    book: &PriceBook,
+) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let t = book.board(board).map_or(17, |b| b.thickness).max(1);
+    let (sl, sw) = sheet_limits(book, board);
+    let cols = min_cols.max(div_ceil(w, sw)).max(1);
+    let rows = min_rows.max(div_ceil(h, sl)).max(1);
+    let gx = if w - gap * (cols - 1) >= cols * 40 { gap } else { 0 };
+    let gy = if h - gap * (rows - 1) >= rows * 40 { gap } else { 0 };
+    let mut py = o[1];
+    for ph in split_even(h - gy * (rows - 1), rows) {
+        let mut px = o[0];
+        for pw in split_even(w - gx * (cols - 1), cols) {
+            x.put(name, board, t, ph, pw, edge, band, at([px, py, o[2]], Axis::Y, Axis::X, role));
+            px += pw + gx;
+        }
+        py += ph + gy;
+    }
+}
+
+/// Mảng lam sóng đứng: 1 tấm nền `lam-song` chuẩn m² (khớp tuyệt đối bảng cắt == 3D) + hệ nan 3D nổi sắc nét.
+#[allow(clippy::too_many_arguments)]
+fn put_fluted_zone(
+    x: &mut Exploded,
+    s: &Spec,
+    book: &PriceBook,
+    x0: i64,
+    y0: i64,
+    z0: i64,
+    w: i64,
+    h: i64,
+    depth: i64,
+) {
+    if w < 40 || h < 80 {
+        return;
+    }
+    let (lb, tl) = area_board(x, book, "lam-song", &s.front, "mảng lam sóng");
+    if book.board(lb).is_some_and(|b| b.by_area) {
+        x.put("Mảng lam sóng", lb, tl, h, w, "", (0, 0), at([x0, y0, z0], Axis::Y, Axis::X, Role::TrimDark));
+    } else {
+        put_wall_sheets(x, "Mảng lam sóng", lb, &s.front_edge, [x0, y0, z0], [w, h], 1, 1, 0, (2, 2), Role::Front, book);
+        return;
+    }
+    let rib_d = (depth - tl).clamp(10, 22);
+    let pitch = (w / 48).max(34);
+    let count = (w / pitch).clamp(2, 52);
+    let step = w as f64 / count as f64;
+    let rib_w = ((step * 0.62).round() as i64).clamp(14, 34);
+    let inset = ((step - rib_w as f64) / 2.0).round() as i64;
+    for k in 0..count {
+        let rx = x0 + (k as f64 * step).round() as i64 + inset;
+        let rw = rib_w.min(x0 + w - rx);
+        if rw >= 8 {
+            x.show_mat(Role::TrimFront, [rx, y0, z0 + tl], [rw, h, rib_d], Axis::Y, Motion::Fixed);
+        }
+    }
+}
+
+/// Khung xương đỡ vách tính theo m² (làm tròn lên nguyên m²).
+fn wall_framing(x: &mut Exploded, book: &PriceBook, area_mm2: i64) {
+    let m2_cnt = div_ceil(area_mm2.max(1), 1_000_000).max(1);
+    hw_safe(x, book, "khung-xuong", m2_cnt, "hệ khung xương vách");
+}
+
+fn explode_wall(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) {
+    use Axis::*;
+    if w < 400 || h < 600 {
+        x.warn("Vách ốp / vách ngăn cần Dài ≥ 400 mm và Cao ≥ 600 mm");
+        return;
+    }
+    let thick = |id: &str| book.board(id).map_or(17, |b| b.thickness).max(1);
+    let f = if s.front.is_empty() { s.carcass.as_str() } else { s.front.as_str() };
+    let fe = if s.front.is_empty() { s.edge.as_str() } else { s.front_edge.as_str() };
+    let c = if s.carcass.is_empty() { f } else { s.carcass.as_str() };
+    let e = if s.edge.is_empty() { fe } else { s.edge.as_str() };
+    let (tf, tc) = (thick(f), thick(c));
+    let d_cap = d.max(20);
+    x.unit = 0;
+
+    match s.wall_style {
+        WallStyle::TvMarble => {
+            wall_framing(x, book, w * h);
+            let wing = (w * 21 / 100).clamp(120, ((w - 280) / 2).max(120)).min(780);
+            let mid = w - 2 * wing;
+            let (stone_b, ts) = area_board(x, book, "pvc-da", c, "mảng đá vân mây");
+            let slat_d = (d_cap - 14).clamp(18, 34).min(d_cap);
+            let slat_z = 4.min((d_cap - slat_d).max(0));
+            put_fluted_zone(x, s, book, 0, 0, slat_z, wing, h, slat_d);
+            put_fluted_zone(x, s, book, wing + mid, 0, slat_z, wing, h, slat_d);
+            // Cốt MDF đỡ tấm đá vân mây ở giữa nằm gọn trong phủ bì d.
+            let stone_z = (d_cap - ts).max(0);
+            let sub_z = (stone_z - tc).max(0);
+            if mid > 40 && sub_z + tc <= d_cap {
+                put_wall_sheets(x, "Tấm cốt đỡ đá", c, e, [wing + 12, 0, sub_z], [mid - 24, h], 1, 1, 0, (1, 1), Role::Carcass, book);
+            }
+            let panels = if s.modules > 0 { s.modules.clamp(1, 4) } else if mid > 1800 { 2 } else { 1 };
+            let mut sx = wing + 10;
+            for sw in split_even((mid - 20).max(40), panels) {
+                x.put("Mảng đá vân mây", stone_b, ts, h, sw, "", (0, 0), at([sx, 0, stone_z], Y, X, Role::Insert));
+                sx += sw;
+            }
+            for gx in [wing + 2, wing + mid - 10] {
+                x.show(Role::TrimGold, [gx, 0, stone_z.min((d_cap - 8).max(0))], [8, h, 8], Motion::Fixed);
+            }
+            run_safe(x, book, "nep-inox", 2 * h + 2 * mid, "nẹp inox trang trí");
+            if s.led {
+                led_strip(x, book, [wing - 4, 20, sub_z], [10, h - 40, 10]);
+                led_strip(x, book, [wing + mid - 6, 20, sub_z], [10, h - 40, 10]);
+            }
+        }
+        WallStyle::FullSlats => {
+            wall_framing(x, book, w * h);
+            let bays = if s.modules > 0 { s.modules.clamp(1, 8) } else { (w / 720).clamp(2, 5) };
+            let trim_w = 10;
+            let usable = w - trim_w * (bays - 1);
+            let slat_d = (d_cap - 4).clamp(18, 38).min(d_cap);
+            let slat_z = (d_cap - slat_d).min(4);
+            let mut px = 0;
+            for (i, bw) in split_even(usable, bays).into_iter().enumerate() {
+                put_fluted_zone(x, s, book, px, 0, slat_z, bw, h, slat_d);
+                px += bw;
+                if i + 1 < bays as usize {
+                    x.show(Role::TrimGold, [px, 0, slat_z], [trim_w, h, slat_d], Motion::Fixed);
+                    px += trim_w;
+                }
+            }
+            x.show(Role::TrimGold, [0, h - 14, slat_z], [w, 12, slat_d], Motion::Fixed);
+            x.show(Role::TrimGold, [0, 0, slat_z], [w, 14, slat_d], Motion::Fixed);
+            run_safe(x, book, "nep-inox", (bays - 1) * h + 2 * w, "nẹp chỉ inox PVD");
+            if s.led {
+                led_strip(x, book, [2, 20, slat_z], [8, h - 40, 10]);
+                led_strip(x, book, [w - 10, 20, slat_z], [8, h - 40, 10]);
+            }
+        }
+        WallStyle::ShadowGap => {
+            wall_framing(x, book, w * h);
+            let face_z = (d_cap - tf).max(0);
+            if face_z > 0 {
+                x.show(Role::TrimDark, [0, 0, 0], [w, h, face_z], Motion::Fixed);
+            }
+            let cols = if s.modules > 0 { s.modules.clamp(1, 10) } else { div_ceil(w, 950).max(3) };
+            let (sl, _) = sheet_limits(book, f);
+            let rows = div_ceil(h, sl).max(2);
+            put_wall_sheets(x, "Tấm ốp vách", f, fe, [0, 0, face_z], [w, h], cols, rows, 10, (2, 2), Role::Front, book);
+            let run_mm = (cols - 1) * h + (rows - 1) * w;
+            run_safe(x, book, "nep-inox", run_mm, "nẹp ron âm đen");
+            if s.led {
+                led_strip(x, book, [10, h - 12, (face_z - 8).max(0)], [w - 20, 10, 10]);
+            }
+        }
+        WallStyle::Headboard => {
+            wall_framing(x, book, w * h);
+            let pad_h = (if s.plinth >= 500 { s.plinth } else { h * 43 / 100 }).clamp(220, (h - 200).max(220));
+            let top_h = h - pad_h;
+            let (pad_b, tp) = area_board(x, book, "boc-ni", c, "mảng ốp bọc nỉ/da");
+            let pad_z = (d_cap - tp).max(0);
+            let back_z = (pad_z.saturating_sub(4)).min((d_cap - tf).max(0));
+            // Phần ốp gỗ phía trên đầu giường.
+            put_wall_sheets(x, "Tấm ốp vách trên", f, fe, [0, pad_h, back_z], [w, top_h], 3, 1, 6, (2, 2), Role::Front, book);
+            x.show(Role::TrimGold, [0, pad_h - 8, back_z + tf.min(16)], [w, 12, 12], Motion::Fixed);
+            // Mảng bọc nỉ / da mút chia ô bo tròn phía dưới (dùng đúng bề dày tp của `boc-ni`).
+            let pads = if s.modules > 0 { s.modules.clamp(2, 10) } else { (w / 540).clamp(4, 7) };
+            let trim_w = 10;
+            let mut px = 0;
+            for (i, pw) in split_even(w - trim_w * (pads - 1), pads).into_iter().enumerate() {
+                x.put("Mảng bọc nỉ / da", pad_b, tp, (pad_h - 10).max(80), pw, "", (0, 0), at([px, 0, pad_z], Y, X, Role::Cushion));
+                px += pw;
+                if i + 1 < pads as usize {
+                    x.show(Role::TrimGold, [px, 0, pad_z + 4], [trim_w, (pad_h - 10).max(80), (tp - 6).max(8)], Motion::Fixed);
+                    px += trim_w;
+                }
+            }
+            run_safe(x, book, "nep-inox", w + (pads - 1) * pad_h, "nẹp chỉ đồng PVD");
+            if s.led {
+                led_strip(x, book, [30, pad_h + 6, (back_z + tf).min((d_cap - 10).max(0))], [w - 60, 10, 10]);
+            }
+        }
+        WallStyle::Wainscot => {
+            wall_framing(x, book, w * h);
+            let mold_d = 16.min((d_cap - tf).max(0));
+            let sub_z = (d_cap - tf - mold_d).max(0);
+            put_wall_sheets(x, "Tấm nền phào chỉ", f, fe, [0, 0, sub_z], [w, h], 2, 1, 0, (2, 2), Role::Front, book);
+            let face_z = sub_z + tf;
+            let dado = (if s.plinth >= 400 { s.plinth } else { h * 34 / 100 }).clamp(220, (h - 240).max(220));
+            let base_h = 90.min(dado / 3);
+            let crown_h = 65.min((h - dado) / 4);
+            let md = mold_d.max(8);
+            x.show_mat(Role::TrimFront, [0, 0, face_z], [w, base_h, md], Axis::X, Motion::Fixed);
+            x.show_mat(Role::TrimFront, [0, dado - 20, face_z], [w, 40, md], Axis::X, Motion::Fixed);
+            x.show_mat(Role::TrimFront, [0, h - crown_h, face_z], [w, crown_h, md], Axis::X, Motion::Fixed);
+            let bays = if s.modules > 0 { s.modules.clamp(1, 8) } else { (w / 740).clamp(2, 6) };
+            let mut mold_mm = 3 * w;
+            let mut draw_frame = |x: &mut Exploded, fx: i64, fy: i64, fw: i64, fh: i64| {
+                if fw < 120 || fh < 120 {
+                    return;
+                }
+                let bar = 26;
+                x.show_mat(Role::TrimFront, [fx, fy, face_z], [fw, bar, md], Axis::X, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [fx, fy + fh - bar, face_z], [fw, bar, md], Axis::X, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [fx, fy + bar, face_z], [bar, fh - 2 * bar, md], Axis::Y, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [fx + fw - bar, fy + bar, face_z], [bar, fh - 2 * bar, md], Axis::Y, Motion::Fixed);
+                mold_mm += 2 * (fw + fh);
+            };
+            let margin = 75.min(w / (bays * 5));
+            let mut bx = 0;
+            for bw in split_even(w, bays) {
+                let fw = bw - 2 * margin;
+                draw_frame(x, bx + margin, dado + 75, fw, h - crown_h - dado - 150);
+                draw_frame(x, bx + margin, base_h + 60, fw, dado - base_h - 135);
+                bx += bw;
+            }
+            run_safe(x, book, "phao-chi", mold_mm, "phào chỉ tân cổ điển");
+            if s.led {
+                led_strip(x, book, [20, h - crown_h - 10, face_z], [w - 40, 8, 8]);
+            }
+        }
+        WallStyle::FlutedArch => {
+            wall_framing(x, book, w * h);
+            let wing = (w * 23 / 100).clamp(120, ((w - 300) / 2).max(120)).min(700);
+            let mid = w - 2 * wing;
+            let slat_d = (d_cap - 8).clamp(18, 38).min(d_cap);
+            let slat_z = (d_cap - slat_d).min(6);
+            put_fluted_zone(x, s, book, 0, 0, slat_z, wing, h, slat_d);
+            put_fluted_zone(x, s, book, wing + mid, 0, slat_z, wing, h, slat_d);
+            let back_z = 6.min((d_cap - tf).max(0));
+            put_wall_sheets(x, "Tấm nền vách vòm", f, fe, [wing, 0, back_z], [mid, h], 1, 1, 0, (2, 2), Role::Front, book);
+            let arch_z = back_z + tf;
+            let arch_d = (d_cap - arch_z).clamp(12, 36);
+            let side_p = 75.min(mid / 8).max(28);
+            let top_cap = 80.min(h / 7);
+            let arch_h = (mid / 3).clamp(top_cap + 40, (h / 3).max(top_cap + 40)).min(420);
+            x.show_mat(Role::TrimFront, [wing, 0, arch_z], [side_p, (h - arch_h).max(40), arch_d], Axis::Y, Motion::Fixed);
+            x.show_mat(Role::TrimFront, [wing + mid - side_p, 0, arch_z], [side_p, (h - arch_h).max(40), arch_d], Axis::Y, Motion::Fixed);
+            x.show_mat(Role::TrimFront, [wing, h - top_cap, arch_z], [mid, top_cap, arch_d], Axis::X, Motion::Fixed);
+            let steps = 5;
+            for k in 0..steps {
+                let frac = (k as f64 + 1.0) / steps as f64;
+                let dy = h - arch_h + (arch_h - top_cap) * k / steps;
+                let sh = ((arch_h - top_cap) / steps).max(12) + 2;
+                let reach = (side_p as f64 + (mid as f64 / 2.0 - side_p as f64) * (1.0 - (1.0 - frac * frac).max(0.0).sqrt())).round() as i64;
+                if reach > 10 && dy + sh <= h {
+                    x.show_mat(Role::TrimFront, [wing, dy, arch_z], [reach, sh, arch_d], Axis::X, Motion::Fixed);
+                    x.show_mat(Role::TrimFront, [wing + mid - reach, dy, arch_z], [reach, sh, arch_d], Axis::X, Motion::Fixed);
+                }
+            }
+            if s.led && h > arch_h + 80 {
+                led_strip(x, book, [wing + side_p + 2, 40, arch_z], [10, h - arch_h - 40, 10]);
+                led_strip(x, book, [wing + mid - side_p - 12, 40, arch_z], [10, h - arch_h - 40, 10]);
+                if mid > 2 * side_p + 100 {
+                    led_strip(x, book, [wing + side_p + 40, h - top_cap - 12, arch_z], [mid - 2 * side_p - 80, 10, 10]);
+                }
+            }
+        }
+        WallStyle::MirrorGlass => {
+            wall_framing(x, book, w * h);
+            let bays = if s.modules > 0 { s.modules.clamp(2, 8) } else { (w / 620).clamp(3, 5) };
+            let mullion = 22;
+            let (glass_b, tg) = area_board(x, book, "kinh-soc", c, "gương thủy trà / kính sọc");
+            let frame_d = 22.min(d_cap);
+            let frame_z = (d_cap - frame_d).max(0);
+            let glass_z = (frame_z + (frame_d - tg) / 2).min((d_cap - tg).max(0));
+            let wood_z = (d_cap - tf).max(0);
+            let trans_y = (h * 70 / 100).clamp(240, (h - 180).max(240));
+            x.show(Role::TrimDark, [0, 0, frame_z], [w, mullion, frame_d], Motion::Fixed);
+            x.show(Role::TrimDark, [0, h - mullion, frame_z], [w, mullion, frame_d], Motion::Fixed);
+            x.show(Role::TrimDark, [0, trans_y, frame_z], [w, mullion - 4, frame_d], Motion::Fixed);
+            let alu_mm = 3 * w + (bays + 1) * h;
+            let mut px = 0;
+            let inner_w = w - mullion * (bays + 1);
+            for (i, bw) in split_even(inner_w, bays).into_iter().enumerate() {
+                x.show(Role::TrimDark, [px, 0, frame_z], [mullion, h, frame_d], Motion::Fixed);
+                px += mullion;
+                let is_wood = bays >= 4 && (i == 0 || i + 1 == bays as usize);
+                if is_wood {
+                    put_wall_sheets(x, "Tấm ốp gỗ khung nhôm", f, fe, [px, mullion, wood_z], [bw, h - 2 * mullion], 1, 1, 0, (2, 2), Role::Front, book);
+                } else {
+                    let bot_h = (trans_y - mullion).max(60);
+                    let top_h = (h - mullion - (trans_y + mullion - 4)).max(60);
+                    x.put("Gương thủy trà / kính sọc", glass_b, tg, bot_h, bw, "", (0, 0), at([px, mullion, glass_z], Y, X, Role::Insert));
+                    x.put("Gương thủy trà / kính sọc", glass_b, tg, top_h, bw, "", (0, 0), at([px, trans_y + mullion - 4, glass_z], Y, X, Role::Insert));
+                }
+                px += bw;
+            }
+            x.show(Role::TrimDark, [px, 0, frame_z], [mullion, h, frame_d], Motion::Fixed);
+            run_safe(x, book, "nep-inox", alu_mm, "hệ khung nẹp nhôm đen");
+            if s.led {
+                led_strip(x, book, [mullion + 10, h - mullion - 12, frame_z], [w - 2 * mullion - 20, 10, 10]);
+            }
+        }
+        WallStyle::LayeredNiche => {
+            wall_framing(x, book, w * h);
+            let niche_w = (w * 30 / 100).clamp(240, (w - 300).max(240)).min(920);
+            let main_w = w - niche_w;
+            let niche_d = d_cap;
+            let tb = if s.back.is_empty() { tc } else { thick(&s.back) };
+            let back_b = if s.back.is_empty() { c } else { s.back.as_str() };
+            let step_z = (niche_d * 38 / 100).clamp(18, 90).min((niche_d - tf).max(0));
+            if step_z > 0 {
+                x.show(Role::TrimDark, [0, 0, 0], [main_w, h, step_z], Motion::Fixed);
+            }
+            put_wall_sheets(x, "Tấm vách giật cấp", f, fe, [0, 0, step_z], [main_w - 20, h], 2, 1, 8, (2, 2), Role::Front, book);
+            x.show(Role::TrimGold, [main_w - 20, 0, (step_z + tf - 8).min((niche_d - 10).max(0))], [10, h, 10], Motion::Fixed);
+            run_safe(x, book, "nep-inox", h, "nẹp inox cạnh giật cấp");
+            if s.led {
+                led_strip(x, book, [main_w - 16, 20, (step_z - 10).max(0)], [10, h - 40, 10]);
+            }
+            // Cột hốc kệ trang trí bên phải: thùng gỗ thực (2 hồi, đáy, nóc, hậu, các đợt LED).
+            if niche_d > tb + 30 {
+                x.open_unit();
+                let (sl, _) = sheet_limits(book, c);
+                let tiers = div_ceil(h, sl);
+                let mut ty = 0;
+                for th in split_even(h, tiers) {
+                    for sx in [main_w, w - tc] {
+                        x.put("Hồi hốc kệ", c, tc, th, niche_d - tb, e, (1, 0), at([sx, ty, tb], Y, Z, Role::Carcass));
+                    }
+                    x.put("Hậu hốc kệ", back_b, tb, th, niche_w, "", (0, 0), at([main_w, ty, 0], Y, X, Role::Back));
+                    ty += th;
+                }
+                let inner_w = niche_w - 2 * tc;
+                x.put("Đáy hốc kệ", c, tc, inner_w, niche_d - tb, e, (1, 0), at([main_w + tc, 0, tb], X, Z, Role::Carcass));
+                x.put("Nóc hốc kệ", c, tc, inner_w, niche_d - tb, e, (1, 0), at([main_w + tc, h - tc, tb], X, Z, Role::Carcass));
+                let shelves = if s.modules > 0 { s.modules.clamp(2, 7) } else { (h / 550).clamp(2, 4) };
+                for k in 1..=shelves {
+                    let sy = k * (h - tc) / (shelves + 1);
+                    x.put("Đợt hốc kệ", f, tf, inner_w, niche_d - tb - 10, fe, (1, 0), at([main_w + tc, sy, tb], X, Z, Role::Front));
+                    if s.led {
+                        led_strip(x, book, [main_w + tc + 10, sy - 8, (niche_d - 38).max(tb)], [inner_w - 20, 8, 12]);
+                    }
+                }
+                if s.led {
+                    led_strip(x, book, [main_w + tc + 10, h - tc - 8, (niche_d - 38).max(tb)], [inner_w - 20, 8, 12]);
+                }
+                x.unit = 0;
+            }
+        }
+        WallStyle::DividerCnc => {
+            let has_base = d >= 180 && s.plinth >= 180 && w >= 600 && h >= 900;
+            let base_h = if has_base { s.plinth.clamp(220, (h - 400).max(220)).min(750) } else { 0 };
+            if has_base {
+                let tb = if s.back.is_empty() { 0 } else { thick(&s.back) };
+                let zb = tb;
+                let depth = (d - tf - zb).max(120);
+                let zf = zb + depth;
+                let box_h = base_h - tf;
+                let (sl_f, _) = sheet_limits(book, f);
+                let mut tx = 0;
+                for tw in split_even(w, div_ceil(w, sl_f)) {
+                    x.put("Nóc tủ", f, tf, tw, d, fe, (2, 2), at([tx, box_h, 0], X, Z, Role::Front));
+                    tx += tw;
+                }
+                let bays = if w >= 1000 { div_ceil(w, 900).max(2) } else { 1 };
+                let inner_h = box_h - 40 - tc;
+                let drw_ok = depth >= 260 && inner_h >= 140;
+                let mut bx0 = 0;
+                for (i, bw_full) in split_even(w, bays).into_iter().enumerate() {
+                    x.open_unit();
+                    let wi = bw_full - 2 * tc;
+                    for sx in [bx0, bx0 + bw_full - tc] {
+                        x.put("Hồi tủ", c, tc, box_h, depth, e, (1, 2), at([sx, 0, zb], Y, Z, Role::Carcass));
+                    }
+                    x.put("Đáy tủ", c, tc, wi, depth, e, (1, 0), at([bx0 + tc, 40, zb], X, Z, Role::Carcass));
+                    x.put("Len chân", c, tc, wi, 40, e, (1, 0), at([bx0 + tc, 0, (zf - 30).max(zb)], X, Y, Role::Carcass));
+                    if !s.back.is_empty() && tb > 0 {
+                        x.put("Hậu tủ", &s.back, tb, box_h, bw_full, "", (0, 0), at([bx0, 0, 0], Y, X, Role::Back));
+                    }
+                    let fw = bw_full - GAP;
+                    let fx = bx0 + GAP / 2;
+                    let fh = box_h - 40 - GAP;
+                    if drw_ok && wi >= 140 {
+                        let bh = (inner_h - 40).clamp(110, DRAWER_BOX_H);
+                        let mot = Motion::Slide((depth / 2).clamp(160, 260));
+                        drawer_box(x, s, &s.slide, wi, depth, bh, tc, tb, [bx0 + tc, 40 + tc + 20, zb], mot);
+                        let bar = Some(([fx + (fw - 140.min(fw / 2)) / 2, 40 + fh / 2 - 6, zf + tf], [140.min(fw / 2), 12, 24]));
+                        front(x, s, book, Face { name: "Mặt ngăn kéo", board: f, edge: fe, t: tf, o: [fx, 40 + 1, zf], w: fw, h: fh, motion: mot, look: (DoorStyle::Flat, Pull::Bar), bar, side: 3, end: 3 });
+                        x.grips();
+                    } else {
+                        let left = i % 2 == 0;
+                        let mot = Motion::Swing(if left { fx } else { fx + fw }, left, false);
+                        front(x, s, book, Face { name: "Cánh tủ", board: f, edge: fe, t: tf, o: [fx, 40 + 1, zf], w: fw, h: fh, motion: mot, look: (DoorStyle::Flat, Pull::Push), bar: None, side: u8::from(left), end: u8::from(left) });
+                        x.hw(&s.hinge, 2);
+                        x.grips();
+                    }
+                    bx0 += bw_full;
+                }
+                x.unit = 0;
+            }
+            let scr_h = h - base_h;
+            let (cnc_b, tcnc) = area_board(x, book, "mdf-cnc", f, "tấm hoa văn CNC");
+            let scr_d = if has_base { (d / 3).clamp(48, 80).min(d) } else { d_cap.clamp(tcnc.max(tf), 90).min(d_cap) };
+            let scr_z = ((d_cap - scr_d) / 2).max(0);
+            let frame = 40;
+            let (sl, _) = sheet_limits(book, f);
+            for sx in [0, w - frame] {
+                put_wall_sheets(x, "Khung đứng vách ngăn", f, fe, [sx, base_h, scr_z], [frame, scr_h], 1, 1, 0, (2, 2), Role::Front, book);
+            }
+            let inner_w = w - 2 * frame;
+            if inner_w > 60 {
+                let segs = div_ceil(inner_w, sl);
+                let mut rx = frame;
+                for rw in split_even(inner_w, segs) {
+                    x.put("Khung ngang vách ngăn", f, tf, rw, scr_d, fe, (2, 2), at([rx, h - tf, scr_z], X, Z, Role::Front));
+                    if !has_base {
+                        x.put("Khung ngang vách ngăn", f, tf, rw, scr_d, fe, (2, 2), at([rx, base_h, scr_z], X, Z, Role::Front));
+                    }
+                    rx += rw;
+                }
+            }
+            let inner_y0 = base_h + if has_base { 0 } else { tf };
+            let inner_h = h - tf - inner_y0;
+            let cnc_z = (scr_z + (scr_d - tcnc).max(0) / 2).min((d_cap - tcnc).max(0));
+            if inner_w <= 720 {
+                x.put("Vách CNC hoa văn", cnc_b, tcnc, inner_h, inner_w, "", (0, 0), at([frame, inner_y0, cnc_z], Y, X, Role::Insert));
+            } else {
+                let slat_w = inner_w * 48 / 100;
+                let cnc_w = inner_w - slat_w - frame;
+                let n_slats = if s.modules > 0 { s.modules.clamp(3, 16) } else { (slat_w / 85).clamp(4, 12) };
+                let step = slat_w as f64 / (n_slats + 1) as f64;
+                let rows = div_ceil(inner_h, sl);
+                for k in 1..=n_slats {
+                    let nx = frame + (k as f64 * step).round() as i64 - tf / 2;
+                    let mut ny = inner_y0;
+                    for sh in split_even(inner_h, rows) {
+                        x.put("Nan đứng vách ngăn", f, tf, sh, scr_d, fe, (2, 2), at([nx, ny, scr_z], Y, Z, Role::Front));
+                        ny += sh;
+                    }
+                }
+                put_wall_sheets(x, "Khung đứng giữa", f, fe, [frame + slat_w, inner_y0, scr_z], [frame, inner_h], 1, 1, 0, (2, 2), Role::Front, book);
+                if cnc_w > 80 {
+                    x.put("Vách CNC hoa văn", cnc_b, tcnc, inner_h, cnc_w, "", (0, 0), at([frame + slat_w + frame, inner_y0, cnc_z], Y, X, Role::Insert));
+                }
+            }
+            if !has_base {
+                hw_safe(x, book, "khung-xuong", div_ceil(w * h, 2_000_000).max(1), "phụ kiện cố định vách ngăn");
+            }
+        }
+        WallStyle::ConcreteWood => {
+            wall_framing(x, book, w * h);
+            let wood_w = (w * 34 / 100).clamp(200, (w - 280).max(200)).min(1100);
+            let stone_w = w - wood_w;
+            let (stone_b, ts) = area_board(x, book, "pvc-da", c, "tấm ốp bê tông / đá xám");
+            let stone_z = (d_cap - ts).max(0);
+            if stone_z > 0 {
+                x.show(Role::TrimDark, [0, 0, 0], [stone_w, h, stone_z], Motion::Fixed);
+            }
+            let cols = if s.modules > 0 { s.modules.clamp(1, 5) } else { (stone_w / 850).clamp(2, 3) };
+            let rows = (h / 1100).clamp(2, 3);
+            let gap = 8;
+            let mut py = 0;
+            for ph in split_even(h - gap * (rows - 1), rows) {
+                let mut px = 0;
+                for pw in split_even(stone_w - gap * (cols - 1), cols) {
+                    x.put("Tấm bê tông / đá xám", stone_b, ts, ph, pw, "", (0, 0), at([px, py, stone_z], Y, X, Role::Insert));
+                    px += pw + gap;
+                }
+                py += ph + gap;
+            }
+            let slat_d = (d_cap - 6).clamp(18, 38).min(d_cap);
+            put_fluted_zone(x, s, book, stone_w + 8, 0, (d_cap - slat_d).min(6), wood_w - 8, h, slat_d);
+            run_safe(x, book, "nep-inox", (cols - 1) * h + (rows - 1) * stone_w + h, "nẹp ron đen");
+            if s.led {
+                led_strip(x, book, [stone_w - 2, 20, stone_z.min((d_cap - 12).max(0))], [10, h - 40, 12]);
+            }
+        }
+        WallStyle::HiddenDoor => {
+            let door_w = if w >= 1650 { 860 } else { (w / 2).clamp(320, (w - 160).max(320)).min(860) };
+            let door_h = (h - 160).clamp(360, (h - 60).max(360)).min(2200);
+            let door_x = ((w - door_w) * 32 / 100).clamp(60, (w - door_w - 60).max(60));
+            let gap = 4;
+            let wall_area = (w * h - door_w * door_h).max(500_000);
+            wall_framing(x, book, wall_area);
+            let face_z = (d_cap - tf).max(0);
+            let inner_z = (face_z - tf).max(0);
+            if face_z > 0 {
+                x.show(Role::TrimDark, [0, 0, 0], [door_x, h, face_z], Motion::Fixed);
+                x.show(Role::TrimDark, [door_x + door_w, 0, 0], [w - door_x - door_w, h, face_z], Motion::Fixed);
+                x.show(Role::TrimDark, [door_x, door_h, 0], [door_w, h - door_h, face_z], Motion::Fixed);
+            }
+            for jx in [door_x - tc, door_x + door_w] {
+                if jx >= 0 && jx + tc <= w && tc <= d_cap {
+                    put_wall_sheets(x, "Khung bao cửa ẩn", c, e, [jx, 0, 0], [tc, door_h], 1, 1, 0, (1, 0), Role::Carcass, book);
+                }
+            }
+            if door_x - gap > 60 {
+                put_wall_sheets(x, "Tấm ốp vách trái", f, fe, [0, 0, face_z], [door_x - gap, h], 1, 1, 6, (2, 2), Role::Front, book);
+            }
+            let right_x = door_x + door_w + gap;
+            if w - right_x > 60 {
+                put_wall_sheets(x, "Tấm ốp vách phải", f, fe, [right_x, 0, face_z], [w - right_x, h], 2, 1, 6, (2, 2), Role::Front, book);
+            }
+            if h - (door_h + gap) > 60 {
+                put_wall_sheets(x, "Tấm trán trên cửa ẩn", f, fe, [door_x, door_h + gap, face_z], [door_w, h - door_h - gap], 1, 1, 0, (2, 2), Role::Front, book);
+            }
+            let swing = Motion::Swing(door_x, true, false);
+            let wide_e = book.wide_edge_for(fe);
+            x.put("Cánh cửa ẩn (mặt ngoài)", f, tf, door_h, door_w, &wide_e, (2, 2), At { motion: swing, ..at([door_x, 0, face_z], Y, X, Role::Front) });
+            if face_z >= tf {
+                x.put("Cánh cửa ẩn (lớp trong)", f, tf, door_h, door_w, "", (0, 0), At { motion: swing, ..at([door_x, 0, inner_z], Y, X, Role::Front) });
+            }
+            let hy = 1000.min(door_h - 140).max(160);
+            x.show(Role::TrimDark, [door_x + door_w - 68, hy - 18, face_z + tf], [28, 36, 10], swing);
+            x.show(Role::Handle, [door_x + door_w - 155, hy - 8, face_z + tf + 12], [105, 16, 16], swing);
+            hw_safe(x, book, "bl-am", 3, "bản lề âm 3D cửa ẩn");
+            hw_safe(x, book, "khoa-cua", 1, "khóa từ cửa ẩn");
+            run_safe(x, book, "nep-inox", 2 * door_h + door_w, "nẹp khuôn giấu cửa ẩn");
+            if s.led {
+                led_strip(x, book, [10, h - 12, (face_z - 8).max(0)], [w - 20, 10, 10]);
+            }
+        }
+        WallStyle::AltarWall => {
+            wall_framing(x, book, w * h);
+            let side_w = (w * 17 / 100).clamp(110, ((w - 320) / 2).max(110)).min(320);
+            let mid_w = w - 2 * side_w;
+            let frame_w = 34;
+            let (cnc_b, tcnc) = area_board(x, book, "mdf-cnc", f, "hoa văn CNC vách thờ");
+            let back_z = 6.min((d_cap - tf).max(0));
+            let face_z = (d_cap - tf).max(0);
+            let cnc_z = (d_cap - tcnc).max(0);
+            put_wall_sheets(x, "Tấm hậu vách thờ", f, fe, [side_w, 0, back_z], [mid_w, h], 2, 1, 4, (2, 2), Role::Front, book);
+            for (is_r, sx) in [(false, 0), (true, w - side_w)] {
+                let outer_x = if is_r { w - frame_w } else { 0 };
+                let inner_x = if is_r { sx } else { sx + side_w - frame_w };
+                put_wall_sheets(x, "Khung đứng vách thờ", f, fe, [outer_x, 0, face_z], [frame_w, h], 1, 1, 0, (2, 2), Role::Front, book);
+                put_wall_sheets(x, "Khung đứng vách thờ", f, fe, [inner_x, 0, face_z], [frame_w, h], 1, 1, 0, (2, 2), Role::Front, book);
+                let cw = side_w - 2 * frame_w;
+                if cw >= 40 && h > 100 {
+                    x.put("Vách CNC phòng thờ", cnc_b, tcnc, h - 80, cw, "", (0, 0), at([sx + frame_w, 40, cnc_z], Y, X, Role::Insert));
+                }
+            }
+            let val_h = 200.min(h / 7).max(60);
+            x.put("Diềm CNC chữ Vạn", cnc_b, tcnc, val_h, mid_w, "", (0, 0), at([side_w, h - val_h, cnc_z], Y, X, Role::Insert));
+            x.show_mat(Role::TrimFront, [side_w, h - val_h - 24, face_z], [mid_w, 24, tf], Axis::X, Motion::Fixed);
+            let halo_d = (mid_w * 56 / 100).clamp(220, (h - val_h - 120).max(220)).min(740);
+            let halo_y = (h * 64 / 100 - halo_d / 2).clamp(60, (h - val_h - halo_d - 30).max(60));
+            let halo_z = (back_z + tf).min((d_cap - 24).max(0));
+            x.show(Role::Halo, [(w - halo_d) / 2, halo_y, halo_z], [halo_d, halo_d, 24], Motion::Fixed);
+            hw_safe(x, book, "truc-chi", 1, "tranh Trúc Chỉ LED");
+            if s.led {
+                led_strip(x, book, [side_w + 16, h - val_h - 32, (face_z - 6).max(0)], [mid_w - 32, 8, 10]);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------ Bàn thờ & Tủ thờ (3 kiểu chuẩn Lỗ Ban)
+
+fn explode_altar(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) {
+    use Axis::*;
+    let thick = |id: &str| book.board(id).map_or(17, |b| b.thickness).max(1);
+    let f = if s.front.is_empty() { s.carcass.as_str() } else { s.front.as_str() };
+    let fe = if s.front.is_empty() { s.edge.as_str() } else { s.front_edge.as_str() };
+    let c = if s.carcass.is_empty() { f } else { s.carcass.as_str() };
+    let e = if s.edge.is_empty() { fe } else { s.edge.as_str() };
+    let (tf, tc, tb) = (thick(f), thick(c), thick(&s.back));
+    let wide_fe = book.wide_edge_for(fe);
+
+    // Dựng mặt bàn thờ 2 lớp + 2 tai cuốn vểnh nhẹ đặc trưng, nằm gọn trong phủ bì w × d × h.
+    let put_top_with_ears = |x: &mut Exploded, top_y: i64, ear_h: i64, name: &str| {
+        let (sl, _) = sheet_limits(book, f);
+        let segs = div_ceil(w, sl);
+        let mut px = 0;
+        for sw in split_even(w, segs) {
+            x.put(name, f, tf, sw, d, &wide_fe, (2, 2), at([px, top_y - tf, 0], X, Z, Role::Front));
+            x.put(name, f, tf, sw, d, "", (0, 0), at([px, top_y - 2 * tf, 0], X, Z, Role::Front));
+            px += sw;
+        }
+        let ear_total = ear_h + tf;
+        for ex in [0, w - tf] {
+            let bevels = vec![
+                Cut { kind: CutKind::Bevel, at: 2, a: 18.min(ear_h), b: 22, ..Cut::default() },
+                Cut { kind: CutKind::Bevel, at: 3, a: 18.min(ear_h), b: 22, ..Cut::default() },
+            ];
+            x.shape("Tai cuốn bàn thờ", d, ear_total, bevels, DoorStyle::Flat);
+            x.put("Tai cuốn bàn thờ", f, tf, d, ear_total, fe, (2, 2), at([ex, top_y - tf, 0], Z, Y, Role::Front));
+        }
+    };
+
+    match s.altar_style {
+        AltarStyle::Hanging => {
+            if w < 480 || d < 300 || h < 180 {
+                x.warn("Bàn thờ treo tường cần Dài ≥ 480, Sâu ≥ 300 và Cao ≥ 180 mm");
+                return;
+            }
+            let ear_h = 30.min(h / 7);
+            let top_y = h - ear_h;
+            let top_bot = top_y - 2 * tf;
+            put_top_with_ears(x, top_y, ear_h, "Mặt bàn thờ treo");
+
+            x.open_unit();
+            let inset_x = 45.min(w / 10);
+            let bx = inset_x;
+            let bw = w - 2 * inset_x;
+            let body_h = (top_bot - 28).max(110).min(top_bot);
+            let body_y = top_bot - body_h;
+            let zb = if s.back.is_empty() { 0 } else { tb };
+            let box_d = (d - tf - zb - 16).max(200).min(d - tf - zb);
+            let zf = zb + box_d;
+            for sx in [bx, bx + bw - tc] {
+                x.put("Hồi tủ", c, tc, body_h, box_d, e, (1, 1), at([sx, body_y, zb], Y, Z, Role::Carcass));
+            }
+            let wi = bw - 2 * tc;
+            x.put("Đáy tủ", c, tc, wi, box_d, e, (1, 0), at([bx + tc, body_y, zb], X, Z, Role::Carcass));
+            if !s.back.is_empty() {
+                x.put("Hậu tủ", &s.back, tb, body_h, bw, "", (0, 0), at([bx, body_y, 0], Y, X, Role::Back));
+            }
+            let drw_h = body_h - tc - 2;
+            let inner_h = drw_h - tc;
+            if box_d >= 260 && inner_h >= 75 {
+                let bh = (inner_h - 24).clamp(70, 120);
+                let mot = Motion::Slide((box_d * 55 / 100).clamp(150, 260));
+                drawer_box(x, s, &s.slide, wi, box_d, bh, tc, tb, [bx + tc, body_y + tc + 12, zb], mot);
+                front(x, s, book, Face {
+                    name: "Mặt ngăn kéo bàn thờ", board: f, edge: fe, t: tf,
+                    o: [bx + 1, body_y + 1, zf], w: bw - 2, h: drw_h - 1, motion: mot,
+                    look: (DoorStyle::Flat, Pull::Slope), bar: None, side: 3, end: 3,
+                });
+                x.grips();
+            } else {
+                x.put("Mặt trước bàn thờ", f, tf, bw, drw_h, fe, (2, 2), at([bx, body_y, zf], X, Y, Role::Front));
+            }
+            let (cnc_b, tcnc) = area_board(x, book, "mdf-cnc", f, "yếm CNC bàn thờ");
+            if body_y >= 24 && zf + tcnc <= d {
+                let apron_h = body_y.clamp(24, 55);
+                x.put("Yếm CNC bàn thờ", cnc_b, tcnc, apron_h, bw, "", (0, 0), at([bx, 0, zf], Y, X, Role::Insert));
+            }
+            x.unit = 0;
+            count_wall_brackets(x, book, 2);
+            if s.led {
+                let sg_w = (w * 68 / 100).clamp(320, 810).min(w);
+                let sg_d = (d * 85 / 100).clamp(260, 480).min(d);
+                let sg_y = h + 420;
+                let gx = (w - sg_w) / 2;
+                let gz = (d - sg_d) / 2;
+                let ft = 26;
+                x.show_mat(Role::TrimFront, [gx, sg_y, gz], [sg_w, 22, ft], Axis::X, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [gx, sg_y, gz + sg_d - ft], [sg_w, 22, ft], Axis::X, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [gx, sg_y, gz + ft], [ft, 22, sg_d - 2 * ft], Axis::Z, Motion::Fixed);
+                x.show_mat(Role::TrimFront, [gx + sg_w - ft, sg_y, gz + ft], [ft, 22, sg_d - 2 * ft], Axis::Z, Motion::Fixed);
+                x.show_mat(Role::CncDecor, [gx + ft, sg_y + 4, gz + ft], [sg_w - 2 * ft, 14, sg_d - 2 * ft], Axis::X, Motion::Fixed);
+                hw_safe(x, book, "chan-khoi", 1, "tấm chống ám khói CNC");
+            }
+        }
+        AltarStyle::Standing => {
+            if w < 680 || d < 420 || h < 850 {
+                x.warn("Bàn thờ đứng cần Dài ≥ 680, Sâu ≥ 420 và Cao ≥ 850 mm");
+                return;
+            }
+            let ear_h = 34;
+            let top_y = h - ear_h;
+            let top_bot = top_y - 2 * tf;
+            put_top_with_ears(x, top_y, ear_h, "Mặt bàn thờ");
+
+            let leg_w = 54;
+            let leg_h = top_bot;
+            let ins = 22;
+            for lx in [ins, w - ins - leg_w] {
+                for lz in [ins, d - ins - leg_w] {
+                    x.put("Chân bàn thờ", f, tf, leg_h, leg_w, fe, (2, 2), at([lx, 0, lz], Y, X, Role::Front));
+                    x.put("Chân bàn thờ (ốp cạnh)", f, tf, leg_h, leg_w - tf, fe, (2, 2), at([lx + if lx < w / 2 { 0 } else { leg_w - tf }, 0, lz + tf], Y, Z, Role::Front));
+                }
+            }
+            let apron_h = 150.min(leg_h / 5);
+            let apron_y = top_bot - apron_h;
+            let span_x = w - 2 * ins - 2 * leg_w;
+            let span_z = d - 2 * ins - 2 * leg_w;
+            let rail_h = 36;
+            x.put("Yếm trên bàn thờ", f, tf, span_x, rail_h, fe, (2, 2), at([ins + leg_w, top_bot - rail_h, d - ins - tf], X, Y, Role::Front));
+            x.put("Yếm dưới bàn thờ", f, tf, span_x, rail_h, fe, (2, 2), at([ins + leg_w, apron_y, d - ins - tf], X, Y, Role::Front));
+            let (cnc_b, tcnc) = area_board(x, book, "mdf-cnc", f, "hoa văn CNC yếm bàn thờ");
+            let cnc_h = apron_h - 2 * rail_h;
+            if cnc_h >= 40 && span_x > 120 {
+                x.put("Yếm CNC bàn thờ", cnc_b, tcnc, cnc_h, span_x, "", (0, 0), at([ins + leg_w, apron_y + rail_h, d - ins - tcnc], Y, X, Role::Insert));
+            }
+            for sx in [ins, w - ins - tf] {
+                x.put("Yếm hông bàn thờ", f, tf, span_z, apron_h, fe, (2, 2), at([sx, apron_y, ins + leg_w], Z, Y, Role::Front));
+            }
+            x.put("Yếm hậu bàn thờ", f, tf, span_x, apron_h, fe, (2, 2), at([ins + leg_w, apron_y, ins], X, Y, Role::Front));
+            let brace_y = 140;
+            for sx in [ins, w - ins - tf] {
+                x.put("Giằng hông bàn thờ", f, tf, span_z, 55, fe, (2, 2), at([sx, brace_y, ins + leg_w], Z, Y, Role::Front));
+            }
+            x.put("Giằng hậu bàn thờ", f, tf, span_x, 55, fe, (2, 2), at([ins + leg_w, brace_y, ins], X, Y, Role::Front));
+
+            let cw = (span_x - 36).clamp(360, (w - 140).max(360));
+            let cd = (d - 90).clamp(260, (d - 50).max(260));
+            let ch = (h * 62 / 100).clamp(360, (apron_y - 30).max(360)).min(810);
+            if cw >= 360 && cd >= 260 && ch >= 420 && ch <= apron_y - 20 {
+                let cx = (w - cw) / 2;
+                let cz = (d - cd - 10).max(ins + leg_w + 6).min(d - cd);
+                let slide_out = Motion::Slide((cd * 75 / 100).clamp(240, 520));
+                let cleg = 42;
+                let ctop_bot = ch - 2 * tf;
+                x.put("Mặt bàn cơm", f, tf, cw, cd, &wide_fe, (2, 2), At { motion: slide_out, ..at([cx, ch - tf, cz], X, Z, Role::Front) });
+                x.put("Mặt bàn cơm", f, tf, cw, cd, "", (0, 0), At { motion: slide_out, ..at([cx, ctop_bot, cz], X, Z, Role::Front) });
+                for lx in [cx + 12, cx + cw - 12 - cleg] {
+                    for lz in [cz + 12, cz + cd - 12 - tf] {
+                        x.put("Chân bàn cơm", f, tf, ctop_bot, cleg, fe, (2, 2), At { motion: slide_out, ..at([lx, 0, lz], Y, X, Role::Front) });
+                    }
+                }
+                let cap_h = 85;
+                x.put("Yếm bàn cơm", f, tf, cw - 24 - 2 * cleg, cap_h, fe, (2, 2), At { motion: slide_out, ..at([cx + 12 + cleg, ctop_bot - cap_h, cz + cd - 12 - tf], X, Y, Role::Front) });
+                x.put("Đợt bàn cơm", c, tc, cw - 24 - 2 * cleg, cd - 48, e, (2, 2), At { motion: slide_out, ..at([cx + 12 + cleg, 160, cz + 24], X, Z, Role::Carcass) });
+            }
+            if s.led {
+                hw_safe(x, book, "chan-khoi", 1, "tấm chống ám khói CNC");
+            }
+        }
+        AltarStyle::Cabinet => {
+            if w < 680 || d < 420 || h < 850 {
+                x.warn("Tủ thờ cần Dài ≥ 680, Sâu ≥ 420 và Cao ≥ 850 mm");
+                return;
+            }
+            let ear_h = 34;
+            let top_y = h - ear_h;
+            let top_bot = top_y - 2 * tf;
+            put_top_with_ears(x, top_y, ear_h, "Mặt tủ thờ");
+
+            let foot_h = if s.plinth > 0 { s.plinth.clamp(60, 220) } else { 100 };
+            let body_h = top_bot - foot_h;
+            let zb = if s.back.is_empty() { 0 } else { tb };
+            let depth = (d - tf - zb - 10).max(260).min(d - tf - zb);
+            let zf = zb + depth;
+            let ins_x = 16;
+            let bx = ins_x;
+            let bw = w - 2 * ins_x;
+            let wi = bw - 2 * tc;
+
+            x.open_unit();
+            for sx in [bx, bx + bw - tc] {
+                x.put("Hồi tủ", c, tc, body_h, depth, e, (1, 1), at([sx, foot_h, zb], Y, Z, Role::Carcass));
+            }
+            x.put("Đáy tủ", c, tc, wi, depth, e, (1, 0), at([bx + tc, foot_h, zb], X, Z, Role::Carcass));
+            if !s.back.is_empty() {
+                x.put("Hậu tủ", &s.back, tb, body_h, bw, "", (0, 0), at([bx, foot_h, 0], Y, X, Role::Back));
+            }
+            let tray_h = 72;
+            let y_tray_div = top_bot - tray_h;
+            x.put("Vách ngang", c, tc, wi, depth, e, (1, 0), at([bx + tc, y_tray_div, zb], X, Z, Role::Carcass));
+            let tray_slide = Motion::Slide((depth * 55 / 100).clamp(200, 340));
+            x.put("Khay bày mâm cơm rút", f, tf, wi - SLIDE_CLEARANCE, depth - 16, fe, (2, 2), At { motion: tray_slide, ..at([bx + tc + SLIDE_CLEARANCE / 2, y_tray_div + tc + 12, zb + 16], X, Z, Role::Front) });
+            // Mặt khay rút chạy ngang (Axis::X là chiều dài theo vân) nên vừa gọn khổ tấm 2440×1220!
+            x.put("Mặt khay rút", f, tf, bw - 2, tray_h - tc - GAP, fe, (2, 2), At { motion: tray_slide, ..at([bx + 1, y_tray_div + tc + 1, zf], X, Y, Role::Front) });
+            x.hw(&s.slide, 1);
+
+            let drw_h = 165.min((y_tray_div - foot_h) / 3);
+            let y_drw_div = y_tray_div - drw_h;
+            let cab_h = y_drw_div - foot_h;
+            let shelf_y = foot_h + cab_h / 2;
+            let nd = if bw >= 1450 { 4 } else { 2 };
+            let dh = cab_h - GAP;
+            let look = (s.style, s.pull);
+            let lw_full = bw / 2;
+            let rw_full = bw - lw_full;
+            let l_wall = bx + lw_full - tc;
+            let r_wall = bx + lw_full;
+            if nd == 4 {
+                // Tủ thờ khổ rộng ≥ 1450 mm: 2 vách ngăn đôi chạy suốt từ đáy tới dưới khay rút, tách gọn 2 khoang trái/phải.
+                for px in [l_wall, r_wall] {
+                    x.put("Vách ngăn", c, tc, y_tray_div - (foot_h + tc), depth, e, (1, 0), at([px, foot_h + tc, zb], Y, Z, Role::Carcass));
+                }
+                x.put("Vách ngang", c, tc, l_wall - (bx + tc), depth, e, (1, 0), at([bx + tc, y_drw_div, zb], X, Z, Role::Carcass));
+                x.put("Vách ngang", c, tc, (bx + bw - tc) - (r_wall + tc), depth, e, (1, 0), at([r_wall + tc, y_drw_div, zb], X, Z, Role::Carcass));
+                x.put("Đợt", c, tc, l_wall - (bx + tc), depth - 20, e, (1, 0), at([bx + tc, shelf_y, zb], X, Z, Role::Carcass));
+                x.put("Đợt", c, tc, (bx + bw - tc) - (r_wall + tc), depth - 20, e, (1, 0), at([r_wall + tc, shelf_y, zb], X, Z, Role::Carcass));
+                let dw_slots = [
+                    (bx + tc, l_wall - (bx + tc), bx + 1, lw_full - GAP),
+                    (r_wall + tc, (bx + bw - tc) - (r_wall + tc), bx + lw_full + GAP / 2, rw_full - GAP),
+                ];
+                for (ix, iw, fx, fw) in dw_slots {
+                    let bh = (drw_h - tc - 34).clamp(90, 125);
+                    let mot = Motion::Slide((depth * 50 / 100).clamp(180, 300));
+                    drawer_box(x, s, &s.slide, iw, depth, bh, tc, tb, [ix, y_drw_div + tc + 14, zb], mot);
+                    let (fo, fh) = ([fx, y_drw_div + 2, zf], drw_h - GAP);
+                    let (bar, side, end) = place_pull(x, FaceRole::Drawer, s.pull_pos, s.pull, fo, fw, fh, tf);
+                    front(x, s, book, Face {
+                        name: "Mặt ngăn kéo", board: f, edge: fe, t: tf,
+                        o: fo, w: fw, h: fh, motion: mot,
+                        look: (DoorStyle::Flat, s.pull), bar, side, end,
+                    });
+                }
+                x.grips();
+                for (sub_x, sub_w) in [(bx, lw_full), (bx + lw_full, rw_full)] {
+                    let dw = (sub_w - 2 * GAP) / 2;
+                    for j in 0..2 {
+                        let left = j == 0;
+                        let px = sub_x + 1 + j * (dw + GAP);
+                        let mot = Motion::Swing(if left { px } else { px + dw }, left, false);
+                        let fo = [px, foot_h + 1, zf];
+                        let (bar, side, end) = place_pull(x, FaceRole::Swing { hinge_left: left, def_top: true, tall: false, waist_y: 1000 }, s.pull_pos, look.1, fo, dw, dh, tf);
+                        front(x, s, book, Face {
+                            name: "Cánh tủ", board: f, edge: fe, t: tf,
+                            o: fo, w: dw, h: dh, motion: mot,
+                            look, bar, side, end,
+                        });
+                    }
+                }
+            } else {
+                x.put("Vách ngang", c, tc, wi, depth, e, (1, 0), at([bx + tc, y_drw_div, zb], X, Z, Role::Carcass));
+                let mid_x = bx + tc + (wi - 2 * tc) / 2;
+                x.put("Vách ngăn", c, tc, drw_h - tc, depth, e, (1, 0), at([mid_x, y_drw_div + tc, zb], Y, Z, Role::Carcass));
+                x.put("Vách ngăn", c, tc, drw_h - tc, depth, e, (1, 0), at([mid_x + tc, y_drw_div + tc, zb], Y, Z, Role::Carcass));
+                let dw_slots = [
+                    (bx + tc, mid_x - (bx + tc), bx + 1, bw / 2 - GAP),
+                    (mid_x + 2 * tc, bx + bw - tc - (mid_x + 2 * tc), bx + bw / 2 + GAP / 2, bw - bw / 2 - GAP),
+                ];
+                for (ix, iw, fx, fw) in dw_slots {
+                    let bh = (drw_h - tc - 34).clamp(90, 125);
+                    let mot = Motion::Slide((depth * 50 / 100).clamp(180, 300));
+                    drawer_box(x, s, &s.slide, iw, depth, bh, tc, tb, [ix, y_drw_div + tc + 14, zb], mot);
+                    let (fo, fh) = ([fx, y_drw_div + 2, zf], drw_h - GAP);
+                    let (bar, side, end) = place_pull(x, FaceRole::Drawer, s.pull_pos, s.pull, fo, fw, fh, tf);
+                    front(x, s, book, Face {
+                        name: "Mặt ngăn kéo", board: f, edge: fe, t: tf,
+                        o: fo, w: fw, h: fh, motion: mot,
+                        look: (DoorStyle::Flat, s.pull), bar, side, end,
+                    });
+                }
+                x.grips();
+                x.put("Đợt", c, tc, wi, depth - 20, e, (1, 0), at([bx + tc, shelf_y, zb], X, Z, Role::Carcass));
+                let dw = (bw - 2 * GAP) / 2;
+                for j in 0..2 {
+                    let left = j == 0;
+                    let px = bx + 1 + j * (dw + GAP);
+                    let mot = Motion::Swing(if left { px } else { px + dw }, left, false);
+                    let fo = [px, foot_h + 1, zf];
+                    let (bar, side, end) = place_pull(x, FaceRole::Swing { hinge_left: left, def_top: true, tall: false, waist_y: 1000 }, s.pull_pos, look.1, fo, dw, dh, tf);
+                    front(x, s, book, Face {
+                        name: "Cánh tủ", board: f, edge: fe, t: tf,
+                        o: fo, w: dw, h: dh, motion: mot,
+                        look, bar, side, end,
+                    });
+                }
+            }
+            x.hw(&s.hinge, nd * hinges_for(dh));
+            x.grips();
+            x.unit = 0;
+
+            let leg_s = 50;
+            for lx in [bx + 10, bx + bw - 10 - leg_s] {
+                for lz in [zb + 10, zf - 10 - leg_s] {
+                    x.put("Chân tủ thờ", f, tf, foot_h, leg_s, fe, (2, 2), at([lx, 0, lz], Y, X, Role::Front));
+                }
+            }
+            x.put("Len chân", f, tf, bw - 20, (foot_h - 15).max(40), fe, (1, 0), at([bx + 10, 15, (zf - 30).max(zb)], X, Y, Role::Front));
+            if s.led {
+                hw_safe(x, book, "chan-khoi", 1, "tấm chống ám khói CNC");
+            }
+        }
+    }
+}
+
 fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) {
     if w <= 0 || d <= 0 || h <= 0 {
         x.warn("Thùng tủ cần nhập đủ Dài, Sâu, Cao");
@@ -834,7 +1962,13 @@ fn explode_box(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &PriceB
     // Đầu tủ giáp dãy vuông góc: nẹp bù và mặt góc khuất nằm cùng mặt phẳng với cánh.
     let ends = if lua > 0 { Default::default() } else { s.ends };
     let fronts = lay.bays.iter().filter(|b| !b.cabin.void || b.tiers.len() > 1).flat_map(|b| b.tiers.iter().flatten()).filter(|z| z.zone.kind.has_front());
-    let tf = fronts.map(|z| thick(if z.zone.front.is_empty() { &s.front } else { &z.zone.front })).chain(ends.iter().filter(|e| e.lead() > 0).map(|_| tp)).chain((s.recess > 0 && lua == 0).then_some(tp)).max().unwrap_or(0);
+    let tf = fronts
+        .map(|z| thick(if z.zone.front.is_empty() { &s.front } else { &z.zone.front }))
+        .chain(lay.bays.iter().filter(|b| !b.cabin.hood.is_none() && !s.front.is_empty()).map(|_| thick(&s.front)))
+        .chain(ends.iter().filter(|e| e.lead() > 0).map(|_| tp))
+        .chain((s.recess > 0 && lua == 0).then_some(tp))
+        .max()
+        .unwrap_or(0);
     let (t, tb) = (thick(&s.carcass), thick(&s.back));
     let groove = groove(book, s, tb);
     let zb = groove.map_or(tb, |g| g.0 + tb); // mặt trong của hậu
@@ -1021,6 +2155,14 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
     let thick = |id: &str| k.book.board(id).map_or(0, |b| b.thickness);
     let (t, c, e, fe) = (thick(&s.carcass), s.carcass.as_str(), s.edge.as_str(), s.front_edge.as_str());
     x.open_unit();
+    if k.ti == 0 && !b.cabin.hood.is_none() && b.cabin.tip.side == 0 {
+        explode_hood_bay(x, s, b, k);
+        return;
+    }
+    if k.ti == 0 && !b.cabin.dish.is_none() && b.cabin.tip.side == 0 {
+        explode_dish_bay(x, s, b, k);
+        return;
+    }
     let CabinBox { th, y0, depth, tb, zb, zf, .. } = *k;
     // Hồi, đáy, nóc: hậu ốp thì bắt đầu sau hậu, hậu lùa rãnh thì chạy hết chiều sâu.
     let zo = if k.groove.is_some() { 0 } else { tb };
@@ -1180,9 +2322,10 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
                     }
                     let y = cur_y + 1;
                     cur_y += slot_h;
-                    let hl = 160.min(mw / 2);
-                    let bar = Some(([x0 + (mw - hl) / 2, y + fh - 45.min(fh / 2), zf + tf], [hl, 12, 24]));
-                    front(x, s, k.book, Face { name: "Mặt ngăn kéo", board: f, edge: fe, t: tf, o: [x0 + 1, y, zf], w: mw - GAP, h: fh, motion: slide, look: z.look(s, j), bar, side: 3, end: 3 });
+                    let (fo, fw) = ([x0 + 1, y, zf], mw - GAP);
+                    let look = z.look(s, j);
+                    let (bar, side, end) = place_pull(x, FaceRole::Drawer, z.pull_pos(s, j), look.1, fo, fw, fh, tf);
+                    front(x, s, k.book, Face { name: "Mặt ngăn kéo", board: f, edge: fe, t: tf, o: fo, w: fw, h: fh, motion: slide, look, bar, side, end });
                     // Hộp ngăn kéo nằm trên đáy tủ và dưới nóc hoặc giằng nóc.
                     let oy = (y + 22).max(base + tb + 4);
                     let mut bh = (fh - 40).clamp(60, DRAWER_BOX_H);
@@ -1196,9 +2339,10 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
             ZoneKind::Lift => {
                 let (dw, dh) = (mw - GAP, zh - GAP);
                 let lift = Motion::Lift(zy + 1 + dh, zf);
-                let hl = 160.min(mw / 2);
-                let bar = Some(([x0 + (mw - hl) / 2, zy + 33.min(dh / 2), zf + tf], [hl, 12, 24]));
-                front(x, s, k.book, Face { name: "Cánh nâng", board: f, edge: fe, t: tf, o: [x0 + 1, zy + 1, zf], w: dw, h: dh, motion: lift, look: z.look(s, 0), bar, side: 2, end: 2 });
+                let fo = [x0 + 1, zy + 1, zf];
+                let look = z.look(s, 0);
+                let (bar, side, end) = place_pull(x, FaceRole::Lift, z.pull_pos(s, 0), look.1, fo, dw, dh, tf);
+                front(x, s, k.book, Face { name: "Cánh nâng", board: f, edge: fe, t: tf, o: fo, w: dw, h: dh, motion: lift, look, bar, side, end });
                 x.hw(z_hinge, hinges_for(dw));
                 let lift_id = &k.book.bindings.lift;
                 if !lift_id.is_empty() && k.book.hw(lift_id).is_some() {
@@ -1224,14 +2368,12 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
                     };
                     let px = x0 + 1 + j * (dw + GAP);
                     let motion = swing(px, dw, left);
-                    let hl = 160.min(dh / 2);
-                    // Tủ cao: tay nắm ngang tầm tay; tủ dưới: gần mép trên; tủ treo, ô trên cao: gần mép dưới.
-                    let hy = if !lower || (n + 1 < slots.len() && zy > 1100) { zy + 50 } else if zh > 1300 { (1000 - hl / 2).max(zy + 50) } else if s.plinth > 0 { zy + dh - hl - 50 } else { zy + 50 };
-                    let bar = Some(([if left { px + dw - 45 } else { px + 33 }, hy, zf + tf], [12, hl, 24]));
-                    let side = u8::from(left);
-                    // Cánh thấp nắm ở cạnh trên hoặc dưới, cánh cao nắm ở cạnh đứng.
-                    let end = if dh > 1300 { side } else if hy + hl / 2 > zy + dh / 2 { 3 } else { 2 };
-                    front(x, s, k.book, Face { name: "Cánh tủ", board: f, edge: fe, t: tf, o: [px, zy + 1, zf], w: dw, h: dh, motion, look: z.look(s, j as usize), bar, side, end });
+                    let fo = [px, zy + 1, zf];
+                    let look = z.look(s, j as usize);
+                    let high_slot = !lower || (n + 1 < slots.len() && zy > 1100);
+                    let role = FaceRole::Swing { hinge_left: left, def_top: !high_slot && s.plinth > 0, tall: !high_slot && zh > 1300, waist_y: 1000 };
+                    let (bar, side, end) = place_pull(x, role, z.pull_pos(s, j as usize), look.1, fo, dw, dh, tf);
+                    front(x, s, k.book, Face { name: "Cánh tủ", board: f, edge: fe, t: tf, o: fo, w: dw, h: dh, motion, look, bar, side, end });
                 }
                 x.hw(z_hinge, nd * hinges_for(dh));
                 x.grips();
@@ -1242,6 +2384,712 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
         }
         x.zone_colors = [String::new(), String::new()];
     }
+}
+
+/// Bóc tách đầy đủ ván, hộp che ống khói, phào/LED, phụ kiện và hình minh hoạ 3D cho 6 kiểu khoang tủ máy hút mùi.
+fn explode_hood_bay(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
+    use Axis::*;
+    let thick = |id: &str| k.book.board(id).map_or(0, |b| b.thickness);
+    let (t, c, e, fe) = (thick(&s.carcass), s.carcass.as_str(), s.edge.as_str(), s.front_edge.as_str());
+    let CabinBox { th, y0, depth, tb, zb, zf, .. } = *k;
+    let zo = if k.groove.is_some() { 0 } else { tb };
+    let full = zf - zo;
+    let band = if s.band_all { (2, 2) } else { (1, 0) };
+    let (x0, mw) = (b.x, b.w);
+    let hx = b.bx + t;
+    let wi = b.bw - 2 * t;
+    if wi < 40 || th < 160 || full < 60 || t <= 0 {
+        return;
+    }
+
+    let slot0 = b.tiers.get(k.ti).and_then(|v| v.first());
+    let z = slot0.map(|sl| &sl.zone);
+    x.scope = format!("z{}.{}.0", k.i, k.ti);
+    if let Some(z) = z {
+        x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+        for ex in &z.extras {
+            x.hw(&ex.hw, ex.qty);
+        }
+    }
+    let f = z.filter(|z| !z.front.is_empty()).map_or(s.front.as_str(), |z| z.front.as_str());
+    let z_fe_owned = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
+        k.book.edge_for_board(f, &z.front_color, fe)
+    } else {
+        fe.to_string()
+    };
+    let z_fe = z_fe_owned.as_str();
+    let tf = thick(f);
+    let z_hinge = z.filter(|z| !z.hinge.is_empty()).map_or(s.hinge.as_str(), |z| z.hinge.as_str());
+    let hood_led = s.led || z.is_some_and(|z| z.led);
+
+    // Hậu khoang hút mùi (lùa rãnh hoặc ốp sau, luôn nằm gọn trong [b.bx..b.bx+b.bw, by..by+bh]).
+    let put_back = |x: &mut Exploded, bx: i64, bw: i64, by: i64, bh: i64| {
+        if s.back.is_empty() || tb <= 0 || bh <= 2 * t + 10 || bw <= 2 * t + 10 {
+            return;
+        }
+        if let Some((gz, gd)) = k.groove {
+            let bwi = bw - 2 * t;
+            let hi = (bh - 2 * t + 2 * gd).max(20);
+            if gz + tb <= zf && hi > 0 && bwi + 2 * gd > 0 {
+                x.put("Hậu khoang hút mùi", &s.back, tb, hi, bwi + 2 * gd, "", (0, 0), at([bx + t - gd, by + t - gd, gz], Y, X, Role::Back));
+            }
+        } else {
+            x.put("Hậu khoang hút mùi", &s.back, tb, bh, bw, "", (0, 0), at([bx, by, 0], Y, X, Role::Back));
+        }
+    };
+
+    // Hộp chữ U che ống thoát mùi Ø150 bên trong lòng tủ (giúp 2 bên vẫn tận dụng cất gia vị).
+    let put_duct = |x: &mut Exploded, y_lo: i64, y_hi: i64| -> Option<(i64, i64)> {
+        let bh = y_hi - y_lo;
+        if wi < 320 || bh < 90 || depth < 150 {
+            return None;
+        }
+        let duct_w = 240.min(wi - 80).max(120);
+        let duct_d = 210.min(depth - 24).max(90);
+        if duct_w <= 2 * t + 20 || zb + duct_d > zf {
+            return None;
+        }
+        let dx0 = hx + (wi - duct_w) / 2;
+        let dx1 = dx0 + duct_w - t;
+        x.put("Vách hộp che ống khói", c, t, bh, duct_d, e, (1, 0), at([dx0, y_lo, zb], Y, Z, Role::Carcass));
+        x.put("Vách hộp che ống khói", c, t, bh, duct_d, e, (1, 0), at([dx1, y_lo, zb], Y, Z, Role::Carcass));
+        x.put("Mặt hộp che ống khói", c, t, bh, duct_w - 2 * t, e, (0, 0), at([dx0 + t, y_lo, zb + duct_d - t], Y, X, Role::Carcass));
+        Some((dx0, dx0 + duct_w))
+    };
+
+    // Đợt gia vị 2 bên hộp che ống khói.
+    let put_side_shelves = |x: &mut Exploded, y_shelf: i64, duct: Option<(i64, i64)>| {
+        let sd = (depth - 20).max(80);
+        if let Some((dx0, dx1)) = duct {
+            let lw = dx0 - hx;
+            let rw = (hx + wi) - dx1;
+            if lw >= 70 {
+                x.put("Đợt phụ cạnh ống khói", c, t, lw, sd, e, band, at([hx, y_shelf, zb], X, Z, Role::Carcass));
+            }
+            if rw >= 70 {
+                x.put("Đợt phụ cạnh ống khói", c, t, rw, sd, e, band, at([dx1, y_shelf, zb], X, Z, Role::Carcass));
+            }
+        } else if wi <= 900 {
+            x.put("Đợt khoang hút mùi", c, t, wi, sd, e, band, at([hx, y_shelf, zb], X, Z, Role::Carcass));
+        }
+    };
+
+    // Cánh mở hoặc cánh nâng mặt trước khoang hút mùi (kế thừa trọn vẹn kiểu cánh, tay nắm, bản lề / tay nâng).
+    let put_doors = |x: &mut Exploded, zy: i64, zh: i64, force_lift: bool| {
+        if f.is_empty() || tf <= 0 || mw <= GAP + 20 || zh <= GAP + 20 {
+            return;
+        }
+        let lift_mode = z.map_or(force_lift, |z| z.kind == ZoneKind::Lift);
+        if lift_mode {
+            let (dw, dh) = (mw - GAP, zh - GAP);
+            let lift = Motion::Lift(zy + 1 + dh, zf);
+            let fo = [x0 + 1, zy + 1, zf];
+            let look = z.map_or((s.style, s.pull), |z| z.look(s, 0));
+            let pos = z.map_or(s.pull_pos, |z| z.pull_pos(s, 0));
+            let (bar, side, end) = place_pull(x, FaceRole::Lift, pos, look.1, fo, dw, dh, tf);
+            front(x, s, k.book, Face { name: "Cánh nâng khoang hút mùi", board: f, edge: z_fe, t: tf, o: fo, w: dw, h: dh, motion: lift, look, bar, side, end });
+            x.hw(z_hinge, hinges_for(dw));
+            let lift_id = &k.book.bindings.lift;
+            if !lift_id.is_empty() && k.book.hw(lift_id).is_some() {
+                x.hw(lift_id, 1);
+            } else {
+                x.warn(format!("Bảng giá không có phụ kiện mã “{lift_id}” nên tay nâng cánh chưa được tính tiền"));
+            }
+            x.grips();
+        } else {
+            let nd_cfg = z.map_or(0, |z| z.n);
+            let nd = if nd_cfg > 0 { nd_cfg } else { 1 + i64::from(mw > 600) };
+            let (dw, dh) = ((mw - GAP * nd) / nd, zh - GAP);
+            if dw < 30 {
+                return;
+            }
+            for j in 0..nd {
+                let left = match (nd, z.map_or(0, |z| z.side)) {
+                    (1, 1) => true,
+                    (1, 2) => false,
+                    (1, _) => !k.near[0],
+                    _ => j % 2 == 0,
+                };
+                let px = x0 + 1 + j * (dw + GAP);
+                let near = if left { k.near[0] && px <= x0 + 1 } else { k.near[1] && px + dw + GAP >= x0 + mw };
+                let motion = Motion::Swing(if left { px } else { px + dw }, left, near);
+                let fo = [px, zy + 1, zf];
+                let look = z.map_or((s.style, s.pull), |z| z.look(s, j as usize));
+                let pos = z.map_or(s.pull_pos, |z| z.pull_pos(s, j as usize));
+                let role = FaceRole::Swing { hinge_left: left, def_top: false, tall: false, waist_y: 1000 };
+                let (bar, side, end) = place_pull(x, role, pos, look.1, fo, dw, dh, tf);
+                front(x, s, k.book, Face { name: "Cánh khoang hút mùi", board: f, edge: z_fe, t: tf, o: fo, w: dw, h: dh, motion, look, bar, side, end });
+            }
+            x.hw(z_hinge, nd * hinges_for(dh));
+            x.grips();
+        }
+    };
+
+    // Hai hồi khoang tiêu chuẩn (tôn trọng nẹp ván đôi nếu là đầu ngoài).
+    let put_sides = |x: &mut Exploded, name: &str, by: i64, bh: i64| {
+        for (side_k, px) in [(0usize, b.bx), (1usize, b.bx + b.bw - t)] {
+            let (fin, wide) = k.outer[side_k].unwrap_or((EndFinish::Inner, false));
+            let side_band = if fin == EndFinish::Clad && wide { (0, 0) } else { band };
+            x.put(name, c, t, bh, full, e, side_band, at([px, by, zo], Y, Z, Role::Carcass));
+        }
+    };
+
+    match b.cabin.hood {
+        HoodStyle::None => {}
+        HoodStyle::Telescopic => {
+            // 01 · Âm tủ kéo rút: đáy thụt lên 55 mm so với tủ kề bên để lọt mặt kéo rút inox, bên trong có hộp che ống khói.
+            let recess = if th >= 360 { 56.min(th - 240) } else { 0 };
+            let y_box = y0 + recess;
+            let box_h = th - recess;
+            put_sides(x, "Hồi khoang hút mùi", y_box, box_h);
+            x.next_note = Some("Khoét đáy lắp máy hút mùi kéo rút".into());
+            x.put("Đáy khoang hút mùi", c, t, wi, full, e, band, at([hx, y_box, zo], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+            x.put("Nóc khoang hút mùi", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y_box, box_h);
+            if box_h >= 360 {
+                let motor_h = (box_h * 30 / 100).clamp(140, 230).min(box_h - 140);
+                let y_mid = y_box + motor_h;
+                x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+                x.put("Đợt trên máy hút mùi", c, t, wi, full, e, band, at([hx, y_mid, zo], X, Z, Role::Carcass));
+                let duct = put_duct(x, y_mid + t, y0 + th - t);
+                if y0 + th - t - (y_mid + t) >= 340 {
+                    put_side_shelves(x, y_mid + t + (y0 + th - t - (y_mid + t)) / 2, duct);
+                }
+            } else {
+                put_duct(x, y_box + t, y0 + th - t);
+            }
+            put_doors(x, y_box, box_h, false);
+            if hood_led && wi > 60 {
+                led_strip(x, k.book, [hx + 10, y_box - 6, zb + 20], [wi - 20, 6, 12]);
+            }
+            if !b.cabin.hide_hood && recess >= 30 {
+                let vd = (zf + tf - zb).clamp(160, full + tf).min(zf + tf);
+                let vz = (zf + tf - vd).max(0);
+                // Thân máy âm phía trên đáy + máng kéo rút inox + mặt kính đen mỏng + lưới lọc mỡ + 2 đèn LED
+                x.show(Role::MetalDark, [hx + 14, y_box + t, (zb + 12).min(zf - 40)], [(wi - 28).max(40), (140).min(box_h - 2 * t).max(30), (depth - 36).max(60)], Motion::Fixed);
+                x.show(Role::MetalLight, [b.bx + 2, y0 + 6, vz], [(b.bw - 4).max(40), (recess - 6).max(24), vd + 16], Motion::Fixed);
+                x.show(Role::GlassDark, [b.bx + 10, y0 + 12, vz + vd + 14], [(b.bw - 20).max(30), (recess - 18).max(12), 4], Motion::Fixed);
+                x.show(Role::MetalDark, [hx + 10, y0 + 4, vz + 24], [(wi - 20).max(30), 4, (vd - 44).max(40)], Motion::Fixed);
+                x.show(Role::Led, [hx + wi / 5, y0 + 4, vz + 26], [(wi / 6).max(30), 4, 24], Motion::Fixed);
+                x.show(Role::Led, [hx + wi * 3 / 5, y0 + 4, vz + 26], [(wi / 6).max(30), 4, 24], Motion::Fixed);
+            }
+        }
+        HoodStyle::Integrated => {
+            // 02 · Âm toàn phần cánh phủ kín: cánh chạy thẳng đồng mặt phẳng toàn dãy tủ trên, giấu máy 100%.
+            put_sides(x, "Hồi khoang hút mùi", y0, th);
+            let rail_d = (full * 22 / 100).clamp(45, 75).min(full / 3);
+            x.next_note = Some("Giằng đáy khoét lắp máy hút mùi âm toàn phần".into());
+            x.put("Giằng đáy khoang hút mùi", c, t, wi, rail_d, e, band, at([hx, y0, zo], X, Z, Role::Carcass));
+            x.put("Giằng đáy khoang hút mùi", c, t, wi, rail_d, e, band, at([hx, y0, zf - rail_d], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+            x.put("Nóc khoang hút mùi", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y0, th);
+            if th >= 380 {
+                let motor_h = (th * 30 / 100).clamp(160, 250).min(th - 150);
+                let y_mid = y0 + motor_h;
+                x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+                x.put("Đợt trên máy hút mùi", c, t, wi, full, e, band, at([hx, y_mid, zo], X, Z, Role::Carcass));
+                let duct = put_duct(x, y_mid + t, y0 + th - t);
+                if y0 + th - t - (y_mid + t) >= 340 {
+                    put_side_shelves(x, y_mid + t + (y0 + th - t - (y_mid + t)) / 2, duct);
+                }
+            } else {
+                put_duct(x, y0 + t, y0 + th - t);
+            }
+            put_doors(x, y0, th, false);
+            if hood_led && wi > 60 {
+                led_strip(x, k.book, [hx + 10, y0 + 2, zf - 28], [wi - 20, 6, 12]);
+            }
+            if !b.cabin.hide_hood {
+                let in_d = (full - 2 * rail_d).max(80);
+                let in_z = zo + rail_d;
+                // Khung hút phẳng inox nằm gọn dưới đáy + lưới lọc mỡ + thân động cơ bên trong lòng tủ
+                x.show(Role::MetalLight, [hx + 6, y0 + 2, in_z], [(wi - 12).max(40), 14, in_d], Motion::Fixed);
+                x.show(Role::MetalDark, [hx + 24, y0, in_z + 14], [(wi - 48).max(30), 6, (in_d - 28).max(40)], Motion::Fixed);
+                x.show(Role::MetalDark, [hx + 24, y0 + 16, in_z + 10], [(wi - 48).max(30), (150).min(th - 2 * t).max(30), (in_d - 20).max(40)], Motion::Fixed);
+                x.show(Role::Led, [hx + wi / 5, y0 + 1, in_z + 16], [(wi / 6).max(30), 4, 24], Motion::Fixed);
+                x.show(Role::Led, [hx + wi * 3 / 5, y0 + 1, in_z + 16], [(wi / 6).max(30), 4, 24], Motion::Fixed);
+            }
+        }
+        HoodStyle::TWall => {
+            // 03 · Hút mùi chữ T áp tường lộ máy + Tủ trán che ống khói ở trên.
+            let header_h = if th >= 440 { (th * 38 / 100).clamp(220, 420).min(th - 220) } else { th };
+            let y_hdr = y0 + th - header_h;
+            let clear_h = y_hdr - y0;
+            put_sides(x, "Hồi tủ trán", y_hdr, header_h);
+            x.next_note = Some("Khoét đáy đi ống thoát mùi Ø150".into());
+            x.put("Đáy tủ trán", c, t, wi, full, e, band, at([hx, y_hdr, zo], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét nóc đi ống thoát mùi Ø150".into());
+            x.put("Nóc tủ trán", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y_hdr, header_h);
+            put_duct(x, y_hdr + t, y0 + th - t);
+            put_doors(x, y_hdr, header_h, true);
+            if !b.cabin.hide_hood && clear_h >= 180 {
+                let chim_w = (b.bw * 34 / 100).clamp(160, 280).min((b.bw - 40).max(80));
+                let chim_d = (full * 62 / 100).clamp(120, 230).min(full);
+                let canopy_h = 54.min(clear_h / 3).max(36);
+                let canopy_d = (zf + tf + 40).min(zf + tf + 60);
+                // Ống khói đứng đen mờ + thân máy chữ T + dải kính cảm ứng đen + lưới lọc inox + LED
+                x.show(Role::TrimDark, [b.bx + (b.bw - chim_w) / 2, y0 + canopy_h, 0], [chim_w, clear_h - canopy_h, chim_d], Motion::Fixed);
+                x.show(Role::TrimDark, [b.bx + 4, y0 + 6, 0], [(b.bw - 8).max(60), canopy_h, canopy_d], Motion::Fixed);
+                x.show(Role::GlassDark, [b.bx + 14, y0 + 12, canopy_d - 4], [(b.bw - 28).max(40), (canopy_h - 12).max(20), 6], Motion::Fixed);
+                x.show(Role::Led, [b.bx + b.bw / 2 - 45, y0 + 26, canopy_d + 1], [90, 6, 3], Motion::Fixed);
+                x.show(Role::MetalLight, [b.bx + 26, y0 + 4, 24], [(b.bw - 52).max(40), 4, (canopy_d - 48).max(60)], Motion::Fixed);
+                x.show(Role::MetalDark, [b.bx + 40, y0 + 2, 36], [(b.bw - 80).max(30), 4, (canopy_d - 76).max(40)], Motion::Fixed);
+                x.show(Role::Led, [b.bx + b.bw / 5, y0 + 4, 30], [(b.bw / 7).max(30), 4, 28], Motion::Fixed);
+                x.show(Role::Led, [b.bx + b.bw * 4 / 6, y0 + 4, 30], [(b.bw / 7).max(30), 4, 28], Motion::Fixed);
+            }
+        }
+        HoodStyle::SlantedGlass => {
+            // 04 · Hút mùi kính vát nghiêng / kính cong lộ máy + Hộp tủ che ống khói phía trên.
+            let header_h = if th >= 480 { (th * 35 / 100).clamp(210, 390).min(th - 260) } else { th };
+            let y_hdr = y0 + th - header_h;
+            let clear_h = y_hdr - y0;
+            put_sides(x, "Hồi tủ trán", y_hdr, header_h);
+            x.next_note = Some("Khoét đáy đi ống thoát mùi Ø150".into());
+            x.put("Đáy tủ trán", c, t, wi, full, e, band, at([hx, y_hdr, zo], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét nóc đi ống thoát mùi Ø150".into());
+            x.put("Nóc tủ trán", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y_hdr, header_h);
+            put_duct(x, y_hdr + t, y0 + th - t);
+            put_doors(x, y_hdr, header_h, true);
+            if !b.cabin.hide_hood && clear_h >= 220 {
+                let chim_w = (b.bw * 34 / 100).clamp(160, 270).min((b.bw - 40).max(80));
+                let chim_d = (full * 58 / 100).clamp(120, 210).min(full);
+                let body_h = (clear_h * 64 / 100).clamp(200, 340).min(clear_h - 40);
+                let glass_y = y0 + 18;
+                let cy = glass_y + body_h / 2;
+                let cz = ((zf + tf) * 64 / 100).max(115);
+                let tilt = Tilt { axis: X, at: [cy, cz], deg: 2600 };
+                // Ống khói đứng + thân hộp sau + 2 tầng kính cường lực đen nghiêng 26° + chỉ inox ngang + đèn LED
+                x.show(Role::TrimDark, [b.bx + (b.bw - chim_w) / 2, glass_y + body_h / 2, 0], [chim_w, (y_hdr - (glass_y + body_h / 2)).max(60), chim_d], Motion::Fixed);
+                x.show(Role::TrimDark, [b.bx + 24, glass_y + 10, 0], [(b.bw - 48).max(60), (body_h * 72 / 100).max(80), (cz - 10).max(80)], Motion::Fixed);
+                x.show_tilt(Role::GlassDark, [b.bx + 6, glass_y, (cz - 20).max(10)], [(b.bw - 12).max(60), body_h, 40], tilt);
+                x.show_tilt(Role::MetalLight, [b.bx + 14, glass_y + body_h * 58 / 100, cz + 18], [(b.bw - 28).max(40), 10, 5], tilt);
+                x.show_tilt(Role::Led, [b.bx + b.bw / 2 - 50, glass_y + body_h * 74 / 100, cz + 18], [100, 7, 4], tilt);
+                x.show(Role::Led, [b.bx + b.bw / 5, y0 + 14, (cz - 50).max(40)], [(b.bw / 7).max(30), 6, 30], Motion::Fixed);
+                x.show(Role::Led, [b.bx + b.bw * 4 / 6, y0 + 14, (cz - 50).max(40)], [(b.bw / 7).max(30), 6, 30], Motion::Fixed);
+            }
+        }
+        HoodStyle::MantelCanopy => {
+            // 05 · Chụp ống khói Tân Cổ Điển: thân chụp giật cấp + váy chụp dưới rộng + 2 tay đỡ con sơn + phào chỉ PU.
+            let apron_h = (th * 28 / 100).clamp(130, 220).min((th - 120).max(100));
+            let corbel_h = if th >= 520 { (th * 13 / 100).clamp(65, 110).min((th - apron_h - 180).max(0)) } else { 0 };
+            let y_apron = y0 + corbel_h;
+            let y_shaft = y_apron + apron_h;
+            let shaft_h = (y0 + th - y_shaft).max(0);
+            let step_x = if b.bw >= 420 { (b.bw * 11 / 100).clamp(24, 90).min((b.bw - 220) / 2) } else { 0 };
+            let sx0 = b.bx + step_x;
+            let sw = b.bw - 2 * step_x;
+            let swi = (sw - 2 * t).max(40);
+            let shaft_d = (full * 78 / 100).max(110.min(full));
+            let shaft_zf = zo + shaft_d;
+            let can_mill = !f.is_empty() && !k.book.board(f).is_some_and(Board::coated_cannot_mill);
+            let face_style = if !can_mill {
+                DoorStyle::Flat
+            } else if matches!(s.style, DoorStyle::Classic | DoorStyle::Shaker) {
+                s.style
+            } else {
+                DoorStyle::Classic
+            };
+
+            // 1. Váy chụp dưới (full width b.bw, y_apron..y_shaft)
+            put_sides(x, "Hồi váy chụp", y_apron, apron_h);
+            x.next_note = Some("Khoét đáy lắp máy hút mùi âm chụp".into());
+            x.put("Đáy khoét chụp ống khói", c, t, wi, full, e, band, at([hx, y_apron, zo], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+            x.put("Nắp giật cấp chụp", c, t, wi, full, e, band, at([hx, y_shaft - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y_apron, apron_h);
+            if !f.is_empty() && tf > 0 && mw > GAP + 20 && apron_h > GAP + 20 {
+                front(x, s, k.book, Face { name: "Mặt váy chụp tân cổ điển", board: f, edge: z_fe, t: tf, o: [x0 + 1, y_apron + 1, zf], w: mw - GAP, h: apron_h - GAP, motion: Motion::Fixed, look: (DoorStyle::Flat, Pull::None), bar: None, side: 2, end: 2 });
+            }
+
+            // 2. Thân chụp ống trên giật cấp (sx0..sx0+sw, y_shaft..y0+th)
+            if shaft_h >= 120 && sw > 2 * t + 40 {
+                for px in [sx0, sx0 + sw - t] {
+                    x.put("Hồi chụp ống trên", c, t, shaft_h, shaft_d, e, band, at([px, y_shaft, zo], Y, Z, Role::Carcass));
+                }
+                x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+                x.put("Nóc chụp ống khói", c, t, swi, shaft_d, e, band, at([sx0 + t, y0 + th - t, zo], X, Z, Role::Carcass));
+                put_back(x, sx0, sw, y_shaft, shaft_h);
+                if !f.is_empty() && tf > 0 && sw > GAP + 20 && shaft_h > GAP + 20 && shaft_zf + tf <= zf + tf {
+                    let motion = Motion::Swing(sx0 + 1, true, false);
+                    front(x, s, k.book, Face { name: "Mặt chụp ống khói", board: f, edge: z_fe, t: tf, o: [sx0 + 1, y_shaft + 1, shaft_zf], w: sw - GAP, h: shaft_h - GAP, motion, look: (face_style, Pull::None), bar: None, side: 1, end: 1 });
+                    x.hw(z_hinge, hinges_for(shaft_h));
+                }
+            }
+
+            // 3. Hai tay đỡ con sơn trang trí hai bên dưới váy chụp
+            if corbel_h >= 60 {
+                let (cb, ce, ct, cr) = if !f.is_empty() && tf > 0 { (f, z_fe, tf, Role::Front) } else { (c, e, t, Role::Carcass) };
+                let cd = (full * 68 / 100).max(80.min(full));
+                for px in [b.bx, b.bx + b.bw - ct] {
+                    x.put("Con sơn đỡ chụp cổ điển", cb, ct, corbel_h, cd, ce, (2, 2), at([px, y0, zo], Y, Z, cr));
+                }
+            }
+
+            // 4. Hệ phào chỉ PU đỉnh vương miện + phào gờ váy (hiển thị 3D & tính mét dài vào BOM)
+            let trim_z = (zf + tf).max(shaft_zf + tf);
+            x.show_mat(Role::TrimFront, [b.bx - 4, y_shaft - 22, zo], [b.bw + 8, 22, trim_z - zo + 14], X, Motion::Fixed);
+            x.show_mat(Role::TrimFront, [b.bx - 2, y_apron, zo], [b.bw + 4, 18, trim_z - zo + 8], X, Motion::Fixed);
+            if shaft_h >= 120 {
+                x.show_mat(Role::TrimFront, [sx0 - 12.min(step_x), y0 + th - 36, zo], [sw + 24.min(2 * step_x), 36, shaft_zf + tf - zo + 18], X, Motion::Fixed);
+            }
+            run_safe(x, k.book, "phao-chi", 3 * b.bw + 2 * full, "phào chỉ chụp ống khói");
+
+            // 5. Máy hút mùi âm giấu dưới gầm váy chụp
+            if !b.cabin.hide_hood {
+                let in_d = (full - 60).max(80);
+                x.show(Role::MetalLight, [hx + 16, y_apron - 12, zo + 24], [(wi - 32).max(40), 14, in_d], Motion::Fixed);
+                x.show(Role::MetalDark, [hx + 32, y_apron - 14, zo + 36], [(wi - 64).max(30), 6, (in_d - 24).max(40)], Motion::Fixed);
+                x.show(Role::Led, [hx + wi / 4, y_apron - 13, zo + 34], [(wi / 7).max(28), 4, 24], Motion::Fixed);
+                x.show(Role::Led, [hx + wi * 3 / 5, y_apron - 13, zo + 34], [(wi / 7).max(28), 4, 24], Motion::Fixed);
+            }
+        }
+        HoodStyle::SpiceLed => {
+            // 06 · Giật cấp kệ gia vị hở LED: hốc gia vị hở có LED 3000K dưới đáy + khoang che máy/ống phía trên.
+            let niche_h = if th >= 420 { (th * 25 / 100).clamp(155, 220).min(th - 220) } else { 0 };
+            let y_up = y0 + niche_h;
+            let up_h = th - niche_h;
+            put_sides(x, "Hồi khoang hút mùi", y0, th);
+            if niche_h >= 120 {
+                x.put("Đáy hốc gia vị", c, t, wi, full, e, band, at([hx, y0, zo], X, Z, Role::Carcass));
+            }
+            x.next_note = Some("Khoét lỗ lắp máy hút mùi âm + rãnh đèn LED".into());
+            x.put("Đáy khoang hút mùi", c, t, wi, full, e, band, at([hx, y_up, zo], X, Z, Role::Carcass));
+            x.next_note = Some("Khoét lỗ ống thoát mùi Ø150".into());
+            x.put("Nóc khoang hút mùi", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+            put_back(x, b.bx, b.bw, y0, th);
+            let duct = put_duct(x, y_up + t, y0 + th - t);
+            if up_h >= 460 {
+                put_side_shelves(x, y_up + t + (up_h - 2 * t) / 2, duct);
+            }
+            put_doors(x, y_up, up_h, false);
+            // Đèn LED thanh 3000K chiếu sáng hốc kệ gia vị hở (tự tính mét dài LED vào BOM).
+            if wi > 60 {
+                let led_y = if niche_h >= 120 { y_up - 8 } else { y0 + 2 };
+                led_strip(x, k.book, [hx + 10, led_y, (zf - 38).max(zb + 10)], [wi - 20, 8, 14]);
+            }
+            if !b.cabin.hide_hood {
+                let visor_y = (y_up - 28).max(y0 + t + 4);
+                x.show(Role::MetalLight, [hx + 6, visor_y, (zb + 16).min(zf - 40)], [(wi - 12).max(40), 28, (zf + tf - zb - 10).max(120)], Motion::Fixed);
+                x.show(Role::MetalDark, [hx + 24, visor_y - 2, (zb + 28).min(zf - 40)], [(wi - 48).max(30), 4, (full - 56).max(60)], Motion::Fixed);
+            }
+        }
+    }
+    x.zone_colors = [String::new(), String::new()];
+}
+
+/// Bóc tách đầy đủ ván thùng, mặt cánh (gập đôi Blum Aventos HF / nâng 1 cánh Blum HK / thủy lực / cánh mở),
+/// giá bát đĩa 2 tầng nâng hạ inox 304 (có giỏ đũa & khay hứng nước) và tự động tính phụ kiện đi kèm vào BOM.
+fn explode_dish_bay(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
+    use Axis::*;
+    let thick = |id: &str| k.book.board(id).map_or(0, |b| b.thickness);
+    let (t, c, e, fe) = (thick(&s.carcass), s.carcass.as_str(), s.edge.as_str(), s.front_edge.as_str());
+    let CabinBox { th, y0, depth, tb, zb, zf, .. } = *k;
+    let zo = if k.groove.is_some() { 0 } else { tb };
+    let full = zf - zo;
+    let band = if s.band_all { (2, 2) } else { (1, 0) };
+    let (x0, mw) = (b.x, b.w);
+    let hx = b.bx + t;
+    let wi = b.bw - 2 * t;
+    if wi < 80 || th < 200 || full < 80 || t <= 0 {
+        return;
+    }
+    let dish = b.cabin.dish;
+    let slot0 = b.tiers.get(k.ti).and_then(|v| v.first());
+    let z = slot0.map(|sl| &sl.zone);
+    x.scope = format!("z{}.{}.0", k.i, k.ti);
+    if let Some(z) = z {
+        x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+        for ex in &z.extras {
+            x.hw(&ex.hw, ex.qty);
+        }
+    }
+    let f = z.filter(|z| !z.front.is_empty()).map_or(s.front.as_str(), |z| z.front.as_str());
+    let z_fe_owned = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
+        k.book.edge_for_board(f, &z.front_color, fe)
+    } else {
+        fe.to_string()
+    };
+    let z_fe = z_fe_owned.as_str();
+    let tf = thick(f);
+    let z_hinge = z.filter(|z| !z.hinge.is_empty()).map_or(s.hinge.as_str(), |z| z.hinge.as_str());
+
+    // Cảnh báo kỹ thuật theo khổ tiêu chuẩn giá bát 2 tầng (600 / 700 / 800 / 900 mm).
+    if b.bw < 560 || b.bw > 960 {
+        x.warn(format!("Khoang giá bát rộng {} mm ngoài khổ phụ kiện chuẩn (600 / 700 / 800 / 900 mm)", b.bw));
+    }
+    if depth < 270 {
+        x.warn(format!("Lòng tủ sâu {depth} mm quá nông cho giá bát 2 tầng (nên sâu phủ bì ≥ 320 mm)"));
+    }
+    if th < 560 {
+        x.warn(format!("Thùng tủ cao {th} mm quá thấp cho giá bát 2 tầng nâng hạ (nên cao 700–850 mm)"));
+    }
+
+    // 1. Thùng tủ: 2 hồi chịu lực treo giá bát + đáy (ghi chú lắp khay hứng nước) + nóc + hậu.
+    for (side_k, px) in [(0usize, b.bx), (1usize, b.bx + b.bw - t)] {
+        let (fin, wide) = k.outer[side_k].unwrap_or((EndFinish::Inner, false));
+        let side_band = if fin == EndFinish::Clad && wide { (0, 0) } else { band };
+        x.put("Hồi tủ", c, t, th, full, e, side_band, at([px, y0, zo], Y, Z, Role::Carcass));
+    }
+    x.next_note = Some("Khoang giá bát đĩa 2 tầng (lắp khay hứng nước inox)".into());
+    x.put("Đáy tủ", c, t, wi, full, e, band, at([hx, y0, zo], X, Z, Role::Carcass));
+    x.put("Nóc tủ", c, t, wi, full, e, band, at([hx, y0 + th - t, zo], X, Z, Role::Carcass));
+    if !s.back.is_empty() && tb > 0 {
+        if let Some((gz, gd)) = k.groove {
+            let hi = (th - 2 * t + 2 * gd).max(20);
+            if gz + tb <= zf && hi > 0 && wi + 2 * gd > 0 {
+                x.put("Hậu tủ", &s.back, tb, hi, wi + 2 * gd, "", (0, 0), at([hx - gd, y0 + t - gd, gz], Y, X, Role::Back));
+            }
+        } else {
+            x.put("Hậu tủ", &s.back, tb, th, b.bw, "", (0, 0), at([b.bx, y0, 0], Y, X, Role::Back));
+        }
+    }
+    if z.is_some_and(|z| z.led) && wi > 60 {
+        led_strip(x, k.book, [hx + 10, y0 + th - t - 8, (zf - 45).max(zb + 10)], [wi - 20, 8, 14]);
+    }
+
+    let count_hw = |x: &mut Exploded, id: &str, qty: i64, what: &str| {
+        if !id.is_empty() && k.book.hw(id).is_some() {
+            x.hw(id, qty);
+        } else {
+            x.warn(format!("Bảng giá không có phụ kiện mã “{id}” nên {what} chưa được tính tiền"));
+        }
+    };
+
+    // 2. Mặt cánh & cơ cấu tay nâng cánh (Blum Aventos HF gập đôi / Blum HK 1 cánh / thủy lực / cánh mở đôi).
+    let in_h = th - 2 * t;
+    if !f.is_empty() && tf > 0 && mw > GAP + 20 && th > GAP + 20 {
+        if dish.is_bifold() {
+            // Blum Aventos HF: 2 cánh ngang gập đôi, tay nắm đặt ở cạnh dưới cánh dưới theo chuẩn kỹ thuật Blum.
+            let dw = mw - GAP;
+            let dh_bot = (th - 2 * GAP) / 2;
+            let dh_top = th - 2 * GAP - dh_bot;
+            if dh_bot >= 80 && dh_top >= 80 {
+                let y_bot = y0 + 1;
+                let y_top = y_bot + dh_bot + GAP;
+                let top_pivot = y_top + dh_top;
+                let mid_pivot = y_bot + dh_bot;
+                let look_top = (z.map_or(s.style, |z| z.look(s, 0).0), Pull::None);
+                let look_bot = z.map_or((s.style, s.pull), |z| z.look(s, 0));
+                let pos_bot = z.map_or(s.pull_pos, |z| z.pull_pos(s, 0));
+                let m_top = Motion::Lift(top_pivot, zf);
+                let m_bot = Motion::LiftFold(top_pivot, mid_pivot);
+                front(x, s, k.book, Face {
+                    name: "Cánh trên gập đôi", board: f, edge: z_fe, t: tf,
+                    o: [x0 + 1, y_top, zf], w: dw, h: dh_top, motion: m_top,
+                    look: look_top, bar: None, side: 2, end: 2,
+                });
+                let fo_bot = [x0 + 1, y_bot, zf];
+                let (bar, side, end) = place_pull(x, FaceRole::Lift, pos_bot, look_bot.1, fo_bot, dw, dh_bot, tf);
+                front(x, s, k.book, Face {
+                    name: "Cánh dưới gập đôi", board: f, edge: z_fe, t: tf,
+                    o: fo_bot, w: dw, h: dh_bot, motion: m_bot,
+                    look: look_bot, bar, side, end,
+                });
+                x.hw(z_hinge, hinges_for(dw));
+                if let Some(lid) = dish.lift_hw(&k.book.bindings.lift) {
+                    count_hw(x, lid, 1, "tay nâng cánh gập đôi Blum Aventos HF");
+                }
+                x.grips();
+                // Mô hình 3D 2 cụm hộp lực & cánh tay đòn Blum Aventos HF áp 2 hồi trên.
+                if in_h >= 240 && depth >= 180 {
+                    let ph = 116.min(in_h / 3);
+                    let pd = 210.min(depth - 28).max(110);
+                    let py = y0 + th - t - ph - 16;
+                    let pz = (zf - pd - 16).max(zb + 8);
+                    for px in [hx + 1, hx + wi - 22] {
+                        x.show(Role::MetalDark, [px, py, pz], [21, ph, pd], Motion::Fixed);
+                    }
+                    let arm_l = (in_h * 34 / 100).clamp(150, 260).min(in_h - 80);
+                    let arm_y = (py - arm_l / 2 + 24).max(y0 + t + 30);
+                    let arm_z = (zf - 54).max(zb + 24);
+                    let tilt = Tilt { axis: X, at: [arm_y + arm_l / 2, arm_z + 6], deg: -2400 };
+                    for ax in [hx + 18, hx + wi - 28] {
+                        x.show_tilt(Role::MetalLight, [ax, arm_y, arm_z], [10, arm_l, 12], tilt);
+                    }
+                }
+            }
+        } else if dish.is_single_lift() {
+            // 1 cánh nâng nguyên tấm (Blum Aventos HK-top hoặc tay nâng thủy lực).
+            let (dw, dh) = (mw - GAP, th - GAP);
+            let fo = [x0 + 1, y0 + 1, zf];
+            let lift = Motion::Lift(y0 + 1 + dh, zf);
+            let look = z.map_or((s.style, s.pull), |z| z.look(s, 0));
+            let pos = z.map_or(s.pull_pos, |z| z.pull_pos(s, 0));
+            let (bar, side, end) = place_pull(x, FaceRole::Lift, pos, look.1, fo, dw, dh, tf);
+            front(x, s, k.book, Face {
+                name: "Cánh nâng khoang giá bát", board: f, edge: z_fe, t: tf,
+                o: fo, w: dw, h: dh, motion: lift, look, bar, side, end,
+            });
+            if dish == DishRack::PullDownPiston {
+                x.hw(z_hinge, hinges_for(dw));
+            }
+            if let Some(lid) = dish.lift_hw(&k.book.bindings.lift) {
+                count_hw(x, lid, 1, if dish == DishRack::PullDownBlumHk { "tay nâng 1 cánh Blum Aventos HK-top" } else { "tay nâng cánh thủy lực" });
+            }
+            x.grips();
+            if in_h >= 200 && depth >= 160 {
+                let ph = 86.min(in_h / 4);
+                let pd = 185.min(depth - 28).max(95);
+                let py = y0 + th - t - ph - 20;
+                let pz = (zf - pd - 18).max(zb + 8);
+                for px in [hx + 1, hx + wi - 20] {
+                    x.show(Role::MetalDark, [px, py, pz], [19, ph, pd], Motion::Fixed);
+                    x.show(Role::MetalLight, [px + 5, py + ph / 2 - 4, pz + pd - 10], [9, 9, (zf - (pz + pd - 10)).max(24)], Motion::Fixed);
+                }
+            }
+        } else {
+            // Cánh mở đôi truyền thống (hoặc 1 cánh nếu rộng ≤ 600 mm).
+            let nd_cfg = z.map_or(0, |z| z.n);
+            let nd = if nd_cfg > 0 { nd_cfg } else { 1 + i64::from(mw > 600) };
+            let (dw, dh) = ((mw - GAP * nd) / nd, th - GAP);
+            if dw >= 30 {
+                for j in 0..nd {
+                    let left = match (nd, z.map_or(0, |z| z.side)) {
+                        (1, 1) => true,
+                        (1, 2) => false,
+                        (1, _) => !k.near[0],
+                        _ => j % 2 == 0,
+                    };
+                    let px = x0 + 1 + j * (dw + GAP);
+                    let near = if left { k.near[0] && px <= x0 + 1 } else { k.near[1] && px + dw + GAP >= x0 + mw };
+                    let motion = Motion::Swing(if left { px } else { px + dw }, left, near);
+                    let fo = [px, y0 + 1, zf];
+                    let look = z.map_or((s.style, s.pull), |z| z.look(s, j as usize));
+                    let pos = z.map_or(s.pull_pos, |z| z.pull_pos(s, j as usize));
+                    let role = FaceRole::Swing { hinge_left: left, def_top: false, tall: false, waist_y: 1000 };
+                    let (bar, side, end) = place_pull(x, role, pos, look.1, fo, dw, dh, tf);
+                    front(x, s, k.book, Face {
+                        name: "Cánh khoang giá bát", board: f, edge: z_fe, t: tf,
+                        o: fo, w: dw, h: dh, motion, look, bar, side, end,
+                    });
+                }
+                x.hw(z_hinge, nd * hinges_for(dh));
+                x.grips();
+            }
+        }
+    }
+
+    // 3. Phụ kiện giá bát đĩa 2 tầng inox 304 đi kèm (tự cộng vào BOM & báo giá).
+    if let Some(rid) = dish.rack_hw() {
+        count_hw(x, rid, 1, if dish.is_pulldown() { "giá bát nâng hạ 2 tầng inox 304" } else { "giá bát đĩa 2 tầng cố định inox 304" });
+    }
+
+    // 4. Mô hình 3D giá bát đĩa 2 tầng inox 304 (tầng trên úp đĩa, tầng dưới úp bát + giỏ đũa + khay hứng nước + hộp trợ lực nâng hạ).
+    let side_box = if dish.is_pulldown() { 22 } else { 8 };
+    let rw = (wi - 2 * side_box - 8).max(120);
+    let rd = (depth - 34).clamp(150, 286).min((depth - 16).max(80));
+    if rw >= 120 && in_h >= 340 && rd >= 120 {
+        let rx0 = hx + (wi - rw) / 2;
+        let rz0 = zb + (depth - rd) / 2;
+        // Hai cụm hộp trợ lực nâng hạ gắn cố định lên hồi trái/phải của thùng tủ.
+        if dish.is_pulldown() {
+            let bh = (in_h * 42 / 100).clamp(160, 250).min(in_h - 100);
+            let bd = (rd - 34).clamp(110, 210);
+            let by = y0 + t + 48;
+            let bz = rz0 + (rd - bd) / 2;
+            for px in [hx + 1, hx + wi - 20] {
+                x.show(Role::MetalDark, [px, by, bz], [19, bh, bd], Motion::Fixed);
+            }
+            // Tay đòn chữ X trợ lực nối hộp lực với khung giá bát.
+            for ax in [hx + 20, hx + wi - 26] {
+                x.show(Role::MetalLight, [ax, by + 36, bz + 20], [6, 10, bd - 24], Motion::Fixed);
+                x.show(Role::MetalLight, [ax, by + bh - 46, bz + 20], [6, 10, bd - 24], Motion::Fixed);
+            }
+        }
+
+        let rack_m = if dish.is_pulldown() {
+            Motion::PullDown((depth - 18).clamp(180, 280), (in_h * 36 / 100).clamp(160, 240))
+        } else {
+            Motion::Fixed
+        };
+        let y_lo = y0 + t + 56;
+        let y_hi = (y0 + t + (in_h * 52 / 100)).max(y_lo + 200).min(y0 + th - t - 160);
+        let frame_h = (y_hi + 96 - y_lo).max(240);
+
+        // Khung trụ đứng 2 bên liên kết tầng dưới & tầng trên.
+        for px in [rx0, rx0 + rw - 10] {
+            for pz in [rz0 + 16, rz0 + rd - 26] {
+                x.show(Role::MetalLight, [px, y_lo, pz], [10, frame_h, 10], rack_m);
+            }
+            x.show(Role::MetalLight, [px, y_lo, rz0 + 16], [10, 12, rd - 32], rack_m);
+            x.show(Role::MetalLight, [px, y_hi, rz0 + 16], [10, 12, rd - 32], rack_m);
+        }
+
+        // Khay hứng nước inox nằm ngay dưới tầng dưới.
+        x.show(Role::MetalLight, [rx0 + 6, y_lo - 18, rz0 + 8], [rw - 12, 6, rd - 16], rack_m);
+        x.show(Role::TrimDark, [rx0 + 4, y_lo - 14, rz0 + rd - 12], [rw - 8, 8, 6], rack_m);
+
+        // Vẽ khung giỏ inox chữ nhật cho từng tầng (thanh đáy + lan can chắn rơi bát đĩa).
+        let put_basket = |x: &mut Exploded, yb: i64, rail_h: i64| {
+            // Đáy trước & sau + lan can trên trước & sau
+            for dz in [0, rd - 10] {
+                x.show(Role::MetalLight, [rx0, yb, rz0 + dz], [rw, 10, 10], rack_m);
+                x.show(Role::MetalLight, [rx0, yb + rail_h, rz0 + dz], [rw, 8, 8], rack_m);
+            }
+            for px in [rx0, rx0 + rw - 8] {
+                x.show(Role::MetalLight, [px, yb + rail_h, rz0], [8, 8, rd], rack_m);
+            }
+        };
+
+        // --- Tầng dưới: úp bát con + giỏ cắm đũa thìa + tay kéo nâng hạ ---
+        put_basket(x, y_lo, 54);
+        let chop_w = 82.min(rw / 4).max(56);
+        let bowl_w = (rw - chop_w - 20).max(80);
+        // Nan đáy úp bát
+        let n_wire = (bowl_w / 48).clamp(3, 14);
+        for i in 1..n_wire {
+            let wx = rx0 + 10 + bowl_w * i / n_wire;
+            x.show(Role::MetalLight, [wx, y_lo + 2, rz0 + 10], [5, 5, rd - 20], rack_m);
+        }
+        // Giỏ đựng đũa thìa inox đặt gọn góc phải tầng dưới
+        let cx = rx0 + rw - chop_w - 6;
+        let ch = 96.min(y_hi - y_lo - 40).max(60);
+        x.show(Role::MetalLight, [cx, y_lo + 4, rz0 + 16], [chop_w, ch, rd - 36], rack_m);
+        x.show(Role::TrimDark, [cx - 2, y_lo + 4 + ch - 8, rz0 + 14], [chop_w + 4, 10, rd - 32], rack_m);
+        // Bó đũa / thìa minh hoạ cắm đứng trong giỏ
+        for k_s in 0..3 {
+            x.show(Role::MetalDark, [cx + 14 + k_s * ((chop_w - 28) / 2).max(12), y_lo + 14, rz0 + rd / 2 - 4], [5, ch + 46, 5], rack_m);
+        }
+        // Bát sứ trắng xếp gọn trên tầng dưới
+        let n_bowls = (bowl_w / 108).clamp(2, 6);
+        for i in 0..n_bowls {
+            let bx = rx0 + 18 + i * (bowl_w - 20) / n_bowls;
+            let bw_b = 76.min((bowl_w - 20) / n_bowls - 12).max(42);
+            x.show(Role::Ceramic, [bx, y_lo + 10, rz0 + 28], [bw_b, 48, (rd - 56).clamp(60, 130)], rack_m);
+        }
+        // Tay kéo hạ giá bát đặt ngang mặt trước tầng dưới (chỉ có trên loại nâng hạ)
+        if dish.is_pulldown() {
+            let bar_w = (rw * 72 / 100).max(160).min(rw - 24);
+            let bar_x = rx0 + (rw - bar_w) / 2;
+            let bar_z = (rz0 + rd + 4).min(zf - 12);
+            x.show(Role::TrimDark, [bar_x, y_lo - 24, bar_z], [bar_w, 12, 12], rack_m);
+            for arm_x in [bar_x, bar_x + bar_w - 8] {
+                x.show(Role::MetalLight, [arm_x, y_lo - 24, rz0 + rd - 10], [8, 30, (bar_z - (rz0 + rd - 10) + 8).max(12)], rack_m);
+            }
+        }
+
+        // --- Tầng trên: nan chia úp đĩa đứng + đĩa sứ trắng ---
+        put_basket(x, y_hi, 62);
+        let plate_h = (y0 + th - t - y_hi - 34).clamp(110, 175);
+        let plate_d = (rd - 40).clamp(100, 185);
+        let n_div = (rw / 46).clamp(4, 18);
+        for i in 1..n_div {
+            let wx = rx0 + rw * i / n_div;
+            x.show(Role::MetalLight, [wx, y_hi + 2, rz0 + 10], [5, 5, rd - 20], rack_m);
+            x.show(Role::MetalLight, [wx, y_hi + 6, rz0 + 18], [4, 72.min(plate_h / 2), 4], rack_m);
+        }
+        let n_plates = (rw / 86).clamp(3, 8);
+        for i in 0..n_plates {
+            let px = rx0 + 28 + i * (rw - 56) / n_plates;
+            x.show(Role::Ceramic, [px, y_hi + 12, rz0 + (rd - plate_d) / 2], [11, plate_h, plate_d], rack_m);
+        }
+    }
+
+    x.zone_colors = [String::new(), String::new()];
 }
 
 /// Đồ gỗ đựng rượu trong lòng `[rộng, cao, sâu]` đặt tại `o`. Trả về chiều cao đã chiếm tính từ đáy.
@@ -1440,11 +3288,12 @@ fn sliding_body(x: &mut Exploded, s: &Spec, x_off: i64, [w, d, th]: [i64; 3], y0
         let px = x_off + t + left(k);
         let own = s.leaves.get(k as usize).copied().unwrap_or_default();
         let look = (own.style.unwrap_or(s.style), own.pull.unwrap_or(s.pull));
-        // Tay nắm âm ở mép ngoài cánh, không vướng khi hai cánh lướt qua nhau.
+        let pos = own.pull_pos.unwrap_or(s.pull_pos);
+        // Tay nắm âm ở mép ngoài cánh (hoặc theo vị trí chọn), luôn mỏng 6 mm để không vướng khi hai cánh lướt qua nhau.
         let first = k * 2 < m;
-        let hx = if first { px + 25 } else { px + dw - 50 };
-        let bar = Some(([hx, y0 + (950 - y0).clamp(60, (dh - 200).max(60)), z + tf], [25, 160.min(dh / 2), 6]));
-        front(x, s, book, Face { name: "Cánh lùa", board: &s.front, edge: &s.front_edge, t: tf, o: [px, y0 + t + 15, z], w: dw, h: dh, motion, look, bar, side: u8::from(!first), end: u8::from(!first) });
+        let fo = [px, y0 + t + 15, z];
+        let (bar, side, end) = place_pull(x, FaceRole::Slide { def_left: first, waist_y: 950 }, pos, look.1, fo, dw, dh, tf);
+        front(x, s, book, Face { name: "Cánh lùa", board: &s.front, edge: &s.front_edge, t: tf, o: fo, w: dw, h: dh, motion, look, bar, side, end });
     }
     x.hw(&s.slider, m);
     x.hw(&s.track, div_ceil(2 * wi, 1000));
@@ -1643,10 +3492,20 @@ fn explode_corner(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &Pri
             let fold = Motion::Fold(hinge, arm);
             dressed(x, "Cánh góc 2", w2);
             x.put("Cánh góc 2", f, tf, dh, w2, fe, (2, 2), At { motion: fold, ..at([body, y0 + 1, arm + 1], Y, Z, Role::Front) });
-            if !s.handle.is_empty() {
-                let hl = 160.min(dh / 2);
+            if !s.handle.is_empty() && !matches!(s.pull, Pull::None | Pull::Push) {
+                let hl = 160.min((dh / 2).max(20));
                 let hy = if !lower { y0 + 50 } else if th > 1300 { (1000 - hl / 2).max(y0 + 50) } else if s.plinth > 0 { y0 + dh - hl - 50 } else { y0 + 50 };
-                x.show(Role::Handle, [arm, hy, arm + 1 + w2 - 45], [24, hl, 12], fold);
+                let my = 39.min((dh / 3).max(16));
+                let h_len = 160.min((w2 - 70).max(40)).min((w2 - 20).max(20));
+                match s.pull_pos {
+                    PullPos::Top => x.show(Role::Handle, [arm, y0 + 1 + dh - my - 6, arm + 1 + (w2 - h_len) / 2], [24, 12, h_len], fold),
+                    PullPos::Bottom => x.show(Role::Handle, [arm, y0 + 1 + my - 6, arm + 1 + (w2 - h_len) / 2], [24, 12, h_len], fold),
+                    PullPos::Right => {
+                        x.warn("Tay nắm đặt bên phải đang trùng phía bản lề gập của cánh góc: nên chọn Trái, Trên hoặc Dưới");
+                        x.show(Role::Handle, [arm, hy, arm + 1 + 33.min(w2 / 3)], [24, hl, 12], fold);
+                    }
+                    PullPos::Auto | PullPos::Left => x.show(Role::Handle, [arm, hy, arm + 1 + w2 - 45], [24, hl, 12], fold),
+                }
             }
             x.hw(&s.hinge, hinges_for(dh));
             x.hw(&s.handle, 1);
@@ -1750,15 +3609,13 @@ fn explode_diagonal(x: &mut Exploded, s: &Spec, w: i64, d: i64, h: i64, book: &P
             for j in 0..nd {
                 let left = nd == 1 || j % 2 == 0;
                 let px = left0 + j * (dw + GAP);
-                let hl = 160.min(dh / 2);
-                let hy = if !lower { y0 + 50 } else if th > 1300 { (1000 - hl / 2).max(y0 + 50) } else if s.plinth > 0 { y0 + dh - hl - 50 } else { y0 + 50 };
-                let bar = Some(([if left { px + dw - 45 } else { px + 33 }, hy, mid[1] + tf], [12, hl, 24]));
-                let side = u8::from(left);
-                let end = if dh > 1300 { side } else if hy + hl / 2 > y0 + dh / 2 { 3 } else { 2 };
+                let fo = [px, y0 + 1, mid[1]];
                 let look = Zone::default().look(s, 0);
+                let role = FaceRole::Swing { hinge_left: left, def_top: lower && s.plinth > 0, tall: lower && th > 1300, waist_y: 1000 };
+                let (bar, side, end) = place_pull(x, role, s.pull_pos, look.1, fo, dw, dh, tf);
                 let first = x.placed.len();
                 x.tilt(turn);
-                front(x, s, book, Face { name: "Cánh chéo", board: f, edge: fe, t: tf, o: [px, y0 + 1, mid[1]], w: dw, h: dh, motion: Motion::Swing(if left { px } else { px + dw }, left, true), look, bar, side, end });
+                front(x, s, book, Face { name: "Cánh chéo", board: f, edge: fe, t: tf, o: fo, w: dw, h: dh, motion: Motion::Swing(if left { px } else { px + dw }, left, true), look, bar, side, end });
                 // Kính, tay nắm đi theo mặt chéo.
                 for p in &mut x.placed[first..] {
                     p.tilt = Some(turn);

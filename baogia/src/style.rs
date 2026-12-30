@@ -77,6 +77,28 @@ impl Pull {
     }
 }
 
+choices!(/// Vị trí đặt tay nắm trên cánh / mặt ngăn kéo theo tiêu chuẩn kỹ thuật.
+PullPos {
+    Auto = "tu-dong", "Tự động";
+    Top = "tren", "Phía trên";
+    Bottom = "duoi", "Phía dưới";
+    Left = "trai", "Bên trái";
+    Right = "phai", "Bên phải";
+});
+
+#[allow(clippy::derivable_impls)]
+impl Default for PullPos {
+    fn default() -> Self {
+        PullPos::Auto
+    }
+}
+
+impl PullPos {
+    pub fn is_auto(&self) -> bool {
+        *self == PullPos::Auto
+    }
+}
+
 /// Kiểu riêng của một cánh hoặc một ngăn kéo; `None` = theo ô, theo tủ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,6 +107,8 @@ pub struct Leaf {
     pub style: Option<DoorStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pull: Option<Pull>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_pos: Option<PullPos>,
 }
 
 choices!(/// Đồ gỗ đựng rượu trong ô.

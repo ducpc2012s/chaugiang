@@ -189,10 +189,25 @@ export function joiner({ spec, can, plain }) {
 // ------------------------------------------------------------- Mặt đứng
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.filter(Boolean)); return n; };
+/** Cao độ từng đợt (mm từ đáy ô) của một ô `z` cao `tall` mm, khớp với lõi Rust `calc.rs`. */
+export function shelfYsOf(z, tall) {
+  if (!z || tall <= 40) return [];
+  if (z.shelf_ys?.length) return z.shelf_ys.map(dy => clamp(Math.round(dy), 20, Math.max(20, tall - 20)));
+  if (z.shelves > 0) return Array.from({ length: z.shelves }, (_, i) => Math.round(tall * (i + 1) / (z.shelves + 1)));
+  return [];
+}
 /** Ký hiệu một ô trong khung x, y, w, h (y từ trên xuống, điểm ảnh). */
 function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0, s = {}, up = true) {
   const out = [], line = (a, b, c, d, cls) => out.push(el('line', { x1: a, y1: b, x2: c, y2: d, class: cls })), box = (a, b, c, d, cls) => out.push(el('rect', { x: a, y: b, width: Math.max(0.5, c), height: Math.max(0.5, d), class: cls }));
-  const inside = () => { for (let i = 1; i <= z.shelves; i++) line(x + 2, y + h * i / (z.shelves + 1), x + w - 2, y + h * i / (z.shelves + 1), 'dot'); if (z.rod) line(x + 4, y + h * 0.12, x + w - 4, y + h * 0.12, 'rod'); for (let i = 1; i <= z.inner; i++) { const g = Math.min(h * 0.12, 16); box(x + 4, y + h - g * i - 1, w - 8, g - 2, 'in'); } };
+  const inside = () => {
+    const ys = tall > 40 ? shelfYsOf(z, tall) : Array.from({ length: z.shelves || 0 }, (_, i) => (i + 1) / ((z.shelves || 0) + 1));
+    for (const dy of ys) {
+      const py = tall > 40 ? y + h - h * dy / tall : y + h * dy;
+      line(x + 2, py, x + w - 2, py, 'dot');
+    }
+    if (z.rod) line(x + 4, y + h * 0.12, x + w - 4, y + h * 0.12, 'rod');
+    for (let i = 1; i <= z.inner; i++) { const g = Math.min(h * 0.12, 16); box(x + 4, y + h - g * i - 1, w - 8, g - 2, 'in'); }
+  };
   // Ô chai: lưới ô vuông hoặc chữ X ở phần đáy; giá ly: hàng ly treo ngược dưới nóc.
   const rack = () => {
     if (!z.rack || z.rack === 'khong') return; if (z.rack === 'ly') { const n = Math.max(3, Math.min(8, Math.round(w / 14))); for (let i = 0; i < n; i++) { const c = x + w * (i + 0.5) / n, r = Math.min(4, w / n * 0.35); line(c, y + 1, c, y + 7, 'ly'); out.push(el('path', { d: `M${c - r} ${y + 13}q0 -6 ${r} -6q${r} 0 ${r} 6Z`, class: 'ly' })); } return; }
@@ -209,9 +224,21 @@ function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0, s = {
     if (st === 'lasach') { const n = Math.max(2, Math.min(40, Math.round(ih / 5))); for (let i = 1; i < n; i++) line(l, t + ih * i / n, l + iw, t + ih * i / n, 'kieu'); }
     if (st === 'guong') { line(a + c * 0.2, b + d * 0.55, a + c * 0.7, b + d * 0.2, 'kieu'); line(a + c * 0.35, b + d * 0.62, a + c * 0.8, b + d * 0.32, 'kieu'); }
   };
-  /** Tay nắm cánh `j`. `side`: cạnh nắm (0 trái, 1 phải, 2 trên, 3 dưới); `edge`: cạnh của kiểu nắm chạy suốt; `at`: vị trí dọc cạnh. */
-  const pull = (j, a, b, c, d, side, edge, at) => {
-    const v = look(j, 'pull') || 'thanh', all = ['mep', 'gola', 'mang', 'vat'].includes(v), e = all ? edge : side, ver = e < 2, m = all ? (ver ? b + d / 2 : a + c / 2) : at, far = e % 2, in1 = q => (ver ? (far ? a + c - q : a + q) : far ? b + d - q : b + q);
+  /** Tay nắm cánh `j`. `side`: cạnh nắm (0 trái, 1 phải, 2 trên, 3 dưới); `edge`: cạnh của kiểu nắm chạy suốt; `at`: vị trí dọc cạnh; `hingeLeft`: cánh mở bản lề trái (null nếu không phải cánh quay). */
+  const pull = (j, a, b, c, d, side, edge, at, hingeLeft = null) => {
+    const v = look(j, 'pull') || 'thanh', pos = look(j, 'pull_pos') || 'tu-dong';
+    const mapPos = { trai: 0, phai: 1, tren: 2, duoi: 3 };
+    const over = mapPos[pos];
+    const effSide = over !== undefined ? over : side;
+    const effEdge = over !== undefined ? over : edge;
+    const all = ['mep', 'gola', 'mang', 'vat'].includes(v), e = all ? effEdge : effSide, ver = e < 2;
+    const isPoint = v === 'num' || v === 'lo';
+    let m;
+    if (all) m = ver ? b + d / 2 : a + c / 2;
+    else if (ver) m = over !== undefined ? (hingeLeft !== null ? at : b + d / 2) : at;
+    else if (isPoint && hingeLeft !== null) m = hingeLeft ? a + c - 5 : a + 5;
+    else m = a + c / 2;
+    const far = e % 2, in1 = q => (ver ? (far ? a + c - q : a + q) : far ? b + d - q : b + q);
     const bar = (len, dist, cls) => (ver ? line(in1(dist), m - len / 2, in1(dist), m + len / 2, cls) : line(m - len / 2, in1(dist), m + len / 2, in1(dist), cls)), run = ver ? d : c, dot = (r, dist, cls) => out.push(el('circle', { cx: ver ? in1(dist) : m, cy: ver ? m : in1(dist), r, class: cls })), strip = (len, wide, cls) => (ver ? box(far ? a + c - wide : a, m - len / 2, wide, len, cls) : box(m - len / 2, far ? b + d - wide : b, len, wide, cls));
     if (v === 'khong' || v === 'nhan') { if (v === 'nhan') dot(1.8, 5, 'nut'); return; }
     if (v === 'num') dot(2.2, 5, 'nut-day'); else if (v === 'lo') dot(2.6, 5, 'khoet'); else if (v === 'khe') bar(Math.min(12, run * 0.4), 5, 'khe'); else if (v === 'am') { const q = Math.min(12, run * 0.4); ver ? box(in1(5) - 2, m - q / 2, 4, q, 'khoet') : box(m - q / 2, in1(5) - 2, q, 4, 'khoet'); }
@@ -222,24 +249,34 @@ function symbol(z, x, y, w, h, near = [false, false], mm = 1000, tall = 0, s = {
   if (z.kind === 'ho') { box(x, y, w, h, 'ho'); inside(); rack(); }
   else if (z.kind === 'tb') { box(x, y, w, h, 'tb'); box(x + w * 0.12, y + h * 0.2, w * 0.76, h * 0.62, 'may'); }
   else if (z.kind === 'gia') { box(x + 1, y + 1, w - 2, h - 2, 'mat'); face(0, x + 1, y + 1, w - 2, h - 2); line(x + 2, y + h - 2, x + w - 2, y + 2, 'mo'); }
-  else if (z.kind === 'keo') { const n = Math.max(1, z.n); for (let i = 0; i < n; i++) { const j = n - 1 - i, q = [x + 1, y + h * i / n + 1, w - 2, h / n - 2]; box(...q, 'mat'); face(j, ...q); pull(j, ...q, 2, 2, x + w / 2); } }
-  else if (z.kind === 'nang') { const q = [x + 1, y + 1, w - 2, h - 2]; box(...q, 'mat'); face(0, ...q); inside(); out.push(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + h - 3} ${x + w - 2},${y + 2}`, class: 'mo' })); pull(0, ...q, 3, 3, x + w / 2); }
+  else if (z.kind === 'keo') {
+    const n = Math.max(1, z.n || 0, z.drawer_hs?.length || 0);
+    const hs = z.drawer_hs?.length && tall > 40 ? fitSizes(tall, Array.from({ length: n }, (_, idx) => z.drawer_hs[idx] || 0), 60)[0] : splitEven(tall || 1000, n);
+    const sumH = hs.reduce((a, b) => a + b, 0) || 1;
+    let cy = y + h;
+    for (let j = 0; j < n; j++) {
+      const dh = h * hs[j] / sumH; cy -= dh;
+      const q = [x + 1, cy + 1, w - 2, Math.max(2, dh - 2)];
+      box(...q, 'mat'); face(j, ...q); pull(j, ...q, 2, 2, x + w / 2, null);
+    }
+  }
+  else if (z.kind === 'nang') { const q = [x + 1, y + 1, w - 2, h - 2]; box(...q, 'mat'); face(0, ...q); inside(); out.push(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + h - 3} ${x + w - 2},${y + 2}`, class: 'mo' })); pull(0, ...q, 3, 3, x + w / 2, null); }
   else {
     const n = z.n || (mm > 600 ? 2 : 1), dw = w / n, high = tall > 1300, len = Math.min(10, h / 5);
     for (let i = 0; i < n; i++) { const q = [x + dw * i + 1, y + 1, dw - 2, h - 2]; box(...q, 'mat'); face(i, ...q); }
     inside();
     for (let i = 0; i < n; i++) { const left = n > 1 ? i % 2 === 0 : z.side ? z.side === 1 : !near[0], a = x + dw * i + 2, b = a + dw - 4, [hx, tx] = left ? [a, b] : [b, a], side = left ? 1 : 0; out.push(el('polyline', { points: `${hx},${y + 2} ${tx},${y + h / 2} ${hx},${y + h - 2}`, class: 'mo' }));
-      pull(i, x + dw * i + 1, y + 1, dw - 2, h - 2, side, high ? side : up ? 2 : 3, !tall || high ? y + h / 2 : up ? y + 5 + len : y + h - 5 - len); }
+      pull(i, x + dw * i + 1, y + 1, dw - 2, h - 2, side, high ? side : up ? 2 : 3, !tall || high ? y + h / 2 : up ? y + 5 + len : y + h - 5 - len, left); }
   }
   return out;
 }
 /** Hình nhỏ của một mẫu khoang. */
 export const mini = zones => { const [hs] = fitSizes(700, zones.map(z => z.h * 0.75), 60); let y = 0; return el('svg', { viewBox: '0 0 34 40', class: 'tk-mini', 'aria-hidden': 'true' }, ...zones.flatMap((z, i) => { const h = hs[i] / 700 * 38, r = symbol(z, 1, 1 + y, 32, h, undefined, z.rack === 'o' ? 500 : 1000); y += h; return r; })); };
 
-/** Vẽ mặt đứng tủ. `act.pick(i, t, z)`, `act.drag(loại, …)`, `act.dim(i)`. */
+/** Vẽ mặt đứng tủ. `act.pick(i, t, z)`, `act.drag(ev, move)`, `act.width`, `act.moveBay`, `act.height`, `act.shelf`, `act.dim(i)`. */
 export function elevation(o, s, lay, sel, W, act) {
-  const M = [8, 24, 48, 24], maxH = W > 400 ? 380 : 260, k = Math.min((W - M[0] - M[2]) / o.w, maxH / o.h), H = o.h * k, x0 = M[0] + (W - M[0] - M[2] - o.w * k) / 2, y0 = M[1], X = v => x0 + v * k, Y = v => y0 + (o.h - s.plinth - v) * k, e = endsOf(s);
-  const svg = el('svg', { viewBox: `0 0 ${W} ${H + M[1] + M[3]}`, width: W, height: H + M[1] + M[3], class: 'tk-front', role: 'group', 'aria-label': 'Mặt đứng tủ, bấm vào khoang để chỉnh' });
+  const M = [8, 28, 48, 24], maxH = W > 400 ? 380 : 260, k = Math.min((W - M[0] - M[2]) / o.w, maxH / o.h), H = o.h * k, x0 = M[0] + (W - M[0] - M[2] - o.w * k) / 2, y0 = M[1], X = v => x0 + v * k, Y = v => y0 + (o.h - s.plinth - v) * k, e = endsOf(s);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H + M[1] + M[3]}`, width: W, height: H + M[1] + M[3], class: 'tk-front', role: 'group', 'aria-label': 'Mặt đứng tủ, bấm vào khoang để chỉnh hoặc kéo vách / khoang / đợt' });
   const text = (x, y, t, cls, more) => { const n = el('text', { x, y, class: cls, ...more }); n.textContent = t; svg.append(n); return n; };
   if (s.plinth > 0) svg.append(el('rect', { x: X(0), y: Y(0), width: o.w * k, height: s.plinth * k, class: 'chan' }));
   const total = lay.tiers.reduce((a, b) => a + b, 0);
@@ -248,12 +285,74 @@ export function elevation(o, s, lay, sel, W, act) {
     if (blind) { svg.append(el('rect', { x: a, y: Y(total), width: blind, height: total * k, class: 'khuat' })); if (blind > 16 && total * k > 74) text(a + blind / 2, Y(total / 2), 'Góc khuất', 'ghi', { transform: `rotate(-90 ${a + blind / 2} ${Y(total / 2)})` }); }
     if (fil) svg.append(el('rect', { x: f, y: Y(total), width: Math.max(2, fil), height: total * k, class: 'nep' }));
   }
+  const HOOD_SHORT = { 'am-keo': 'Hút mùi 01', 'am-kin': 'Hút mùi 02', 'chu-t': 'Hút mùi 03', 'kinh-vat': 'Hút mùi 04', 'co-dien': 'Hút mùi 05', 'ke-led': 'Hút mùi 06' };
+  const DISH_SHORT = { 'nh-blum-hf': 'Giá bát · HF', 'nh-blum-hk': 'Giá bát · HK', 'nh-thuy-luc': 'Giá bát · TL', 'nh-canh-mo': 'Giá bát 2T', 'cd-blum-hf': 'Giá bát CĐ' };
   const last = lay.bays.length - 1;
   lay.bays.forEach((b, i) => {
     const mine = sel?.i === i, near = [i === 0 && lead(e[0]) > 0, i === last && lead(e[1]) > 0], g = el('g', { class: 'khoang' + (mine ? ' on' : '') });
+    const hood = b.cabin.hood && b.cabin.hood !== 'khong' ? b.cabin.hood : '';
+    const dish = !hood && b.cabin.dish && b.cabin.dish !== 'khong' ? b.cabin.dish : '';
     if (b.cabin.void) { g.append(el('rect', { x: X(b.x), y: Y(lay.tiers[0]), width: b.w * k, height: lay.tiers[0] * k + s.plinth * k, class: 'trong' })); if (b.w * k > 40) { const t = el('text', { x: X(b.x + b.w / 2), y: Y(lay.tiers[0] / 2), class: 'ghi' }); t.textContent = 'Trống'; g.append(t); } }
     b.tiers.forEach((slots, t) => slots.forEach((q, z) => {
       if (b.cabin.void && !t) { if (!z) g.append(hot(X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k, i, 0, 0, `Khoang ${i + 1}, trống`)); return; }
+      if (hood && !t) {
+        if (z > 0) return;
+        const [x, y, w, h] = [X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k];
+        const hdr = hood === 'chu-t' ? h * 0.38 : hood === 'kinh-vat' ? h * 0.35 : hood === 'ke-led' ? h * 0.75 : hood === 'am-keo' ? h * 0.92 : h;
+        if (hood === 'chu-t' || hood === 'kinh-vat') {
+          g.append(el('rect', { x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, hdr - 2), class: 'mat' }));
+          g.append(el('rect', { x: x + w * 0.33, y: y + hdr, width: Math.max(1, w * 0.34), height: Math.max(1, (h - hdr) * 0.7), class: 'may' }));
+          if (hood === 'chu-t') g.append(el('rect', { x: x + 2, y: y + h - Math.max(6, h * 0.1), width: Math.max(1, w - 4), height: Math.max(5, h * 0.08), class: 'may' }));
+          else g.append(el('path', { d: `M${x + 3} ${y + hdr + (h - hdr) * 0.35}H${x + w - 3}L${x + w - 6} ${y + h - 4}H${x + 6}Z`, class: 'may' }));
+        } else if (hood === 'co-dien') {
+          g.append(el('path', { d: `M${x + w * 0.14} ${y + 1}H${x + w * 0.86}V${y + h * 0.6}H${x + w - 1}V${y + h * 0.86}H${x + 1}V${y + h * 0.6}H${x + w * 0.14}Z`, class: 'mat' }));
+          g.append(el('rect', { x: x + w * 0.2, y: y + h * 0.86, width: Math.max(1, w * 0.6), height: Math.max(3, h * 0.05), class: 'may' }));
+        } else if (hood === 'ke-led') {
+          g.append(el('rect', { x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, hdr - 2), class: 'mat' }));
+          g.append(el('rect', { x: x + 1, y: y + hdr, width: Math.max(1, w - 2), height: Math.max(1, h - hdr - 1), class: 'ho' }));
+          g.append(el('line', { x1: x + 4, y1: y + hdr + 3, x2: x + w - 4, y2: y + hdr + 3, class: 'rod' }));
+        } else {
+          g.append(...symbol(q.zone, x, y, w, hdr, near, b.w, lay.tiers[0], s, false));
+          g.append(el('rect', { x: x + 2, y: y + h - Math.max(5, h * 0.08), width: Math.max(1, w - 4), height: Math.max(4, h * 0.07), class: 'may' }));
+        }
+        if (w > 46 && h > 26) {
+          const lb = el('text', { x: x + w / 2, y: y + (hood === 'chu-t' || hood === 'kinh-vat' ? hdr / 2 : h * 0.48), class: 'ghi' });
+          lb.textContent = HOOD_SHORT[hood] || 'Hút mùi';
+          g.append(lb);
+        }
+        if (mine && sel.t === 0) g.append(el('rect', { x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, h - 2), class: 'chon' }));
+        g.append(hot(x, y, w, h, i, 0, 0, `Khoang ${i + 1}: ${HOOD_SHORT[hood] || 'Hút mùi'}`));
+        return;
+      }
+      if (dish && !t) {
+        if (z > 0) return;
+        const [x, y, w, h] = [X(b.x), Y(lay.tiers[0]), b.w * k, lay.tiers[0] * k];
+        const bifold = dish === 'nh-blum-hf' || dish === 'cd-blum-hf';
+        const singleLift = dish === 'nh-blum-hk' || dish === 'nh-thuy-luc';
+        if (bifold) {
+          const hh = h / 2;
+          g.append(el('rect', { x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, hh - 2), class: 'mat' }));
+          g.append(...symbol({ ...q.zone, kind: 'nang', shelves: 0, inner: 0, rod: false }, x, y + hh, w, hh, near, b.w, lay.tiers[0] / 2, s, false));
+          g.append(el('polyline', { points: `${x + 2},${y + 2} ${x + w / 2},${y + hh - 2} ${x + w - 2},${y + 2}`, class: 'mo' }));
+        } else if (singleLift) {
+          g.append(...symbol({ ...q.zone, kind: 'nang', shelves: 0, inner: 0, rod: false }, x, y, w, h, near, b.w, lay.tiers[0], s, false));
+        } else {
+          g.append(...symbol({ ...q.zone, kind: 'canh', shelves: 0, inner: 0, rod: false }, x, y, w, h, near, b.w, lay.tiers[0], s, false));
+        }
+        // Ký hiệu 2 tầng giá bát đũa inox bên trong khoang
+        for (const r of [0.34, 0.72]) g.append(el('line', { x1: x + 5, y1: y + h * r, x2: x + w - 5, y2: y + h * r, class: 'dot' }));
+        if (dish !== 'cd-blum-hf' && w > 24 && h > 28) {
+          g.append(el('path', { d: `M${x + w / 2} ${y + h * 0.72}v${Math.max(4, h * 0.12)}m-2.5-2.5l2.5 2.5 2.5-2.5`, class: 'ly' }));
+        }
+        if (w > 38 && h > 30) {
+          const lb = el('text', { x: x + w / 2, y: y + h * 0.50, class: 'ghi' });
+          lb.textContent = w > 72 ? (DISH_SHORT[dish] || 'Giá bát 2T') : 'Giá bát';
+          g.append(lb);
+        }
+        if (mine && sel.t === 0) g.append(el('rect', { x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, h - 2), class: 'chon' }));
+        g.append(hot(x, y, w, h, i, 0, 0, `Khoang ${i + 1}: ${DISH_SHORT[dish] || 'Giá bát 2 tầng'}`));
+        return;
+      }
       const [x, y, w, h] = [X(b.x), Y(q.y + q.h), b.w * k, q.h * k];
       g.append(...symbol(q.zone, x, y, w, h, near, b.w, q.h, s, !t && s.plinth > 0 && !(z + 1 < slots.length && q.y + s.plinth > 1100)));
       if (mine && sel.t === t && sel.z === z) g.append(el('rect', { x: x + 1, y: y + 1, width: w - 2, height: Math.max(1, h - 2), class: 'chon' }));
@@ -261,17 +360,53 @@ export function elevation(o, s, lay, sel, W, act) {
     }));
     svg.append(g);
     // Số đo bề rộng từng khoang; khoang đặt cứng in đậm.
-    const px = b.w * k; svg.append(el('path', { d: `M${X(b.x)} 13v6M${X(b.x + b.w)} 13v6M${X(b.x)} 16h${px}`, class: 'dim' }));
-    if (px > 24) { const t = text(X(b.x + b.w / 2), 9, fmt(b.w), 'so' + (b.cabin.w > 0 ? ' cung' : '') + (mine ? ' on' : ''), { 'data-w': i }); t.addEventListener('click', () => act.dim(i)); }
+    const px = b.w * k; svg.append(el('path', { d: `M${X(b.x)} 17v6M${X(b.x + b.w)} 17v6M${X(b.x)} 20h${px}`, class: 'dim' }));
+    if (px > 24) { const t = text(X(b.x + b.w / 2), 11, fmt(b.w), 'so' + (b.cabin.w > 0 ? ' cung' : '') + (mine ? ' on' : ''), { 'data-w': i }); t.addEventListener('click', () => act.dim(i)); }
   });
   function hot(x, y, w, h, i, t, z, name) { const n = el('rect', { x, y, width: w, height: h, class: 'hot', tabindex: 0, role: 'button', 'aria-label': name, 'data-z': `${i}.${t}.${z}` }), go = () => act.pick(i, t, z); n.addEventListener('click', go); n.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } }); return n; }
-  // Vạch chia kéo được: dọc giữa hai khoang, ngang giữa hai ô của khoang đang chọn.
-  const grip = (at, dir, name, move) => { const n = el('rect', { ...at, class: 'keo ' + dir, 'data-g': name }); n.addEventListener('pointerdown', ev => { ev.preventDefault(); const from = [ev.clientX, ev.clientY], r = svg.getBoundingClientRect().width / W; act.drag(ev, q => move(dir === 'doc' ? (q.clientX - from[0]) / k / r : (from[1] - q.clientY) / k / r, q)); }); svg.append(n); };
-  for (let i = 0; i < last; i++) { const b = lay.bays[i], c = lay.bays[i + 1]; grip({ x: X(c.x) - 5, y: Y(total), width: 10, height: total * k }, 'doc', `v${i}`, (v, q) => act.width(i, b.w, b.w + c.w, v, q)); }
+  // Vạch chia kéo được: dọc (hồi ngăn) giữa hai khoang, ngang giữa hai ô, đợt tủ bên trong ô, và tay nắm di chuyển cả khoang.
+  const grip = (at, dir, name, move, tip) => {
+    const n = el('rect', { ...at, class: 'keo ' + dir, 'data-g': name });
+    if (tip) { const tt = el('title'); tt.textContent = tip; n.append(tt); }
+    n.addEventListener('pointerdown', ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      const from = [ev.clientX, ev.clientY], r = svg.getBoundingClientRect().width / W, st = {};
+      act.drag(ev, q => move(dir === 'doc' || dir === 'bay' ? (q.clientX - from[0]) / k / r : (from[1] - q.clientY) / k / r, q, st));
+    });
+    svg.append(n);
+    return n;
+  };
+  for (let i = 0; i < last; i++) {
+    const b = lay.bays[i], c = lay.bays[i + 1], gx = X(c.x), midY = Y(total / 2);
+    svg.append(el('rect', { x: gx - 2, y: midY - 12, width: 4, height: 24, rx: 2, class: 'grip-pill' }));
+    grip({ x: gx - 5, y: Y(total), width: 10, height: total * k }, 'doc', `v${i}`, (v, q) => act.width(i, b.w, b.w + c.w, v, q), 'Kéo ngang để chỉnh bề rộng 2 khoang kề');
+  }
   const b = lay.bays[sel?.i];
   if (b) {
+    // Tay nắm di chuyển cả khoang (giữ nguyên bề rộng khoang, 2 khoang và hồi/đợt bên cạnh tự co giãn theo).
+    if (lay.bays.length >= 2 && act.moveBay) {
+      const bwPx = b.w * k, pw = Math.min(Math.max(22, bwPx - 14), 46), mx = X(b.x + b.w / 2), my = Y(total) + 4;
+      svg.append(el('rect', { x: mx - pw / 2, y: my, width: pw, height: 11, rx: 5, class: 'bay-pill' }));
+      svg.append(el('path', { d: `M${mx - 6} ${my + 5.5}h12M${mx - 4} ${my + 3.3}l-2.5 2.2 2.5 2.2M${mx + 4} ${my + 3.3}l2.5 2.2-2.5 2.2`, class: 'bay-pill-ic' }));
+      grip({ x: Math.max(X(b.x) + 5, mx - pw / 2 - 4), y: my - 2, width: Math.min(Math.max(12, bwPx - 10), pw + 8), height: 15 }, 'bay', `m${sel.i}`, (v, q, st) => act.moveBay(sel.i, v, q, st), 'Kéo ngang để di chuyển khoang này; hồi tủ, đợt và các khoang bên cạnh tự co giãn theo');
+    }
     const slots = b.cabin.void && !sel.t ? [] : b.tiers[sel.t] || [], right = X(o.w) + 6;
-    slots.slice(0, -1).forEach((q, z) => grip({ x: X(b.x), y: Y(q.y) - 5, width: b.w * k, height: 10 }, 'ngang', `h${z}`, (v, ev) => act.height(sel.i, sel.t, z, q.h, q.h + slots[z + 1].h, -v, ev)));
+    slots.slice(0, -1).forEach((q, z) => {
+      const gy = Y(q.y);
+      svg.append(el('rect', { x: X(b.x + b.w / 2) - 12, y: gy - 2, width: 24, height: 4, rx: 2, class: 'grip-pill' }));
+      grip({ x: X(b.x) + 4, y: gy - 5, width: Math.max(8, b.w * k - 8), height: 10 }, 'ngang', `h${z}`, (v, ev) => act.height(sel.i, sel.t, z, q.h, q.h + slots[z + 1].h, -v, ev), 'Kéo dọc để chỉnh chiều cao 2 ô');
+    });
+    // Đợt tủ kéo lên/xuống trực tiếp trong ô đang chọn.
+    const curSlot = slots[sel.z], hood = !sel.t && b.cabin.hood && b.cabin.hood !== 'khong', dish = !sel.t && b.cabin.dish && b.cabin.dish !== 'khong';
+    if (curSlot && !hood && !dish && act.shelf) {
+      const ys = shelfYsOf(curSlot.zone, curSlot.h);
+      ys.forEach((dy, si) => {
+        const sy = Y(curSlot.y + dy);
+        svg.append(el('line', { x1: X(b.x) + 4, y1: sy, x2: X(b.x + b.w) - 4, y2: sy, class: 'dot-on' }));
+        svg.append(el('rect', { x: X(b.x + b.w / 2) - 10, y: sy - 2, width: 20, height: 4, rx: 2, class: 'grip-pill shelf' }));
+        grip({ x: X(b.x) + 5, y: sy - 5, width: Math.max(8, b.w * k - 10), height: 10 }, 'ngang', `s${si}`, (v, ev, st) => act.shelf(sel.i, sel.t, sel.z, si, dy, v, curSlot.h, ev, st), `Kéo dọc để dời đợt ${si + 1} (cách đáy ô ${fmt(dy)} mm)`);
+      });
+    }
     if (slots.length > 1) for (const q of slots) { svg.append(el('path', { d: `M${right} ${Y(q.y + q.h)}h6M${right} ${Y(q.y)}h6M${right + 3} ${Y(q.y + q.h)}V${Y(q.y)}`, class: 'dim' })); if (q.h * k > 11) text(right + 8, Y(q.y + q.h / 2), fmt(q.h), 'so cao' + (q.zone.h > 0 ? ' cung' : '')); }
   }
   text(X(o.w / 2), H + M[1] + 15, `Tổng ${fmt(o.w)} × cao ${fmt(o.h)} mm`, 'so tong');

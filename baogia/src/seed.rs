@@ -1,7 +1,7 @@
 //! Dữ liệu khởi tạo. Đơn giá là GIÁ MẪU để chạy thử, xưởng phải thay bằng giá
 //! nhập thực tế (xem README, mục "Nguồn của giá mẫu").
 
-use crate::cabin::{Cabin, End, EndFinish, Zone, ZoneKind};
+use crate::cabin::{Cabin, DishRack, End, EndFinish, HoodStyle, Zone, ZoneKind};
 use crate::model::*;
 use crate::style::*;
 use chrono::NaiveDate;
@@ -76,6 +76,11 @@ pub fn library() -> Library {
             board("kinh5", "Kính cường lực 5mm mài cạnh (lắp cánh khung)", 5, 420_000, false, true, "", S::Glass),
             board("may", "Mây đan mắt cáo, nẹp giữ (lắp cánh khung)", 5, 380_000, false, true, "", S::Rattan),
             board("guong", "Gương 5mm dán cánh", 5, 480_000, false, true, "", S::Glass),
+            board("pvc-da", "Tấm PVC vân đá / đá nhân tạo mỏng ốp vách (theo m²)", 8, 480_000, false, true, "", S::Other),
+            board("lam-song", "Lam sóng gỗ / nhựa phủ film ốp tường (theo m²)", 8, 420_000, true, true, "", S::Other),
+            board("boc-ni", "Tấm ốp bọc nỉ / da mút cao cấp (theo m²)", 30, 950_000, false, true, "", S::Other),
+            board("kinh-soc", "Gương thủy trà / kính sọc cường lực 5mm (theo m²)", 5, 680_000, false, true, "", S::Glass),
+            board("mdf-cnc", "Tấm MDF 18mm cắt hoa văn CNC + sơn hoàn thiện (theo m²)", 18, 1_350_000, false, true, "", S::Paint),
         ],
         edges: vec![
             edge("pvc1", "Nẹp PVC 1mm", 2_500, 21, "pvc45"),
@@ -95,9 +100,11 @@ pub fn library() -> Library {
             hw("chan", "Chân nhựa tăng chỉnh", HwKind::Leg, "cái", 9_000),
             hw("treo-ao", "Bộ suốt treo áo", HwKind::Other, "bộ", 90_000),
             hw("tay-nang", "Tay nâng cánh thủy lực", HwKind::Other, "cặp", 180_000),
+            hw("tay-nang-blum", "Tay nâng cánh gập đôi Blum Aventos HF", HwKind::Other, "bộ", 3_150_000),
+            hw("tay-nang-blum-hk", "Tay nâng 1 cánh Blum Aventos HK-top", HwKind::Other, "bộ", 2_350_000),
             hw("bat-treo", "Bát treo tủ bếp trên", HwKind::Other, "bộ", 35_000),
             hw("gia-bat", "Giá bát đĩa inox 304 cố định", HwKind::Other, "bộ", 850_000),
-            hw("gia-bat-nh", "Giá bát nâng hạ inox 304", HwKind::Other, "bộ", 3_200_000),
+            hw("gia-bat-nh", "Giá bát nâng hạ 2 tầng inox 304 (có giỏ đũa, khay nước)", HwKind::Other, "bộ", 3_200_000),
             hw("gia-gv", "Giá gia vị, dao thớt inox 304", HwKind::Other, "bộ", 1_600_000),
             hw("led", "Đèn LED thanh + nguồn", HwKind::Other, "m", 180_000),
             hw(crate::edit::CORNER_HINGE, "Bản lề góc cánh gập đôi (165° + 135°)", HwKind::Hinge, "cặp", 170_000),
@@ -117,6 +124,13 @@ pub fn library() -> Library {
             hw("treo-ly", "Thanh treo ly inox", HwKind::Other, "thanh", 45_000),
             hw("bl-45", "Bản lề góc 45° cho cánh trên mặt chéo", HwKind::Hinge, "cái", 65_000),
             hw(crate::joinery::PIN, "Chốt đỡ đợt 5 mm", HwKind::Other, "cái", 500),
+            hw("nep-inox", "Nẹp chữ T / U inox mạ PVD (vàng / đen)", HwKind::Other, "m", 85_000),
+            hw("phao-chi", "Phào chỉ PU / PS tân cổ điển ốp tường", HwKind::Other, "m", 75_000),
+            hw("khung-xuong", "Hệ khung xương đỡ vách + keo dán chuyên dụng", HwKind::Other, "m²", 120_000),
+            hw("bl-am", "Bản lề âm 3D cửa giấu khuôn (tải nặng)", HwKind::Hinge, "cái", 280_000),
+            hw("khoa-cua", "Khóa từ tay gạt cửa ẩn cao cấp", HwKind::Other, "bộ", 650_000),
+            hw("truc-chi", "Tranh Trúc Chỉ tròn có đèn LED hắt sáng", HwKind::Other, "bộ", 1_850_000),
+            hw("chan-khoi", "Tấm chống ám khói trần hoa văn CNC", HwKind::Other, "bộ", 380_000),
         ],
         rates: Rates { aux_per_m2: AUX_LEFT, ..Rates::default() },
         join: Joinery { count: true, ..Joinery::default() },
@@ -238,7 +252,7 @@ pub fn library() -> Library {
     add("tu-ao-phao", ngu, "Tủ quần áo tân cổ điển", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Classic, P::Knob)));
     add("tu-ao-lam", ngu, "Tủ quần áo lam sóng", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Flutes, P::Lip)));
     add("tu-ao-may", ngu, "Tủ quần áo mây đan", SON, Unit::M2, 0, dec!(1), (2000, 600, 2400), Some(&paint(&wardrobe, K::Rattan, P::Slit)));
-    add("tu-ao-guong", ngu, "Tủ quần áo cánh lùa gương", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&Spec { leaves: vec![Leaf { style: Some(K::Mirror), pull: None }], ..sliding(&wardrobe) }));
+    add("tu-ao-guong", ngu, "Tủ quần áo cánh lùa gương", MEL, Unit::M2, 0, dec!(1), (1800, 650, 2400), Some(&Spec { leaves: vec![Leaf { style: Some(K::Mirror), pull: None, pull_pos: None }], ..sliding(&wardrobe) }));
     let cut = |s: &Spec, arm| Spec { plan: CornerPlan::Cut, hinge: "bl-45".into(), ..corner(s, arm) };
     add("tu-ao-cheo", ngu, "Tủ quần áo góc vát chéo", MEL, Unit::Cai, 0, z, (1150, 1150, 2400), Some(&cut(&wardrobe, 600)));
     add("bep-cheo-tren", bep, "Tủ bếp trên góc vát chéo", MEL, Unit::Cai, 0, z, (650, 650, 800), Some(&cut(&upper, 350)));
@@ -359,6 +373,67 @@ pub fn library() -> Library {
         }],
         ..base.clone()
     }));
+    // Mẫu mở rộng bản 11: 12 kiểu vách ốp tường / vách ngăn + 3 kiểu bàn thờ / tủ thờ chuẩn thước Lỗ Ban.
+    let vach_g = "Vách ốp & ngăn";
+    let wall_spec = |ws: WallStyle, front: &str, led: bool, plinth: i64| Spec {
+        shape: Shape::Wall,
+        wall_style: ws,
+        front: front.into(),
+        carcass: "mdf17t".into(),
+        back: if ws == WallStyle::DividerCnc { "mdf9".into() } else { String::new() },
+        edge: "pvc1".into(),
+        front_edge: "pvc1".into(),
+        led,
+        plinth,
+        ..base.clone()
+    };
+    add("vach-tv-da", vach_g, "Vách TV đá vân mây + lam sóng LED", "Khung xương đỡ vách; mảng PVC vân đá ốp giữa; 2 cánh lam sóng gỗ 2 bên; nẹp chỉ inox vàng PVD & LED hắt", Unit::M2, 0, dec!(1), (3200, 60, 2700), Some(&wall_spec(WallStyle::TvMarble, "mdf17v", true, 0)));
+    add("vach-lam-inox", vach_g, "Vách lam sóng toàn khổ + nẹp inox", "Hệ lam sóng ốp tường toàn khổ trên khung xương; chia nhịp nẹp chỉ inox mạ PVD vàng & LED viền", Unit::M2, 0, dec!(1), (2400, 45, 2700), Some(&wall_spec(WallStyle::FullSlats, "mdf17v", true, 0)));
+    add("vach-ron-am", vach_g, "Vách phẳng ghép khổ lớn chạy ron đen", "Tấm MDF chống ẩm 17mm phủ Melamine dán cạnh 4 mặt; ghép khối chạy nẹp ron âm đen trên khung xương", Unit::M2, 0, dec!(1), (3000, 45, 2700), Some(&wall_spec(WallStyle::ShadowGap, "mdf17v", false, 0)));
+    add("vach-dau-giuong", vach_g, "Vách đầu giường bọc nỉ / da + chỉ đồng", "Mảng ốp bọc nỉ/da mút chia ô đầu giường kèm nẹp chỉ đồng PVD; vách gỗ MDF 17mm bên trên & đèn LED hắt", Unit::M2, 0, dec!(1), (3000, 65, 2700), Some(&wall_spec(WallStyle::Headboard, "mdf17v", true, 1150)));
+    add("vach-phao-chi", vach_g, "Vách phào chỉ tân cổ điển", "Tấm nền MDF 18mm sơn bệt 2K; hệ phào chỉ PU/PS chia ô cân đối kèm phào chân, phào phân tầng & phào trần", Unit::M2, 0, dec!(1), (3000, 45, 2700), Some(&wall_spec(WallStyle::Wainscot, "son18", false, 900)));
+    add("vach-bo-cong", vach_g, "Vách rãnh sáo bo cong Japandi + LED", "Mảng nền MDF 18mm sơn bệt 2K kết hợp lam sóng rãnh sáo 2 bên; viền vòm giật cấp bo cong hắt LED ấm", Unit::M2, 0, dec!(1), (2800, 65, 2700), Some(&wall_spec(WallStyle::FlutedArch, "son18", true, 0)));
+    add("vach-kinh-nhom", vach_g, "Vách gương thủy trà & kính sọc khung nhôm", "Gương thủy trà / kính sọc cường lực 5mm chia ô khung nẹp nhôm đen phối mảng gỗ MDF 17mm & LED hắt", Unit::M2, 0, dec!(1), (2400, 45, 2700), Some(&wall_spec(WallStyle::MirrorGlass, "mdf17v", true, 0)));
+    add("vach-giat-cap", vach_g, "Vách giật cấp 3D + hốc kệ LED", "Vách ốp gỗ MDF 17mm giật cấp 3D kèm hệ hốc kệ trang trí 4 tầng tích hợp đèn LED thanh hắt từng đợt", Unit::M2, 0, dec!(1), (3000, 180, 2700), Some(&wall_spec(WallStyle::LayeredNiche, "mdf17v", true, 0)));
+    add("vach-ngan-cnc", vach_g, "Vách ngăn nan gỗ + CNC + bệ tủ", "Hệ nan gỗ đứng kết hợp tấm hoa văn CNC MDF 18mm sơn hoàn thiện; bệ tủ dưới 2 ngăn kéo ray giảm chấn", Unit::M2, 0, dec!(1), (1600, 320, 2700), Some(&wall_spec(WallStyle::DividerCnc, "mdf17v", false, 480)));
+    add("vach-be-tong", vach_g, "Vách bê tông / đá xám ghép gỗ + LED", "Tấm ốp vân bê tông / đá xám chạy ron âm đen phối mảng lam sóng gỗ ấm & khe LED hắt dọc", Unit::M2, 0, dec!(1), (3000, 55, 2700), Some(&wall_spec(WallStyle::ConcreteWood, "mdf17v", true, 0)));
+    add("vach-cua-an", vach_g, "Vách ốp kết hợp cửa ẩn / giấu khuôn", "Vách ốp gỗ MDF 17mm chạy ron đồng bộ; cánh cửa ẩn dày đôi 34mm, khung bao giấu khuôn, 3 bản lề âm 3D & khóa từ", Unit::M2, 0, dec!(1), (2600, 65, 2700), Some(&wall_spec(WallStyle::HiddenDoor, "mdf17v", false, 0)));
+    add("vach-tho", vach_g, "Vách thờ CNC + hậu ốp gỗ & tranh Trúc Chỉ", "Hậu ốp Veneer sồi sơn PU; 2 cánh vách hoa văn CNC & diềm chữ Vạn; tranh Trúc Chỉ tròn có đèn LED hắt sáng", Unit::M2, 0, dec!(1), (1600, 60, 2700), Some(&Spec { carcass: "mdf17v".into(), ..wall_spec(WallStyle::AltarWall, "ven18", true, 0) }));
+    let tho_g = "Phòng thờ";
+    let altar_base = Spec {
+        shape: Shape::Altar,
+        front: "ven18".into(),
+        carcass: "mdf17v".into(),
+        back: "mdf9".into(),
+        edge: "pvc1".into(),
+        front_edge: "pvc1".into(),
+        hinge: "bl-pt".into(),
+        slide: "ray-bi".into(),
+        handle: "tn-num".into(),
+        ..base.clone()
+    };
+    add("ban-tho-treo", tho_g, "Bàn thờ treo tường + tấm chống ám khói", "Gỗ Veneer sồi sơn PU, mặt dày đôi có tai cuốn; ngăn kéo rút mâm lễ ray giảm chấn; kèm bát treo & tấm chống ám khói CNC", Unit::Cai, 0, z, (890, 480, 340), Some(&Spec { altar_style: AltarStyle::Hanging, wall_mount: true, led: true, ..altar_base.clone() }));
+    add("ban-tho-dung", tho_g, "Bàn thờ đứng hiện đại + bàn cơm lồng gọn", "Gỗ Veneer sồi sơn PU chuẩn thước Lỗ Ban; mặt dày đôi có tai cuốn, yếm CNC hoa văn, kèm bàn cơm lồng gọn kéo rút 3D", Unit::Cai, 0, z, (1270, 610, 1270), Some(&Spec { altar_style: AltarStyle::Standing, ..altar_base.clone() }));
+    add("tu-tho", tho_g, "Tủ thờ kín có khay rút + ngăn kéo & cánh", "Gỗ Veneer sồi sơn PU chuẩn thước Lỗ Ban; khay bày mâm cơm rút, 2 ngăn kéo ray giảm chấn, khoang tủ cánh khung & 1 đợt", Unit::Cai, 0, z, (1270, 610, 1270), Some(&Spec { altar_style: AltarStyle::Cabinet, plinth: 100, style: K::Shaker, pull: P::Knob, ..altar_base }));
+    // 6 mẫu tủ bếp trên khoang máy hút mùi (01–06), tự động bóc tách hộp che ống khói, đợt khoét, phào/LED & bát treo.
+    let hood_spec = |base_s: &Spec, hood: HoodStyle, zone: Zone, led: bool| Spec {
+        drawer_modules: 0,
+        shelves: 0,
+        led,
+        cabins: vec![Cabin { hood, zones: vec![zone], ..Cabin::default() }],
+        ..base_s.clone()
+    };
+    add("cab-hut-am-keo", le, "Tủ hút mùi âm tủ kéo rút", "Thùng MDF chống ẩm 17mm phủ Melamine; đáy thụt 56 mm lắp máy hút mùi kéo rút, hộp chữ U che ống khói Ø150 & đợt phụ gia vị (chưa gồm máy)", Unit::Cai, 0, z, (800, 350, 800), Some(&hood_spec(&Spec { pull: P::Push, ..upper.clone() }, HoodStyle::Telescopic, z0(Door, 0, 2), false)));
+    add("cab-hut-am-kin", le, "Tủ hút mùi âm toàn phần cánh phủ", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh phủ kín đồng mặt phẳng, khoét đáy lắp máy hút mùi âm & hộp che ống khói Ø150 (chưa gồm máy)", Unit::Cai, 0, z, (800, 350, 800), Some(&hood_spec(&Spec { pull: P::Push, ..upper.clone() }, HoodStyle::Integrated, z0(Door, 0, 2), false)));
+    add("cab-hut-chu-t", le, "Tủ hút mùi chữ T áp tường + tủ trán", "Tủ trán che ống khói MDF chống ẩm 17mm cánh nâng tay nâng giảm chấn, chừa khoang thoáng lắp máy hút mùi chữ T áp tường (chưa gồm máy)", Unit::Cai, 0, z, (800, 350, 800), Some(&hood_spec(&Spec { pull: P::Push, ..upper.clone() }, HoodStyle::TWall, z0(Lift, 0, 1), false)));
+    add("cab-hut-kinh-vat", le, "Tủ hút mùi kính vát nghiêng + hộp che ống", "Hộp tủ trán che ống khói cánh nâng giảm chấn, chừa khoảng thoáng cao cho máy hút mùi kính vát nghiêng / kính cong (chưa gồm máy)", Unit::Cai, 0, z, (800, 350, 800), Some(&hood_spec(&Spec { pull: P::Push, ..upper.clone() }, HoodStyle::SlantedGlass, z0(Lift, 0, 1), false)));
+    add("cab-hut-co-dien", le, "Tủ hút mùi chụp ống khói Tân Cổ Điển", "Chụp ống khói giật cấp MDF 18mm sơn 2K soi phào cổ điển, 2 tay đỡ con sơn, phào chỉ PU đỉnh & khoét đáy giấu máy hút mùi âm (chưa gồm máy)", Unit::Cai, 0, z, (900, 400, 850), Some(&hood_spec(&paint(&upper, K::Classic, P::Knob), HoodStyle::MantelCanopy, z0(Door, 0, 1), false)));
+    add("cab-hut-ke-led", le, "Tủ hút mùi giật cấp kệ gia vị hở LED", "Thùng MDF chống ẩm 17mm phủ Melamine; hốc kệ gia vị hở phía dưới tích hợp đèn LED thanh 3000K & khoang che ống khói phía trên (chưa gồm máy)", Unit::Cai, 0, z, (800, 350, 800), Some(&hood_spec(&Spec { pull: P::Push, ..upper.clone() }, HoodStyle::SpiceLed, z0(Door, 0, 2), true)));
+    let dish_spec = |dish| Spec {
+        cabins: vec![Cabin { dish, zones: vec![z0(Lift, 0, 1)], ..Cabin::default() }],
+        ..upper.clone()
+    };
+    add("cab-gia-bat-blum", le, "Tủ giá bát 2 tầng nâng hạ (tay nâng Blum HF)", "Thùng MDF chống ẩm 17mm phủ Melamine; cánh gập đôi kèm sẵn bộ tay nâng Blum Aventos HF và giá bát đĩa 2 tầng nâng hạ inox 304 (có giỏ đũa, khay hứng nước)", Unit::Cai, 0, z, (800, 350, 800), Some(&dish_spec(DishRack::PullDownBlumHf)));
     let ht = "Hoàn thiện phòng";
     add("san-go", ht, "Sàn gỗ công nghiệp", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
     add("san-gach", ht, "Gạch lát nền", "", Unit::M2Plan, 0, z, (0, 0, 0), None);
@@ -388,6 +463,7 @@ pub fn library() -> Library {
 fn elevation(id: &str) -> i64 {
     match id {
         "bep-tren-khung" | "bep-tren-phao" | "bep-tren-vat" | "bep-cheo-tren" | "bep-tren-may" | "bep-tren-kinh" => 1_450,
+        "cab-hut-am-keo" | "cab-hut-am-kin" | "cab-hut-chu-t" | "cab-hut-kinh-vat" | "cab-hut-co-dien" | "cab-hut-ke-led" | "cab-gia-bat-blum" => 1_450,
         "ruou-am" => 500,
         "ke-am" => 900,
         "bep-tren" | "bep-tren-acr" | "bep-goc-tren" | "cab-nang" | "cab-kinh" => 1_450,
@@ -396,6 +472,7 @@ fn elevation(id: &str) -> i64 {
         "ke-treo" => 1_400,
         "tu-lavabo" | "tu-lavabo-lam" | "tu-lavabo-doi" => 300,
         "tu-guong" | "tu-guong-led" => 1_300,
+        "ban-tho-treo" => 1_950,
         _ => 0,
     }
 }
@@ -427,6 +504,19 @@ const V8_PRODUCTS: [&str; 10] = [
 const V10_PRODUCTS: [&str; 6] = [
     "tu-tu-lanh", "tu-tu-lanh-nho", "cab-mrb", "tu-may-giat", "tu-lavabo-doi", "tu-guong-led",
 ];
+
+/// Vật tư và mẫu thêm ở bản 11 (12 kiểu vách ốp/vách ngăn + 3 kiểu bàn thờ/tủ thờ + 6 kiểu tủ khoang máy hút mùi).
+const V11_BOARDS: [&str; 5] = ["pvc-da", "lam-song", "boc-ni", "kinh-soc", "mdf-cnc"];
+const V11_HW: [&str; 7] = ["nep-inox", "phao-chi", "khung-xuong", "bl-am", "khoa-cua", "truc-chi", "chan-khoi"];
+const V11_PRODUCTS: [&str; 21] = [
+    "vach-tv-da", "vach-lam-inox", "vach-ron-am", "vach-dau-giuong", "vach-phao-chi", "vach-bo-cong",
+    "vach-kinh-nhom", "vach-giat-cap", "vach-ngan-cnc", "vach-be-tong", "vach-cua-an", "vach-tho",
+    "ban-tho-treo", "ban-tho-dung", "tu-tho",
+    "cab-hut-am-keo", "cab-hut-am-kin", "cab-hut-chu-t", "cab-hut-kinh-vat", "cab-hut-co-dien", "cab-hut-ke-led",
+];
+/// Vật tư và mẫu thêm ở bản 12 (tay nâng Blum Aventos HF/HK + tủ khoang giá bát 2 tầng nâng hạ).
+const V12_HW: [&str; 2] = ["tay-nang-blum", "tay-nang-blum-hk"];
+const V12_PRODUCTS: [&str; 1] = ["cab-gia-bat-blum"];
 
 /// Vật tư phụ còn lại (keo, vít, silicon) khi ốc, chốt đã tính riêng.
 const AUX_LEFT: i64 = 6_000;
@@ -517,8 +607,29 @@ pub fn upgrade(l: &mut Library, from: i64) {
             }
         }
     }
+    if from < 11 {
+        for b in new.book.boards.iter().filter(|b| V11_BOARDS.contains(&b.id.as_str())) {
+            if l.book.board(&b.id).is_none() {
+                l.book.boards.push(b.clone());
+            }
+        }
+        for h in new.book.hardware.iter().filter(|h| V11_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h.clone());
+            }
+        }
+    }
+    if from < 12 {
+        for h in new.book.hardware.iter().filter(|h| V12_HW.contains(&h.id.as_str())) {
+            if l.book.hw(&h.id).is_none() {
+                l.book.hardware.push(h.clone());
+            }
+        }
+    }
     for p in new.products {
         if from >= 2
+            && !(from < 12 && V12_PRODUCTS.contains(&p.id.as_str()))
+            && !(from < 11 && V11_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 10 && V10_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 8 && V8_PRODUCTS.contains(&p.id.as_str()))
             && !(from < 7 && V7_PRODUCTS.contains(&p.id.as_str()))

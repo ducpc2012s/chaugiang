@@ -570,29 +570,34 @@ fn spec_materials(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Optio
     html! {
         div.grid2 {
             (select(&sk("shape"), s.shape.code(), "Kiểu cấu tạo", "", Shape::ALL.iter().map(|u| (u.code(), u.label()))))
-            @if s.is_cabinet() { (select(&sk("carcass"), &s.carcass, "Ván thùng", "", boards(None))) }
-            @if s.shape != Shape::Free { (select(&sk("front"), &s.front, if s.is_cabinet() { "Ván cánh" } else { "Ván ốp" }, "", boards(s.is_cabinet().then_some("Không cánh (kệ hở)")))) }
-            @if s.is_cabinet() { (select(&sk("back"), &s.back, "Ván hậu", "", boards(Some("Không có hậu")))) }
-            @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.is_cabinet() { "Nẹp thùng" } else { "Nẹp dán cạnh" }, "", edges())) }
-            @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.is_cabinet() { "Nẹp cánh" } else { "Nẹp dán cạnh" }, "", edges())) }
+            @if s.shape == Shape::Wall { (select(&sk("wall_style"), s.wall_style.code(), "Kiểu vách", "", WallStyle::ALL.iter().map(|u| (u.code(), u.label())))) }
+            @if s.shape == Shape::Altar { (select(&sk("altar_style"), s.altar_style.code(), "Kiểu bàn thờ / tủ thờ", "", AltarStyle::ALL.iter().map(|u| (u.code(), u.label())))) }
+            @if s.is_cabinet() || matches!(s.shape, Shape::Wall | Shape::Altar) { (select(&sk("carcass"), &s.carcass, if s.shape == Shape::Wall { "Ván cốt / hốc kệ" } else { "Ván thùng" }, "", boards(None))) }
+            @if s.shape != Shape::Free { (select(&sk("front"), &s.front, if s.is_cabinet() { "Ván cánh" } else if s.shape == Shape::Altar { "Ván chính / mặt bàn thờ" } else { "Ván ốp chính" }, "", boards(s.is_cabinet().then_some("Không cánh (kệ hở)")))) }
+            @if s.is_cabinet() || s.shape == Shape::Altar || (s.shape == Shape::Wall && matches!(s.wall_style, WallStyle::DividerCnc | WallStyle::LayeredNiche)) { (select(&sk("back"), &s.back, "Ván hậu", "", boards(Some("Không có hậu")))) }
+            @if s.shape != Shape::Flat { (select(&sk("edge"), &s.edge, if s.is_cabinet() { "Nẹp thùng" } else { "Nẹp ván phụ" }, "", edges())) }
+            @if s.shape != Shape::Free { (select(&sk("front_edge"), &s.front_edge, if s.is_cabinet() { "Nẹp cánh" } else { "Nẹp dán cạnh chính" }, "", edges())) }
         }
         @if let (Some(cols), Some(iid)) = (colors, item_id) {
             @if !b.colors.is_empty() {
                 div.grid2 {
                     @if s.shape != Shape::Free && (!s.is_cabinet() || !s.front.is_empty()) {
-                        (color_select(&format!("item.{iid}.color0"), &cols[0], if s.is_cabinet() { "Mã màu cánh / mặt ngoài" } else { "Mã màu ván ốp" }, &b.colors))
+                        (color_select(&format!("item.{iid}.color0"), &cols[0], if s.is_cabinet() { "Mã màu cánh / mặt ngoài" } else if s.shape == Shape::Altar { "Mã màu gỗ bàn thờ" } else { "Mã màu gỗ / mặt chính" }, &b.colors))
                     }
-                    @if s.is_cabinet() || s.shape == Shape::Free {
-                        (color_select(&format!("item.{iid}.color1"), &cols[1], if s.is_cabinet() { "Mã màu thùng" } else { "Mã màu ván" }, &b.colors))
+                    @if s.is_cabinet() || s.shape == Shape::Free || (s.shape == Shape::Wall && s.wall_style.two_tone()) {
+                        (color_select(&format!("item.{iid}.color1"), &cols[1], if s.shape == Shape::Wall { "Mã màu mảng nhấn (đá / nỉ / bê tông)" } else if s.is_cabinet() { "Mã màu thùng" } else { "Mã màu ván" }, &b.colors))
                     }
                 }
             }
         }
-        @if s.is_cabinet() && !s.front.is_empty() { div.grid2 {
+        @if (s.is_cabinet() && !s.front.is_empty()) || (s.shape == Shape::Altar && s.altar_style == AltarStyle::Cabinet) { div.grid2 {
             (select(&sk("style"), s.style.code(), "Kiểu cánh", "", DoorStyle::ALL.iter().map(|u| (u.code(), u.label()))))
             (select(&sk("pull"), s.pull.code(), "Kiểu tay nắm", "", Pull::ALL.iter().map(|u| (u.code(), u.label()))))
+            @if !matches!(s.pull, Pull::None | Pull::Push) {
+                (select(&sk("pull_pos"), s.pull_pos.code(), "Vị trí đặt tay nắm", "", PullPos::ALL.iter().map(|u| (u.code(), u.label()))))
+            }
             @if s.shape == Shape::Corner { (select(&sk("plan"), s.plan.code(), "Mặt bằng tủ góc", "", CornerPlan::ALL.iter().map(|u| (u.code(), u.label())))) }
-            @else { (int("recess", s.recess, "Nẹp viền tủ âm tường (0 = đặt nổi)")) }
+            @else if s.shape == Shape::Box { (int("recess", s.recess, "Nẹp viền tủ âm tường (0 = đặt nổi)")) }
         } }
     }
 }
@@ -606,6 +611,36 @@ fn spec_structure(prefix: &str, id: &str, s: &Spec, b: &PriceBook) -> Html {
     let auto = |f: &'static str, v: i64, label: &'static str| input(&sk(f), &if v == 0 { String::new() } else { v.to_string() }, label).num().hint("tự chia").field();
     html! {
         @if s.shape == Shape::Flat { div.grid2 { (auto("modules", s.modules, "Số tấm theo chiều dài")) } }
+        @if s.shape == Shape::Wall {
+            div.grid2 {
+                (auto("modules", s.modules, "Số ô / nhịp / tầng đợt"))
+                @if matches!(s.wall_style, WallStyle::Headboard | WallStyle::Wainscot | WallStyle::DividerCnc) {
+                    (int("plinth", s.plinth, if s.wall_style == WallStyle::Headboard { "Cao mảng bọc nỉ (mm)" } else if s.wall_style == WallStyle::Wainscot { "Cao phào phân tầng (mm)" } else { "Cao bệ tủ (0 = kịch sàn)" }))
+                }
+            }
+            div.checks { (check(&sk("led"), s.led, "Đèn LED hắt sáng vách")) }
+            @if s.wall_style == WallStyle::DividerCnc && s.plinth >= 180 {
+                div.grid2 {
+                    (select(&sk("slide"), &s.slide, "Ray ngăn kéo bệ", "", hws(HwKind::Slide)))
+                    (select(&sk("handle"), &s.handle, "Tay nắm bệ", "", hws(HwKind::Handle)))
+                }
+            }
+        }
+        @if s.shape == Shape::Altar {
+            div.grid2 {
+                @if s.altar_style == AltarStyle::Cabinet { (int("plinth", s.plinth, "Chân đế cao (mm)")) }
+            }
+            div.checks { (check(&sk("led"), s.led, "Kèm tấm chống ám khói trần CNC")) }
+            @if matches!(s.altar_style, AltarStyle::Hanging | AltarStyle::Cabinet) {
+                div.grid2 {
+                    (select(&sk("slide"), &s.slide, "Ray ngăn kéo / khay rút", "", hws(HwKind::Slide)))
+                    @if s.altar_style == AltarStyle::Cabinet {
+                        (select(&sk("hinge"), &s.hinge, "Bản lề cánh tủ thờ", "", hws(HwKind::Hinge)))
+                        (select(&sk("handle"), &s.handle, "Tay nắm tủ thờ", "", hws(HwKind::Handle)))
+                    }
+                }
+            }
+        }
         @if s.shape == Shape::Corner {
             div.grid3 {
                 (auto("arm", s.arm, "Sâu thân tủ (mm)"))
@@ -631,6 +666,11 @@ fn spec_structure(prefix: &str, id: &str, s: &Spec, b: &PriceBook) -> Html {
                 @if s.slides() {
                     (select(&sk("slider"), &s.slider, "Bộ cánh lùa", "", hws(HwKind::Slider)))
                     (select(&sk("track"), &s.track, "Ray cánh lùa", "", hws(HwKind::Track)))
+                } @else {
+                    @let cur_hood = s.cabins.iter().find(|c| !c.hood.is_none()).map(|c| c.hood).unwrap_or_default();
+                    (select(&sk("hood"), cur_hood.code(), "Khoang máy hút mùi (tủ bếp trên)", "", crate::cabin::HoodStyle::ALL.iter().map(|u| (u.code(), u.label()))))
+                    @let cur_dish = s.cabins.iter().find(|c| !c.dish.is_none()).map(|c| c.dish).unwrap_or_default();
+                    (select(&sk("dish"), cur_dish.code(), "Khoang giá bát 2 tầng nâng hạ (tủ bếp trên)", "", crate::cabin::DishRack::ALL.iter().map(|u| (u.code(), u.label()))))
                 }
             }
             @let custom = !s.cabins.is_empty();
@@ -726,7 +766,15 @@ fn cabin_text(c: &crate::cabin::Cabin) -> String {
         let size = if z.h > 0 { format!(" cao {}", mm(z.h)) } else { String::new() };
         format!("{}{}{size}", if z.n > 1 { format!("{} ", z.n) } else { String::new() }, z.kind.label())
     }).collect::<Vec<_>>().join(", ");
-    let body = if c.void { "khoang trống chờ thiết bị".into() } else { zones(&c.zones) };
+    let body = if c.void {
+        "khoang trống chờ thiết bị".into()
+    } else if !c.hood.is_none() {
+        format!("khoang máy hút mùi ({})", c.hood.label())
+    } else if !c.dish.is_none() {
+        format!("khoang giá bát 2 tầng ({})", c.dish.short())
+    } else {
+        zones(&c.zones)
+    };
     let up = if c.up.is_empty() { String::new() } else { format!("; tầng kịch trần: {}", zones(&c.up)) };
     format!("{}{body}{up}", if c.w > 0 { format!("{} mm: ", mm(c.w)) } else { String::new() })
 }

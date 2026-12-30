@@ -41,7 +41,11 @@ export function elevations(x) {
   }
   /** Xếp hình từ trái sang, hết chỗ thì xuống hàng; trả chiều cao cần dùng, hoặc vô cực nếu có hình rộng quá khổ. */
   function stack(q, k, W, fs = 11, GAP = 28) { let row = 0, tall = 0, sum = 0; for (const n of q.kinds) { const [w, t] = figSize(q.d, n, k, fs); if (w > W) return Infinity; if (row && row + GAP + w > W) { sum += tall + CAP; row = 0; tall = 0; } row += (row ? GAP : 0) + w; tall = Math.max(tall, t); } return sum + tall + CAP; }
-  const figures = (q, k, fs, live) => q.kinds.map(n => h('figure', {}, h('figcaption', {}, CAPTION[n] + (n === 'cat' && q.many ? `, khoang ${q.bay + 1}` : '')), drawFig(n, q.o, S.shape(q.o), q.d, k, ink(), { fs, name: `${CAPTION[n]} ${x.name(q.o)}`, cutMarks: q.kinds.includes('cat'), box: live && (n === 'truoc' || n === 'trong') ? x.bayBox(q.o) : null }).svg));
+  const figures = (q, k, fs, live) => {
+    const sel = S.bay?.id === q.o.id ? S.bay : { i: q.bay, t: 0, z: 0 };
+    const canEdit = live && q.d.bays.length > 0 && x.bayAct;
+    return q.kinds.map(n => h('figure', {}, h('figcaption', {}, CAPTION[n] + (n === 'cat' && q.many ? `, khoang ${q.bay + 1}` : '')), drawFig(n, q.o, S.shape(q.o), q.d, k, ink(), { fs, name: `${CAPTION[n]} ${x.name(q.o)}`, cutMarks: q.kinds.includes('cat'), box: live && (n === 'truoc' || n === 'trong') ? x.bayBox(q.o) : null, edit: canEdit && (n === 'truoc' || n === 'trong') ? { sel } : null }).svg));
+  };
   function facts(o) {
     const s = spec(o), b = boxy(o), one = (t, v) => v && h('div', {}, h('dt', {}, t), h('dd', {}, v)), mat = c => x.board(c), by = o && x.byParts(o);
     return h('dl.md-so', {}, one('Kích thước', `${fmt(o.w)} × ${fmt(depth(o))} × ${fmt(o.h)} mm`), one('Đáy cách sàn', o.z > 0 && `${fmt(o.z)} mm`), by && [one('Ván thùng', mat(s.carcass)), one('Ván cánh', mat(s.front)), b && one('Ván hậu', mat(s.back))], x.byParts(o) && s.front && one('Màu cánh', x.finish(o.color)), b && one('Màu thùng', x.finish(o.color2 || 'trang')), b && [one('Bản lề', !s.sliding && x.hardware(s.hinge)), one('Ray ngăn kéo', x.hardware(s.slide)), one('Tay nắm', x.hardware(s.handle)), one('Phào chân', s.plinth > 0 && `${fmt(s.plinth)} mm`)], !isProduct(o) && !x.points.has(o.kind) && one('Màu', x.finish(o.color)), one('Mặt đá', o.stone && 'dày 40 mm'));
@@ -85,24 +89,74 @@ export function elevations(x) {
     if (!o) { none('Chưa có món nội thất nào trong bản vẽ.'); return; }
     if (!S.shape(o).prims) { none('Đang dựng hình…'); return; }
     const q = detail(o), W = Math.max(280, body.clientWidth - 28), H = body.clientWidth < 700 ? 1e9 : Math.max(320, body.clientHeight - 116); let lo = 0.01, hi = 0.6; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (stack(q, m, W) <= H) lo = m; else hi = m; }
-    body.replaceChildren(h('div.md-ten', {}, h('h3', {}, x.name(o)), h('small', {}, roomFor(S.d, o)?.name || '')), h('div.md-bo', {}, figures(q, lo * zoom, 11, true)), h('div.md-duoi', {}, facts(o)), h('small.md-chu', {}, q.d.rooms.length ? 'Số ghi trong lòng tủ là rộng × cao lọt lòng. ' : '', q.many ? 'Bấm một khoang để dời vết cắt A–A tới khoang đó, chuột phải để đổi cấu tạo. ' : '', 'Nét đứt trên cánh chụm về phía tay nắm. Số đo mm.'));
+    body.replaceChildren(h('div.md-ten', {}, h('h3', {}, x.name(o)), h('small', {}, roomFor(S.d, o)?.name || '')), h('div.md-bo', {}, figures(q, lo * zoom, 11, true)), h('div.md-duoi', {}, facts(o)), h('small.md-chu', {}, q.d.bays.length > 1 ? 'Kéo vạch ngăn giữa khoang để chỉnh rộng · kéo tay nắm ↔ để dời cả khoang (các khoang kề & đợt tự co giãn) · bấm số đo phía trên để nhập nhanh. ' : '', q.d.rooms.length ? 'Số ghi trong lòng tủ là rộng × cao lọt lòng. ' : '', 'Nét đứt trên cánh chụm về phía tay nắm. Số đo mm.'));
   }
 
-  // ---- Bấm chọn
+  // ---- Bấm chọn & kéo chỉnh trực tiếp trên Mặt đứng chi tiết
   function hit(e) {
     const t = e.target.closest?.('.cham, .bv'), see = t?.closest('.bv')?._see; if (!t) return null;
     if (mode === 'tu') { const o = S.d.objects.find(q => q.id === obj), z = t.dataset?.z; return o && { sel: { type: 'object', id: o.id }, bay: z && x.lay(o) ? z.split('.').map(Number) : null }; }
     if (!see) return null; const r = see.S.svg.getBoundingClientRect(), k = see.S.w / r.width, s = ((e.clientX - r.left) * k - see.S.pad[0]) / see.S.k + see.S.box[0], v = see.S.box[3] - ((e.clientY - r.top) * k - see.S.pad[1]) / see.S.k, F = see.s.f, at = [F.O[0] + F.R[0] * s + F.N[0], F.O[1] + F.R[1] * s + F.N[1]], d = t.dataset || {};
     const sel = d.o ? { type: 'object', id: +d.o } : d.c ? { type: 'opening', id: +d.c } : s > 0 && s < see.s.len && v > 0 && v < see.s.h ? (see.f.r.a ? { type: 'free', id: see.f.r.id } : { type: 'wall', id: see.f.r.id, wall: see.f.i }) : null; return { sel, at, up: v };
   }
+  let dragged = false;
   body.addEventListener('click', e => {
-    if (held) { held = 0; return; } const q = hit(e); if (!q) return; if (q.bay) { S.sel = q.sel; x.setBay(q.sel.id, ...q.bay); if (e.detail === 2) x.openPanel(); return; }
+    if (dragged) { dragged = false; return; }
+    if (held) { held = 0; return; }
+    const dimHit = e.target.closest?.('[data-dim-bay]');
+    if (dimHit && mode === 'tu') {
+      const fig = dimHit.closest('.bv')?._fig;
+      if (fig && x.editBayWidth) { e.stopPropagation(); x.editBayWidth(fig.o, +dimHit.dataset.dimBay, e.clientX, e.clientY); }
+      return;
+    }
+    const q = hit(e); if (!q) return; if (q.bay) { S.sel = q.sel; x.setBay(q.sel.id, ...q.bay); if (e.detail === 2) x.openPanel(); return; }
     if (mode === 'tu') return; if (e.detail === 2 && q.sel?.type === 'object') { showObject(S.d.objects.find(o => o.id === q.sel.id)); return; } S.pick(q.sel); if (e.detail === 2 && q.sel) x.openPanel();
   });
   const ask = e => { const q = hit(e); if (!q) return; if (q.bay) { S.sel = q.sel; x.setBay(q.sel.id, ...q.bay); x.showMenu(e.clientX, e.clientY, null, 'khoang'); } else S.menu(e, q.sel, q.at, q.up); };
   body.addEventListener('contextmenu', e => { e.preventDefault(); if (!held) ask(e); });
   let timer; const off = () => clearTimeout(timer); // giữ ngón tay = chuột phải
-  body.addEventListener('pointerdown', e => { off(); held = 0; if (e.pointerType !== 'touch') return; const p = [e.clientX, e.clientY]; timer = setTimeout(() => { held = 1; ask(e); }, 520); body.onpointermove = q => { if (Math.hypot(q.clientX - p[0], q.clientY - p[1]) > 9) off(); }; });
+  body.addEventListener('pointerdown', e => {
+    off(); held = 0;
+    const grip = e.button === 0 && mode === 'tu' && e.target.closest?.('.bv-keo[data-drag]');
+    if (grip && x.bayAct) {
+      const fig = grip.closest('.bv')?._fig;
+      if (fig) {
+        e.preventDefault(); e.stopPropagation();
+        const { o, S: sh, d } = fig, act = x.bayAct(o), rect = sh.svg.getBoundingClientRect(), r = rect.width / sh.w, scale = sh.k * r;
+        const kind = grip.dataset.drag, i = +grip.dataset.i, from = [e.clientX, e.clientY], st = {};
+        const armDrag = () => { dragged = true; const done = () => setTimeout(() => { dragged = false; }, 0); addEventListener('pointerup', done, { once: true }); addEventListener('pointercancel', done, { once: true }); };
+        if (S.sel?.id !== o.id) S.sel = { type: 'object', id: o.id };
+        if (kind === 'div') {
+          const b0 = d.bays[i], b1 = d.bays[i + 1];
+          if (b0 && b1) {
+            armDrag();
+            act.drag(e, q => act.width(i, b0.w, b0.w + b1.w, (q.clientX - from[0]) / scale, q));
+          }
+        } else if (kind === 'bay') {
+          S.bay = { id: o.id, i, t: S.bay?.id === o.id ? S.bay.t : 0, z: S.bay?.id === o.id ? S.bay.z : 0 };
+          armDrag();
+          act.drag(e, q => act.moveBay(i, (q.clientX - from[0]) / scale, q, st));
+        } else if (kind === 'zone') {
+          const ti = +grip.dataset.t, zi = +grip.dataset.z, slots = d.bays[i]?.tiers?.[ti] || [];
+          if (slots[zi] && slots[zi + 1]) {
+            armDrag();
+            act.drag(e, q => act.height(i, ti, zi, slots[zi].h, slots[zi].h + slots[zi + 1].h, (q.clientY - from[1]) / scale, q));
+          }
+        } else if (kind === 'shelf') {
+          const ti = +grip.dataset.t, zi = +grip.dataset.z, si = +grip.dataset.s, slot = d.bays[i]?.tiers?.[ti]?.[zi];
+          if (slot) {
+            const ys = x.shelfYsOf(slot.zone, slot.h), startY = ys[si];
+            if (startY !== undefined) {
+              armDrag();
+              act.drag(e, q => act.shelf(i, ti, zi, si, startY, (from[1] - q.clientY) / scale, slot.h, q, st));
+            }
+          }
+        }
+        return;
+      }
+    }
+    if (e.pointerType !== 'touch') return; const p = [e.clientX, e.clientY]; timer = setTimeout(() => { held = 1; ask(e); }, 520); body.onpointermove = q => { if (Math.hypot(q.clientX - p[0], q.clientY - p[1]) > 9) off(); };
+  });
   for (const t of ['pointerup', 'pointercancel']) body.addEventListener(t, off);
   body.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); const z = Math.min(8, Math.max(1, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); if (z !== zoom) { zoom = z; render(); } }, { passive: false });
 
@@ -114,6 +168,7 @@ export function elevations(x) {
     const s = S.sel, o = S.picked(); if (o && !x.points.has(o.kind) && isProduct(o)) { if (mode === 'tu') obj = o.id; else { const w = wallOf(o); if (w) { room = w.room; face = w.key; } } }
     else if (s?.type === 'wall' || s?.type === 'free') showWall((s.type === 'free' ? S.d.walls : S.d.rooms).find(r => r.id === s.id), s.wall || 0); else if (s?.type === 'room') { if (room !== s.id) { room = s.id; face = null; } mode = 'tuong'; }
     else if (s?.type === 'opening') { const [r, q] = S.opening(s.id); if (q) showWall(r, r.a ? 0 : q.wall); }
+    else if (x.focusRoomId?.()) { const fr = x.focusRoomId(); if (room !== fr) { room = fr; face = null; } mode = 'tuong'; }
   }
 
   // ---- In

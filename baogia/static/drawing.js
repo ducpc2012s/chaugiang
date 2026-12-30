@@ -2,6 +2,7 @@
 // nên số đo trên bản vẽ không thể lệch với bảng cắt. Ở đây chỉ tính toán và dựng SVG, không giữ trạng thái.
 import { flatten, rectPath } from './panel.js';
 import { rad, walls, holes, corners, depth, top, fmt, isProduct, inPoly, edgeDist, poly, roomAt, roomFor, freePoly, toPlan, sink } from './geom.js';
+import { shelfYsOf } from './cabin.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const el = (tag, at = {}, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); n.append(...kids.flat().filter(Boolean)); return n; };
@@ -200,7 +201,7 @@ const PAD = [58, 34, 50, 32], padOf = fs => PAD.map(v => v * fs / 11);
 /** Kích thước giấy của một hình chi tiết ở tỉ lệ `k`, để xếp hình trước khi vẽ. */
 export const figSize = (d, kind, k, fs = 11) => { const PAD = padOf(fs), w = kind === 'cat' || kind === 'trai' || kind === 'canh' ? d.D : d.W, h = kind === 'bang' || kind === 'tren' ? d.D : d.H; return [(w + 40 + 2 * (d.ext || 0)) * k + PAD[0] + PAD[2], (h + 40 + 2 * (d.ext || 0)) * k + PAD[1] + PAD[3]]; };
 /** Vẽ một hình chi tiết: `truoc` mặt đứng, `trong` bỏ cánh, `cat` mặt cắt đứng, `bang` mặt cắt bằng, `trai`, `canh`, `tren` nhìn từ ngoài. */
-export function drawFig(kind, o, shape, d, k, ink, { fs = 11, box = null, name = '', cutMarks = true } = {}) {
+export function drawFig(kind, o, shape, d, k, ink, { fs = 11, box = null, name = '', cutMarks = true, edit = null } = {}) {
   const flatTop = kind === 'bang' || kind === 'tren', side = kind === 'cat' || kind === 'trai' || kind === 'canh', W = side ? d.D : d.W, H = d.H, E = 20 + (d.ext || 0);
   const S = new Sheet(k, flatTop ? [-E, -d.D - E, W + E, E] : [-E, -E, W + E, H + E], padOf(fs), name, fs), u = fs / 11, cut = kind === 'cat' ? -d.cutX : kind === 'bang' ? d.cutY : undefined;
   const map = VIEWS[{ truoc: 'truoc', trong: 'truoc', cat: 'trai', trai: 'trai', canh: 'canh', bang: 'tren', tren: 'tren' }[kind]](o);
@@ -219,7 +220,65 @@ export function drawFig(kind, o, shape, d, k, ink, { fs = 11, box = null, name =
     const x = S.X(d.cutX), y = S.Y(d.cutY); S.add('path', { d: `M${x} ${Y1 + 2}v9M${x} ${Y0 - 2}v-9M${X0 + 2} ${y}h9M${X1 - 2} ${y}h-9`, class: 'vet' }); S.text(x + 7, Y0 - 1, 'A', 'vet-chu'); S.text(X0 - 10, y + 4, 'B', 'vet-chu');
   }
   if (box) S.rect(box.x, box.y, box.x + box.w, box.y + box.h, { class: 'cham on tinh' });
-  if (kind === 'truoc' || kind === 'trong') d.bays.forEach((b, i) => b.tiers.forEach((l, t) => l.forEach((z, j) => { if (b.cabin.void && !t && j) return; const q = b.cabin.void && !t ? [0, b.tiers[0].reduce((m, e) => Math.max(m, e.y + e.h), 0)] : [z.y, z.y + z.h]; S.rect(b.x, d.plinth + q[0], b.x + b.w, d.plinth + q[1], { class: 'cham', 'data-z': `${i}.${t}.${j}` }); })));
+  if (kind === 'truoc' || kind === 'trong') {
+    d.bays.forEach((b, i) => b.tiers.forEach((l, t) => l.forEach((z, j) => {
+      if (b.cabin.void && !t && j) return;
+      const q = b.cabin.void && !t ? [0, b.tiers[0].reduce((m, e) => Math.max(m, e.y + e.h), 0)] : [z.y, z.y + z.h];
+      S.rect(b.x, d.plinth + q[0], b.x + b.w, d.plinth + q[1], { class: 'cham', 'data-z': `${i}.${t}.${j}` });
+    })));
+  }
+  // Tay nắm kéo chỉnh trực tiếp trên Mặt đứng chi tiết (chỉ hiện khi thao tác, không hiện khi in).
+  if (edit && (kind === 'truoc' || kind === 'trong') && d.bays.length > 0) {
+    const totalH = d.bays[0]?.tiers?.reduce((sum, ts) => sum + ts.reduce((a, q) => a + q.h, 0), 0) || Math.max(100, d.h - d.plinth);
+    const yTop = S.Y(d.plinth + totalH), yBot = S.Y(d.plinth), midY = (yTop + yBot) / 2;
+    const tipOf = t => { const n = el('title'); n.textContent = t; return n; };
+    if (kind === 'truoc') {
+      d.bays.forEach((b, i) => {
+        const bw = b.w * k;
+        if (bw > 18) S.add('rect', { x: S.X(b.x), y: Y1 - 24, width: bw, height: 18, class: 'bv-dim-hit', 'data-dim-bay': String(i) }, tipOf(`Bấm để nhập bề rộng khoang ${i + 1} (${fmt(b.w)} mm)`));
+      });
+    }
+    // Kéo vách ngăn (hồi tủ) giữa hai khoang để đổi bề rộng trực tiếp.
+    for (let i = 0; i + 1 < d.bays.length; i++) {
+      const gx = S.X(d.bays[i + 1].x);
+      S.add('line', { x1: gx, y1: yTop, x2: gx, y2: yBot, class: 'bv-guide' });
+      S.add('rect', { x: gx - 2.5, y: midY - 14, width: 5, height: 28, rx: 2.5, class: 'bv-pill' });
+      S.add('rect', { x: gx - 7, y: yTop, width: 14, height: Math.max(12, yBot - yTop), class: 'bv-keo doc', 'data-drag': 'div', 'data-i': String(i) },
+        tipOf(`Kéo ngang để chỉnh bề rộng khoang ${i + 1} (${fmt(d.bays[i].w)} mm) & khoang ${i + 2} (${fmt(d.bays[i + 1].w)} mm)`));
+    }
+    // Khoang đang chọn (hoặc khoang 1): kéo cả khoang sang trái/phải, kéo ngăn ô và kéo đợt tủ.
+    const bi = Math.min(edit.sel?.i ?? 0, d.bays.length - 1), b = d.bays[bi];
+    if (b) {
+      if (d.bays.length >= 2) {
+        const bwPx = b.w * k, pw = Math.min(Math.max(26, bwPx - 16), 54), mx = S.X(b.x + b.w / 2), my = yTop - 7;
+        S.add('rect', { x: mx - pw / 2, y: my, width: pw, height: 14, rx: 7, class: 'bv-bay-pill' });
+        S.add('path', { d: `M${mx - 7} ${my + 7}h14M${mx - 4.5} ${my + 4.3}l-2.7 2.7 2.7 2.7M${mx + 4.5} ${my + 4.3}l2.7 2.7-2.7 2.7`, class: 'bv-bay-ic' });
+        S.add('rect', { x: Math.max(S.X(b.x) + 7, mx - pw / 2 - 4), y: my - 3, width: Math.min(Math.max(16, bwPx - 14), pw + 8), height: 20, class: 'bv-keo bay', 'data-drag': 'bay', 'data-i': String(bi) },
+          tipOf(`Kéo ngang để di chuyển khoang ${bi + 1} (${fmt(b.w)} mm); hồi tủ, đợt và các khoang bên cạnh tự co giãn theo`));
+      }
+      const ti = Math.min(edit.sel?.t ?? 0, Math.max(0, b.tiers.length - 1));
+      const slots = b.cabin.void && !ti ? [] : b.tiers[ti] || [];
+      slots.slice(0, -1).forEach((q, zi) => {
+        const gy = S.Y(d.plinth + q.y), bx = S.X(b.x), bw = b.w * k;
+        S.add('rect', { x: bx + bw / 2 - 14, y: gy - 2.5, width: 28, height: 5, rx: 2.5, class: 'bv-pill' });
+        S.add('rect', { x: bx + 6, y: gy - 6, width: Math.max(10, bw - 12), height: 12, class: 'bv-keo ngang', 'data-drag': 'zone', 'data-i': String(bi), 'data-t': String(ti), 'data-z': String(zi) },
+          tipOf('Kéo dọc để chỉnh chiều cao hai ô'));
+      });
+      const zi = Math.min(edit.sel?.z ?? 0, Math.max(0, slots.length - 1)), curSlot = slots[zi];
+      const hood = !ti && b.cabin.hood && b.cabin.hood !== 'khong';
+      const dish = !ti && b.cabin.dish && b.cabin.dish !== 'khong';
+      if (curSlot && !hood && !dish) {
+        const ys = shelfYsOf(curSlot.zone, curSlot.h), bx = S.X(b.x), bw = b.w * k;
+        ys.forEach((dy, si) => {
+          const sy = S.Y(d.plinth + curSlot.y + dy);
+          S.add('rect', { x: bx + bw / 2 - 12, y: sy - 2, width: 24, height: 4, rx: 2, class: 'bv-pill shelf' });
+          S.add('rect', { x: bx + 6, y: sy - 6, width: Math.max(10, bw - 12), height: 12, class: 'bv-keo ngang shelf', 'data-drag': 'shelf', 'data-i': String(bi), 'data-t': String(ti), 'data-z': String(zi), 'data-s': String(si) },
+            tipOf(`Kéo dọc để dời đợt ${si + 1} (cách đáy ô ${fmt(dy)} mm)`));
+        });
+      }
+    }
+    S.svg._fig = { o, S, d };
+  }
   return S;
 }
 

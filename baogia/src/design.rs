@@ -1082,6 +1082,7 @@ pub fn item_of(o: &Object, lib: &Library) -> Option<Item> {
             let front = label(&i.colors[0]).filter(|_| !i.spec.front.is_empty() && !glass);
             let colors: Vec<String> = match i.spec.shape {
                 Shape::Box | Shape::Corner => [front.map(|c| format!("cánh {c}")), label(&i.colors[1]).map(|c| format!("thùng {c}"))].into_iter().flatten().collect(),
+                Shape::Wall if i.spec.wall_style.two_tone() => [front.map(|c| format!("mặt chính {c}")), label(&i.colors[1]).map(|c| format!("mảng nhấn {c}"))].into_iter().flatten().collect(),
                 _ => front.into_iter().collect(),
             };
             if !colors.is_empty() {
@@ -1239,7 +1240,8 @@ fn merge_spec(cur: &mut Spec, base: &Spec, new: &Spec) {
         modules, drawer_modules, drawers_per_module, open_modules, inner_drawers,
         shelves, doors_per_module, top_rails, band_all, plinth, upper_h, end_panels,
         hinge, slide, handle, leg, sliding, slider, track, arm,
-        cabins, ends, parts, extras, style, pull, leaves, cuts, plan, recess, wall_mount
+        cabins, ends, parts, extras, style, pull, leaves, cuts, plan, recess, wall_mount,
+        led, wall_style, altar_style, panel_edits, extra_panels
     );
 }
 

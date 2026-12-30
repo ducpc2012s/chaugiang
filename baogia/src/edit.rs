@@ -1,7 +1,7 @@
 //! Các thao tác sửa báo giá / bảng giá. Giao diện chỉ gửi "ô nào, giá trị gì";
 //! mọi kiểm tra và tính toán đều nằm ở đây và trong `calc`.
 
-use crate::{cabin::{Cabin, Zone}, calc, form::Cut, model::*, money::*, style::*};
+use crate::{cabin::{Cabin, Zone, ZoneKind}, calc, form::Cut, model::*, money::*, style::*};
 use rust_decimal::Decimal;
 
 type Res<T = ()> = Result<T, String>;
@@ -331,6 +331,14 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
                 z.leaves.iter_mut().for_each(|l| l.pull = None);
             }
         }
+        "pull_pos" => {
+            s.pull_pos = PullPos::from_code(v)?;
+            s.leaves.iter_mut().for_each(|l| l.pull_pos = None);
+            for z in s.cabins.iter_mut().flat_map(|c| c.zones.iter_mut().chain(&mut c.up)) {
+                z.pull_pos = None;
+                z.leaves.iter_mut().for_each(|l| l.pull_pos = None);
+            }
+        }
         "plan" => {
             s.plan = CornerPlan::from_code(v)?;
             if s.shape == Shape::Corner {
@@ -346,6 +354,68 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
         }
         "recess" => s.recess = parse_int(v, 0, 300)?,
         "led" => s.led = flag(v),
+        "wall_style" => s.wall_style = WallStyle::from_code(v)?,
+        "altar_style" => s.altar_style = AltarStyle::from_code(v)?,
+        "hood" => {
+            let hs = crate::cabin::HoodStyle::from_code(v)?;
+            if hs.is_none() {
+                for c in &mut s.cabins {
+                    c.hood = hs;
+                }
+            } else {
+                if s.cabins.is_empty() {
+                    let z = if matches!(hs, crate::cabin::HoodStyle::TWall | crate::cabin::HoodStyle::SlantedGlass) {
+                        Zone { kind: ZoneKind::Lift, n: 1, ..Zone::default() }
+                    } else {
+                        Zone { kind: ZoneKind::Door, n: 2, ..Zone::default() }
+                    };
+                    s.cabins.push(Cabin { hood: hs, zones: vec![z], ..Cabin::default() });
+                } else {
+                    let idx = s.cabins.iter().position(|c| !c.hood.is_none()).unwrap_or(s.cabins.len() / 2);
+                    s.cabins[idx].hood = hs;
+                    s.cabins[idx].dish = crate::cabin::DishRack::None;
+                    if matches!(hs, crate::cabin::HoodStyle::TWall | crate::cabin::HoodStyle::SlantedGlass) {
+                        if let Some(z) = s.cabins[idx].zones.first_mut() {
+                            z.kind = ZoneKind::Lift;
+                            z.n = 1;
+                        } else {
+                            s.cabins[idx].zones.push(Zone { kind: ZoneKind::Lift, n: 1, ..Zone::default() });
+                        }
+                    }
+                }
+                if hs == crate::cabin::HoodStyle::SpiceLed {
+                    s.led = true;
+                }
+            }
+        }
+        "dish" => {
+            let dr = crate::cabin::DishRack::from_code(v)?;
+            if dr.is_none() {
+                for c in &mut s.cabins {
+                    c.dish = dr;
+                }
+            } else {
+                let z_kind = if dr == crate::cabin::DishRack::PullDownSwing { ZoneKind::Door } else { ZoneKind::Lift };
+                let z_n = if dr == crate::cabin::DishRack::PullDownSwing { 2 } else { 1 };
+                if s.cabins.is_empty() {
+                    s.cabins.push(Cabin { dish: dr, zones: vec![Zone { kind: z_kind, n: z_n, ..Zone::default() }], ..Cabin::default() });
+                } else {
+                    let idx = s.cabins.iter().position(|c| !c.dish.is_none())
+                        .or_else(|| s.cabins.iter().position(|c| c.hood.is_none()))
+                        .unwrap_or(0);
+                    s.cabins[idx].dish = dr;
+                    s.cabins[idx].hood = crate::cabin::HoodStyle::None;
+                    s.cabins[idx].void = false;
+                    s.cabins[idx].repeat = false;
+                    if let Some(z) = s.cabins[idx].zones.first_mut() {
+                        z.kind = z_kind;
+                        z.n = z_n;
+                    } else {
+                        s.cabins[idx].zones.push(Zone { kind: z_kind, n: z_n, ..Zone::default() });
+                    }
+                }
+            }
+        }
         "end_l" => s.ends[0].finish = crate::cabin::EndFinish::from_code(v)?,
         "end_r" => s.ends[1].finish = crate::cabin::EndFinish::from_code(v)?,
         "end_l_wide" => s.ends[0].wide_edge = Some(flag(v)),
@@ -488,6 +558,114 @@ pub fn describe_with_colors(s: &Spec, colors: &[String; 2], book: &PriceBook) ->
             }
             if let Some(n) = b(&s.back) {
                 push_unique(format!("Hậu: {n}"));
+            }
+            for c in s.cabins.iter().filter(|c| !c.hood.is_none()) {
+                push_unique(format!("Khoang máy hút mùi {} (kèm hộp che ống khói, chưa gồm thiết bị máy)", c.hood.label()));
+                if c.hood == crate::cabin::HoodStyle::MantelCanopy && let Some(n) = h("phao-chi") {
+                    push_unique(n);
+                }
+                if c.hood == crate::cabin::HoodStyle::SpiceLed && let Some(n) = h(&book.bindings.led) {
+                    push_unique(n);
+                }
+            }
+            for c in s.cabins.iter().filter(|c| !c.dish.is_none()) {
+                let mut inc = Vec::new();
+                if let Some(id) = c.dish.rack_hw() && let Some(n) = h(id) {
+                    inc.push(n);
+                }
+                if let Some(id) = c.dish.lift_hw(&book.bindings.lift) && let Some(n) = h(id) {
+                    inc.push(n);
+                }
+                if inc.is_empty() {
+                    push_unique(format!("Khoang {}", c.dish.label().to_lowercase()));
+                } else {
+                    push_unique(format!("Khoang giá bát đĩa 2 tầng (kèm {})", inc.join(" + ")));
+                }
+            }
+        }
+        Shape::Wall => {
+            push_unique(s.wall_style.label().to_string());
+            if let Some(n) = b(&s.front) {
+                push_unique(format!("Mặt chính: {n}{}", color_note(&s.front, &colors[0])));
+            }
+            if s.wall_style.two_tone() && !colors[1].is_empty() && let Some(col) = book.color_label(&colors[1]) {
+                push_unique(format!("Mảng nhấn: {}", if col.contains('·') { col } else { col.to_lowercase() }));
+            }
+            match s.wall_style {
+                WallStyle::TvMarble => {
+                    if let Some(n) = b("pvc-da") { push_unique(n); }
+                    if let Some(n) = b("lam-song") { push_unique(n); }
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::FullSlats => {
+                    if let Some(n) = b("lam-song") { push_unique(n); }
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::ShadowGap => {
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::Headboard => {
+                    if let Some(n) = b("boc-ni") { push_unique(n); }
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::Wainscot => {
+                    if let Some(n) = h("phao-chi") { push_unique(n); }
+                }
+                WallStyle::FlutedArch => {
+                    if let Some(n) = b("lam-song") { push_unique(n); }
+                }
+                WallStyle::MirrorGlass => {
+                    if let Some(n) = b("kinh-soc") { push_unique(n); }
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::LayeredNiche => {
+                    if let Some(n) = b(&s.carcass) { push_unique(format!("Hốc kệ: {n}")); }
+                    if let Some(n) = h("nep-inox") { push_unique(n); }
+                }
+                WallStyle::DividerCnc => {
+                    if let Some(n) = b("mdf-cnc") { push_unique(n); }
+                    if s.plinth >= 180 && let Some(n) = h(&s.slide) { push_unique(n); }
+                }
+                WallStyle::ConcreteWood => {
+                    if let Some(n) = b("pvc-da") { push_unique(n); }
+                    if let Some(n) = b("lam-song") { push_unique(n); }
+                }
+                WallStyle::HiddenDoor => {
+                    if let Some(n) = h("bl-am") { push_unique(n); }
+                    if let Some(n) = h("khoa-cua") { push_unique(n); }
+                }
+                WallStyle::AltarWall => {
+                    if let Some(n) = b("mdf-cnc") { push_unique(n); }
+                    if let Some(n) = h("truc-chi") { push_unique(n); }
+                }
+            }
+            if let Some(n) = h("khung-xuong") {
+                push_unique(n);
+            }
+            if s.led && let Some(n) = h(&book.bindings.led) {
+                push_unique(n);
+            }
+        }
+        Shape::Altar => {
+            push_unique(s.altar_style.label().to_string());
+            if let Some(n) = b(&s.front) {
+                push_unique(format!("Gỗ chính: {n}{}", color_note(&s.front, &colors[0])));
+            }
+            if matches!(s.altar_style, AltarStyle::Hanging | AltarStyle::Standing) && let Some(n) = b("mdf-cnc") {
+                push_unique(n);
+            }
+            if matches!(s.altar_style, AltarStyle::Hanging | AltarStyle::Cabinet) && let Some(n) = h(&s.slide) {
+                push_unique(n);
+            }
+            if s.altar_style == AltarStyle::Cabinet {
+                if let Some(n) = h(&s.hinge) { push_unique(n); }
+                if let Some(n) = h(&s.handle) { push_unique(n); }
+            }
+            if s.altar_style == AltarStyle::Hanging && let Some(n) = h(&book.bindings.wall_bracket) {
+                push_unique(n);
+            }
+            if s.led && let Some(n) = h("chan-khoi") {
+                push_unique(n);
             }
         }
         Shape::Flat | Shape::Bed | Shape::Desk => {
@@ -1150,7 +1328,9 @@ impl Spec {
         let b = &book.bindings;
         if (id == b.lift && self.has_lift())
             || (id == b.wall_bracket && self.wall_mount && self.is_cabinet())
-            || (id == b.led && self.zones().any(|z| z.led))
+            || (id == b.led && (self.led || self.zones().any(|z| z.led) || self.cabins.iter().any(|c| c.hood == crate::cabin::HoodStyle::SpiceLed)))
+            || (id == "phao-chi" && self.cabins.iter().any(|c| c.hood == crate::cabin::HoodStyle::MantelCanopy))
+            || self.cabins.iter().any(|c| c.dish.rack_hw() == Some(id) || c.dish.lift_hw(&b.lift) == Some(id))
             || (id == b.rod && self.zones().any(|z| z.rod))
             || (id == b.stem_rack && self.zones().any(|z| z.rack == Rack::Stems))
         {

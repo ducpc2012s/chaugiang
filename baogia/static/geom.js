@@ -136,13 +136,98 @@ export const tray = r => (r.ceil?.drop > 0 ? inset(r, r.ceil.border) : null);
 export const ceilingOver = (r, o) => { const t = tray(r); return t && corners(o).some(p => !inPoly(t, ...p) && edgeDist(t, p) > 1) ? r.h - r.ceil.drop : r.h; };
 
 // ------------------------------------------------------------- Bắt điểm khi vẽ
-/** Điểm đáng bám gần `p`: góc, giao điểm, trung điểm, chân vuông góc, rồi tới cạnh tường. */
+/** Các khoảng trống [lo, hi] dọc đoạn thẳng A→B sau khi trừ các bức tường khác cắt ngang hoặc chạm vào mặt tường. */
+export function wallSpans(d, A, B, n = null, { skip = [], self = null, selfWall = -1, probe = 2, bothSides = false } = {}) {
+  const L = hyp(sub(B, A));
+  if (L < 20) return [];
+  const u = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], m = n || [-u[1], u[0]];
+  const polys = [];
+  for (const fw of d.walls) {
+    if (fw === self || skip.includes(fw)) continue;
+    // Bỏ qua tường tự do nối thẳng hàng cùng tim ở ngay đầu mút của chính bức tường đang xét.
+    if (self?.a && !fw.arc && Math.abs(dot(dirOf(fw), u)) > 0.995 && [fw.a, fw.b].some(q => same(q, self.a) || same(q, self.b))) continue;
+    polys.push(freePoly(d, fw));
+  }
+  for (const rm of d.rooms) {
+    if (skip.includes(rm)) continue;
+    const ring = poly(rm), out = outer(rm), ss = segs(rm), kLen = ring.length;
+    for (let k = 0; k < kLen; k++) {
+      if (rm === self && ss[k].i === selfWall) continue;
+      const j = (k + 1) % kLen;
+      polys.push([ring[k], ring[j], out[j], out[k]]);
+    }
+  }
+  const cuts = [];
+  const clipPoly = (orig, q) => {
+    const loc = q.map(v => { const dx = v[0] - orig[0], dy = v[1] - orig[1]; return [dx * u[0] + dy * u[1], dx * m[0] + dy * m[1]]; });
+    const xs = [];
+    for (let i = 0, j = loc.length - 1; i < loc.length; j = i++) {
+      const a = loc[j], b = loc[i];
+      if ((a[1] > 0) !== (b[1] > 0)) xs.push(a[0] + (b[0] - a[0]) * (-a[1]) / (b[1] - a[1]));
+    }
+    xs.sort((x, y) => x - y);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const lo = Math.max(0, xs[i]), hi = Math.min(L, xs[i + 1]);
+      if (hi - lo > 0.5) cuts.push([lo, hi]);
+    }
+  };
+  const origins = bothSides ? [A, go(A, m, probe), go(A, m, -probe)] : [go(A, m, probe)];
+  for (const orig of origins) for (const q of polys) clipPoly(orig, q);
+  if (!cuts.length) return [[0, L]];
+  cuts.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const c of cuts) {
+    if (!merged.length || c[0] > merged.at(-1)[1] + 1) merged.push([...c]);
+    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], c[1]);
+  }
+  const spans = [];
+  let cur = 0;
+  for (const [lo, hi] of merged) {
+    if (lo - cur >= 20) spans.push([cur, lo]);
+    cur = Math.max(cur, hi);
+  }
+  if (L - cur >= 20) spans.push([cur, L]);
+  return spans;
+}
+/** Các khoảng tường thông thoáng trên vật chủ `r` (phòng hoặc tường tự do) tại mặt tường `w`. */
+export function hostSpans(d, r, w, skip = []) {
+  if (!w || w.arc) return [[0, w?.len || 0]];
+  if (!r.a) return wallSpans(d, w.a, w.b, w.n, { skip, self: r, selfWall: w.i });
+  // Tường tự do: một cửa xuyên qua cả 2 mặt nên gom đoạn bị cắt ở cả mặt trước, tim và mặt sau.
+  const backA = go(w.a, w.n, -w.thick), backB = go(w.b, w.n, -w.thick), midA = go(w.a, w.n, -w.thick / 2), midB = go(w.b, w.n, -w.thick / 2);
+  const s1 = wallSpans(d, w.a, w.b, w.n, { skip, self: r }), s2 = wallSpans(d, backA, backB, [-w.n[0], -w.n[1]], { skip, self: r }), s3 = wallSpans(d, midA, midB, w.n, { skip, self: r, bothSides: true });
+  const intersect = (A, B) => {
+    const out = [];
+    for (const a of A) for (const b of B) { const lo = Math.max(a[0], b[0]), hi = Math.min(a[1], b[1]); if (hi - lo >= 20) out.push([lo, hi]); }
+    return out;
+  };
+  const both = intersect(intersect(s1, s2), s3);
+  return both.length ? both : [[0, w.len]];
+}
+/** Điểm đáng bám gần `p`: góc, giao điểm, trung điểm (theo từng đoạn bị tường cắt), chân vuông góc, rồi tới cạnh tường. */
 export function osnap(d, p, tol, { from = null, skip = [], pts = [] } = {}) {
   const lines = [], out = [], add = (q, label, sym, bias) => { const r = Math.hypot(q[0] - p[0], q[1] - p[1]); if (r <= tol && !(from && Math.hypot(q[0] - from[0], q[1] - from[1]) < 5)) out.push({ p: q.map(Math.round), label, sym, k: r + bias * tol }); };
-  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ring = (q, corner) => q.forEach((a, i) => { lines.push([a, q[(i + 1) % q.length]]); if (corner(i)) add(a, 'Góc', 'end', 0); });
+  const ring = (q, corner) => q.forEach((a, i) => { lines.push([a, q[(i + 1) % q.length]]); if (corner(i)) add(a, 'Góc', 'end', 0); });
   pts.forEach((q, i) => add(q, i ? 'Điểm đã vẽ' : 'Điểm đầu', 'end', -0.3));
-  for (const r of d.rooms) if (!skip.includes(r)) { const o = outline(r), at = i => o[i].corner; ring(o.map(q => q.p), at); ring(outer(r), at); for (const w of walls(r)) add(w.arc ? arcInfo(w.a, w.b, w.arc).apex : mid(w.a, w.b), 'Trung điểm', 'mid', 0.3); }
-  for (const w of d.walls) if (!skip.includes(w)) { add(w.a, 'Đầu tường', 'end', -0.1); add(w.b, 'Đầu tường', 'end', -0.1); add(w.arc ? arcInfo(w.a, w.b, w.arc).apex : mid(w.a, w.b), 'Trung điểm', 'mid', 0.3); const q = freePoly(d, w), n = q.length; ring(q, i => [0, n / 2 - 1, n / 2, n - 1].includes(i)); }
+  for (const r of d.rooms) if (!skip.includes(r)) {
+    const o = outline(r), at = i => o[i].corner; ring(o.map(q => q.p), at); ring(outer(r), at);
+    for (const w of walls(r)) {
+      if (w.arc) add(arcInfo(w.a, w.b, w.arc).apex, 'Trung điểm', 'mid', 0.3);
+      else for (const [lo, hi] of wallSpans(d, w.a, w.b, w.n, { skip, self: r, selfWall: w.i })) add(go(w.a, w.u, (lo + hi) / 2), 'Trung điểm', 'mid', 0.28);
+    }
+  }
+  for (const w of d.walls) if (!skip.includes(w)) {
+    add(w.a, 'Đầu tường', 'end', -0.1); add(w.b, 'Đầu tường', 'end', -0.1);
+    const q = freePoly(d, w), n = q.length; ring(q, i => [0, n / 2 - 1, n / 2, n - 1].includes(i));
+    if (w.arc) {
+      add(arcInfo(w.a, w.b, w.arc).apex, 'Trung điểm', 'mid', 0.3);
+    } else {
+      const f = walls(w)[0], fn = f.n, bn = [-fn[0], -fn[1]];
+      for (const [lo, hi] of wallSpans(d, q[0], q[1], fn, { skip, self: w })) add(go(q[0], f.u, (lo + hi) / 2), 'Trung điểm', 'mid', 0.26);
+      for (const [lo, hi] of wallSpans(d, q[3], q[2], bn, { skip, self: w })) add(go(q[3], f.u, (lo + hi) / 2), 'Trung điểm', 'mid', 0.26);
+      for (const [lo, hi] of wallSpans(d, w.a, w.b, fn, { skip, self: w, bothSides: true })) add(go(w.a, f.u, (lo + hi) / 2), 'Trung điểm', 'mid', 0.32);
+    }
+  }
   const by = lines.map(([a, b]) => ({ a, b, q: near(p, a, b) })).filter(s => Math.hypot(s.q[0] - p[0], s.q[1] - p[1]) <= tol);
   const cross = (a, b, c, e) => { const r = [b[0] - a[0], b[1] - a[1]], s = [e[0] - c[0], e[1] - c[1]], den = r[0] * s[1] - r[1] * s[0]; if (Math.abs(den) < 1e-6 * Math.hypot(...r) * Math.hypot(...s)) return null; const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den; return t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6 ? [a[0] + r[0] * t, a[1] + r[1] * t] : null; };
   by.forEach((s, i) => {
@@ -155,6 +240,143 @@ export function osnap(d, p, tol, { from = null, skip = [], pts = [] } = {}) {
 }
 /** Các góc sẵn có, để canh thẳng hàng. */
 export const anchors = (d, skip = []) => [...d.rooms.filter(r => !skip.includes(r)).flatMap(r => r.pts), ...d.walls.filter(w => !skip.includes(w)).flatMap(w => [w.a, w.b])];
+/** Danh sách các phòng và các khu khép kín bị chia bởi tường tự do, dùng cho Sơ đồ phòng & Chế độ tập trung phòng. */
+export function roomZones(d) {
+  const segCross = (a, b, c, e) => {
+    const r = sub(b, a), s = sub(e, c), den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-6 * hyp(r) * hyp(s)) return null;
+    const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+    const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+    return t >= -1e-5 && t <= 1 + 1e-5 && u >= -1e-5 && u <= 1 + 1e-5 ? [a[0] + r[0] * t, a[1] + r[1] * t] : null;
+  };
+  const subFaces = r => {
+    const rPoly = poly(r), rb = bounds(rPoly), pad = 250;
+    const kids = d.rooms.filter(c => holds(r, c));
+    const innerWalls = d.walls.filter(w => {
+      const m = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
+      const wb = bounds(w.arc ? [...arcPts(w.a, w.b, w.arc), w.b] : [w.a, w.b]);
+      if (wb[2] < rb[0] - pad || wb[0] > rb[2] + pad || wb[3] < rb[1] - pad || wb[1] > rb[3] + pad) return false;
+      return contains(r, ...m) || contains(r, ...w.a) || contains(r, ...w.b) || edgeDist(rPoly, m) <= 40;
+    });
+    if (!innerWalls.length) return [];
+    const raw = [];
+    const pushRing = pts => { for (let i = 0; i < pts.length; i++) raw.push([pts[i], pts[(i + 1) % pts.length], 0]); };
+    pushRing(rPoly);
+    for (const c of kids) pushRing(outer(c));
+    // Tường tự do: nếu đầu tường chỉ dừng ở mặt tường kia thì nới tới đúng tim để khép kín đồ thị mặt phẳng.
+    const freeSegs = innerWalls.map(w => {
+      if (w.arc) {
+        const ps = [...arcPts(w.a, w.b, w.arc), w.b];
+        return ps.slice(0, -1).map((p, i) => [p, ps[i + 1], w.thick]);
+      }
+      return [[w.a, w.b, w.thick]];
+    }).flat();
+    const baseLines = [...raw, ...freeSegs];
+    const snapEnd = (pt, other, maxReach) => {
+      const v = sub(pt, other), l = hyp(v);
+      if (l < 1) return pt;
+      const u = [v[0] / l, v[1] / l];
+      let best = null, bestD = maxReach;
+      for (const [a, b] of baseLines) {
+        if ((same(a, pt) && same(b, other)) || (same(b, pt) && same(a, other))) continue;
+        const s = sub(b, a), den = u[0] * s[1] - u[1] * s[0];
+        if (Math.abs(den) < 1e-4 * hyp(s)) continue;
+        const t = ((a[0] - pt[0]) * s[1] - (a[1] - pt[1]) * s[0]) / den;
+        const k = ((a[0] - pt[0]) * u[1] - (a[1] - pt[1]) * u[0]) / den;
+        if (t >= -2 && t <= bestD && k >= -0.02 && k <= 1.02) { bestD = t; best = go(pt, u, t); }
+      }
+      return best || pt;
+    };
+    const allSegs = [...raw];
+    for (const [a, b, th] of freeSegs) {
+      const reach = Math.max(th, 120) + 30;
+      const na = snapEnd(a, b, reach), nb = snapEnd(b, a, reach);
+      allSegs.push([na, nb, th]);
+    }
+    const verts = [];
+    const vid = pt => {
+      for (let i = 0; i < verts.length; i++) if (Math.hypot(verts[i][0] - pt[0], verts[i][1] - pt[1]) <= 4) return i;
+      verts.push([Math.round(pt[0]), Math.round(pt[1])]);
+      return verts.length - 1;
+    };
+    const splits = allSegs.map(([a, b]) => [a, b]);
+    for (let i = 0; i < allSegs.length; i++) {
+      const [a, b] = allSegs[i];
+      for (let j = i + 1; j < allSegs.length; j++) {
+        const [c, e] = allSegs[j], x = segCross(a, b, c, e);
+        if (x) { splits[i].push(x); splits[j].push(x); }
+      }
+    }
+    const edgeSet = new Set(), adj = new Map();
+    const addEdge = (u, v) => {
+      if (u === v) return;
+      const key = u < v ? `${u}:${v}` : `${v}:${u}`;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      if (!adj.has(u)) adj.set(u, []);
+      if (!adj.has(v)) adj.set(v, []);
+      adj.get(u).push(v);
+      adj.get(v).push(u);
+    };
+    for (let i = 0; i < allSegs.length; i++) {
+      const [a, b] = allSegs[i], v = sub(b, a), l2 = v[0] * v[0] + v[1] * v[1] || 1;
+      const pts = splits[i].map(q => [q, ((q[0] - a[0]) * v[0] + (q[1] - a[1]) * v[1]) / l2]).sort((p, q) => p[1] - q[1]);
+      for (let k = 0; k + 1 < pts.length; k++) {
+        if (Math.hypot(pts[k + 1][0][0] - pts[k][0][0], pts[k + 1][0][1] - pts[k][0][1]) < 4) continue;
+        addEdge(vid(pts[k][0]), vid(pts[k + 1][0]));
+      }
+    }
+    for (const [u, list] of adj) {
+      const pu = verts[u];
+      list.sort((a, b) => Math.atan2(verts[a][1] - pu[1], verts[a][0] - pu[0]) - Math.atan2(verts[b][1] - pu[1], verts[b][0] - pu[0]));
+    }
+    const used = new Set(), faces = [];
+    for (const [u, list] of adj) {
+      for (const v of list) {
+        const start = `${u}->${v}`;
+        if (used.has(start)) continue;
+        const cyc = [];
+        let cur = u, nxt = v, guard = 0;
+        while (guard++ < 300) {
+          const hk = `${cur}->${nxt}`;
+          if (used.has(hk)) break;
+          used.add(hk);
+          cyc.push(cur);
+          const nbrs = adj.get(nxt);
+          if (!nbrs?.length) { cyc.length = 0; break; }
+          const backIdx = nbrs.indexOf(cur);
+          if (backIdx < 0) { cyc.length = 0; break; }
+          const prev = nxt;
+          nxt = nbrs[(backIdx - 1 + nbrs.length) % nbrs.length];
+          cur = prev;
+          if (cur === u && nxt === v) break;
+        }
+        if (cyc.length < 3 || cur !== u || nxt !== v) continue;
+        const pts = cyc.map(idx => verts[idx]);
+        const a2 = area2(pts);
+        if (a2 < 2 * 250000) continue; // > 0.25 m² và đúng hướng trong (CW trên hệ toạ độ Y xuống)
+        const cPt = labelPoint({ pts });
+        if (!contains(r, ...cPt)) continue;
+        if (kids.some(k => contains(k, ...cPt))) continue;
+        faces.push({ pts, area: Math.round(a2 / 2e4) / 100, center: cPt, bounds: bounds(pts) });
+      }
+    }
+    if (faces.length < 2) return [];
+    faces.sort((a, b) => Math.round(a.center[1] / 900) - Math.round(b.center[1] / 900) || a.center[0] - b.center[0]);
+    return faces;
+  };
+  const out = [];
+  const sortedRooms = [...d.rooms].sort((a, b) => level(d, a) - level(d, b));
+  for (const r of sortedRooms) {
+    const rPoly = poly(r), rArea = Math.round(Math.abs(area2(rPoly)) / 2e4) / 100;
+    const subs = subFaces(r);
+    out.push({ key: `r:${r.id}`, kind: 'room', roomId: r.id, name: r.name || 'Phòng', poly: rPoly, bounds: bounds(rPoly), area: rArea, hasZones: subs.length >= 2, level: level(d, r) });
+    subs.forEach((f, idx) => {
+      out.push({ key: `z:${r.id}:${idx}`, kind: 'zone', roomId: r.id, idx, name: `${r.name || 'Phòng'} · Khu ${idx + 1}`, poly: f.pts, bounds: f.bounds, area: f.area, level: level(d, r) + 0.5 });
+    });
+  }
+  return out;
+}
 
 export function bounds(list) {
   const xs = list.map(p => p[0]), ys = list.map(p => p[1]);
@@ -240,7 +462,7 @@ function cornerSpot(d, o, x, y) {
 }
 const facing = n => Math.round((Math.atan2(-n[0], n[1]) * 180 / Math.PI + 360) % 360 * 1000) / 1000;
 const zHit = (a, b) => a.z < top(b) - 2 && b.z < top(a) - 2;
-const ghost = k => ['tham', 'den-tha', 'den-op', 'quat-tran', 'rem', 'o-dien', 'cong-tac', 'tu-dien', 'cap-nuoc', 'thoat-nuoc', 'ong-gas', 'tranh', 'guong-led', 'guong-tron', 'den-tuong', 'gia-khan', 'sen-am', 'binh-nong-lanh', 'hut-mui-am'].includes(k);
+const ghost = k => ['tham', 'den-tha', 'den-op', 'quat-tran', 'rem', 'o-dien', 'cong-tac', 'tu-dien', 'cap-nuoc', 'thoat-nuoc', 'ong-gas', 'tranh', 'guong-led', 'guong-tron', 'den-tuong', 'gia-khan', 'sen-am', 'binh-nong-lanh', 'hut-mui-am', 'hut-mui-kinh-vat', 'hut-mui-kinh-cong'].includes(k);
 
 /** Vị trí tốt nhất khi kéo vật tới (x, y): áp lưng vào tường, khít cạnh nhau, vào góc. */
 export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) {
@@ -278,6 +500,15 @@ export function snap(d, o, x, y, { tol = 120, free = false, wall = true } = {}) 
     for (const q of best.holes || holes(d.rooms, r, w)) { cand.push(q.at - h, q.at + q.w + h); if (o.z >= q.sill + q.h || top(o) <= q.sill || o.kind === 'rem') cand.push(q.at + q.w / 2); }
     let s = Math.round(best.s / 10) * 10, near = tol;
     for (const c of cand) if (Math.abs(c - best.s) < near) { near = Math.abs(c - best.s); s = c; }
+    if (near === tol) {
+      const midTol = Math.min(tol * 0.55, 65);
+      for (const [lo, hi] of wallSpans(d, w.a, w.b, w.n, { self: r, selfWall: w.i ?? -1 })) {
+        if (hi - lo >= o.w) {
+          const m = (lo + hi) / 2;
+          if (Math.abs(m - best.s) < midTol) { s = m; break; }
+        }
+      }
+    }
     return { x: w.a[0] + w.u[0] * s + w.n[0] * dep / 2, y: w.a[1] + w.u[1] * s + w.n[1] * dep / 2, rot, wall: w };
   }
   let nx = Math.round(x / 10) * 10, ny = Math.round(y / 10) * 10;

@@ -491,6 +491,59 @@ pub fn build_prompt_with_camera(
         let front_fin = finish_label(&o.color, lib).unwrap_or_else(|| "matching cabinetry finish".into());
         let surf = spec.and_then(|sp| lib.book.board(&sp.front)).map(surface_prompt).unwrap_or("matte architectural cabinetry surface");
         let mut line = format!("- {name}: {front_fin} ({surf})");
+        if let Some(sp) = spec {
+            match sp.shape {
+                Shape::Wall => {
+                    let accent = finish_label(&o.color2, lib).unwrap_or_default();
+                    let wdesc = match sp.wall_style {
+                        WallStyle::TvMarble => format!(", feature TV wall combining fluted wood slats with large bookmatched veined marble stone slab ({accent}) and brushed brass PVD inlay strips"),
+                        WallStyle::FullSlats => ", full-height vertical fluted wood slat wall cladding accented with vertical brushed brass PVD strips".into(),
+                        WallStyle::ShadowGap => ", architectural flush wood wall panels separated by crisp recessed matte-black aluminum shadow gaps".into(),
+                        WallStyle::Headboard => format!(", luxury upholstered fabric/leather vertical cushioned headboard panels ({accent}) with brushed gold inlay trims under wood paneling"),
+                        WallStyle::Wainscot => ", classical neoclassical 2K painted wall paneling with crisp rectangular wainscoting moldings, chair rail, and crown cornice".into(),
+                        WallStyle::FlutedArch => ", Japandi fluted wood slats framing a softly recessed curved portal wall with warm indirect cove halo".into(),
+                        WallStyle::MirrorGlass => ", bronze-tinted fluted glass and smoky bronze mirror wall panels framed in slim matte-black aluminum mullions".into(),
+                        WallStyle::LayeredNiche => format!(", 3D layered architectural wall cladding integrated with a recessed vertical display shelf niche ({accent}) with under-shelf warm LEDs"),
+                        WallStyle::DividerCnc => ", freestanding wood vertical louver slat and intricately carved openwork CNC lattice room divider".into(),
+                        WallStyle::ConcreteWood => format!(", architectural micro-cement / dark slate stone cladding ({accent}) with black reveals paired with warm fluted wood slats"),
+                        WallStyle::HiddenDoor => ", flush wood wall paneling seamlessly integrating a concealed frameless hidden door with crisp 3mm shadow reveal and sleek black lever handle".into(),
+                        WallStyle::AltarWall => ", serene Vietnamese ancestral worship wall with carved wooden CNC lattice side screens, warm walnut wood backdrop, and a glowing warm-amber backlit circular Truc Chi lotus art medallion".into(),
+                    };
+                    line.push_str(&wdesc);
+                }
+                Shape::Altar => {
+                    let adesc = match sp.altar_style {
+                        AltarStyle::Hanging => ", traditional-modern Vietnamese wall-mounted wooden ancestral altar with upturned end scrolls, concealed offering drawer, and ceiling CNC smoke-guard panel",
+                        AltarStyle::Standing => ", dignified modern Vietnamese standing wooden ancestral altar with upturned end scrolls, carved CNC fretwork apron, and nested lower offering table",
+                        AltarStyle::Cabinet => ", Vietnamese ancestral wooden altar cabinet with upturned end scrolls, pull-out offering tray, drawers, and symmetrical shaker cabinet doors",
+                    };
+                    line.push_str(adesc);
+                }
+                Shape::Box => {
+                    for c in sp.cabins.iter().filter(|c| !c.hood.is_none()) {
+                        let hdesc = match c.hood {
+                            crate::cabin::HoodStyle::None => "",
+                            crate::cabin::HoodStyle::Telescopic => ", featuring a recessed pull-out stainless-steel telescopic range-hood bay",
+                            crate::cabin::HoodStyle::Integrated => ", featuring a fully integrated concealed under-cabinet range-hood bay with seamless flush cabinet doors",
+                            crate::cabin::HoodStyle::TWall => ", featuring an exposed matte-black inverted-T wall chimney range hood beneath a matching upper header cabinet",
+                            crate::cabin::HoodStyle::SlantedGlass => ", featuring a sleek angled black tempered-glass range hood beneath an upper duct-enclosure cabinet",
+                            crate::cabin::HoodStyle::MantelCanopy => ", featuring a neoclassical stepped mantelpiece wood range-hood canopy with decorative corbels and crown molding",
+                            crate::cabin::HoodStyle::SpiceLed => ", featuring a stepped range-hood bay with a warm 3000K backlit open wooden spice niche below",
+                        };
+                        line.push_str(hdesc);
+                    }
+                    for c in sp.cabins.iter().filter(|c| !c.dish.is_none()) {
+                        let ddesc = if c.dish.is_bifold() {
+                            ", featuring a 2-tier stainless-steel pull-down dish rack bay with horizontal bi-fold Blum Aventos HF lift doors"
+                        } else {
+                            ", featuring a 2-tier stainless-steel pull-down dish rack bay"
+                        };
+                        line.push_str(ddesc);
+                    }
+                }
+                _ => {}
+            }
+        }
         if o.stone {
             line.push_str(", honed quartz/marble stone countertop with subtle realistic veining");
         }

@@ -536,8 +536,18 @@ impl Shop<'_> {
             self.slab[i] = Some(d);
             // Trục chạy dọc theo các bản lề, trục từ mép bản lề vào giữa cánh.
             let (run, edge, inward) = match p.motion {
-                Motion::Swing(_, left, _) if p.role == Role::Front => (Y, if left { d.lo[X] } else { d.hi[X] }, if left { 1 } else { -1 }),
+                Motion::Swing(_, left, _) if p.role == Role::Front => {
+                    if p.name.starts_with("Cánh cửa ẩn") {
+                        self.note("Cánh cửa ẩn: phay ổ bản lề âm 3D và khóa từ theo dưỡng phụ kiện");
+                        continue;
+                    }
+                    (Y, if left { d.lo[X] } else { d.hi[X] }, if left { 1 } else { -1 })
+                }
                 Motion::Lift(..) if p.role == Role::Front => (X, d.hi[Y], -1),
+                Motion::LiftFold(..) => {
+                    self.note("Cánh dưới gập đôi Blum Aventos HF: bản lề nối cánh giữa khoan theo dưỡng hãng Blum");
+                    continue;
+                }
                 Motion::Fold(..) => {
                     self.note("Cánh góc thứ hai: bản lề gập khoan theo dưỡng của hãng");
                     continue;
@@ -715,6 +725,13 @@ pub fn drill(x: &Exploded, book: &PriceBook) -> Drilled {
         ("Đợt bo", "Đợt ở đầu tủ bo: ghép cứng vào hồi và bắn vít từ hậu vào lưng đợt"),
         ("Nẹp viền", "Nẹp viền tủ âm tường: chừa ô tường rộng và cao hơn tủ 10–20 mm, căn tủ xong mới bắt nẹp"),
         ("Vai giường", "Giường chịu lực lớn: thêm ke sắt góc và nẹp đỡ giát phản ngoài các liên kết này"),
+        ("Tấm ốp vách", "Vách ốp tường lắp lên hệ khung xương cố định và bắn keo silicon/Titebond, không khoan lộ mặt"),
+        ("Tai cuốn", "Tai cuốn bàn thờ ghép mộng hoặc chốt gỗ + keo dán chặt hai đầu mặt bàn thờ"),
+        ("Mặt bàn cơm", "Bàn cơm lồng gọn ghép độc lập để kéo rút gọn dưới gầm bàn thờ đứng"),
+        ("Đáy khoang hút mùi", "Khoét lỗ đáy lắp máy hút mùi theo dưỡng máy thực tế và khoét lỗ ống thoát mùi Ø150"),
+        ("Đáy tủ trán", "Khoét lỗ tròn Ø150–Ø180 trên đáy và nóc tủ trán để đi ống thoát mùi lên trần"),
+        ("Mặt hộp che ống khói", "Hộp chữ U che ống thoát mùi Ø150 lắp tháo nhanh bằng chốt/ốc cam để tiện bảo trì"),
+        ("Đáy khoét chụp ống khói", "Chụp ống khói Tân Cổ Điển: khoét đáy lắp máy hút mùi âm chụp và bắn phào chỉ PU hoàn thiện"),
     ] {
         if x.panels.iter().any(|p| p.name.starts_with(name)) {
             s.note(note);

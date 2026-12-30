@@ -256,3 +256,187 @@ fn recessed_cabinet_sits_in_the_wall() {
     assert!(wine_wall(-173.0, 200).contains("cần hốc sâu 363 mm"), "{}", wine_wall(-173.0, 200));
     assert!(wine_wall(1500.0, 400).contains("chưa nằm trong tường"));
 }
+
+fn hw_qty(x: &Exploded, id: &str) -> i64 {
+    x.hardware.iter().filter(|(k, _)| k == id).map(|(_, q)| *q).sum()
+}
+
+/// Vị trí đặt tay nắm (trên/dưới/trái/phải): đúng chiều, đúng lùi mép kỹ thuật 39 mm, đồng bộ CNC & cảnh báo trùng bản lề.
+#[test]
+fn pull_pos_orientation_cnc_and_warnings() {
+    let mut book = seed::library().book;
+    book.join.handle_cc = 128;
+    let base = Spec {
+        cabins: vec![Cabin { zones: vec![Zone { kind: ZoneKind::Door, n: 1, side: 1, ..Zone::default() }], ..Cabin::default() }],
+        ..spec("bep-duoi")
+    };
+
+    // 1. Tay nắm thanh đặt phía trên: thanh nằm ngang, cách mép trên ~39 mm, khoan CNC ngang (2 lỗ cùng cao độ Y, cách nhau 128 mm theo X).
+    let top_spec = Spec { pull: Pull::Bar, pull_pos: PullPos::Top, ..base.clone() };
+    let x_top = explode(&top_spec, 500, 600, 810, &book);
+    let r_top = drill(&x_top, &book);
+    sound(&x_top, &r_top, &book, "pull-pos-top");
+    let h_top = x_top.placed.iter().find(|p| p.role == Role::Handle).expect("phải có tay nắm");
+    assert!(h_top.d[0] > h_top.d[1], "đặt phía trên phải xoay thanh ngang: {:?}", h_top.d);
+    let door_top = x_top.panels.iter().enumerate().find(|(_, p)| p.role == Role::Front).unwrap();
+    let (d_o, d_dim) = door_top.1.own_frame().unwrap();
+    let dist_from_top = (d_o[1] + d_dim[1]) - (h_top.o[1] + h_top.d[1] / 2);
+    assert!((dist_from_top - 39).abs() <= 2, "cách mép trên phải ~39 mm, thực tế {dist_from_top}");
+    let top_holes: Vec<_> = r_top.bores[door_top.0].iter().filter(|h| h.usage == Use::Handle).collect();
+    assert_eq!(top_holes.len(), 2);
+    assert_eq!(top_holes[0].at[1], top_holes[1].at[1], "tay nắm ngang: 2 lỗ cùng cao độ Y");
+    assert_eq!((top_holes[0].at[0] - top_holes[1].at[0]).abs(), 1280, "tâm lỗ ngang đúng 128 mm");
+
+    // 2. Tay nắm thanh đặt bên phải (cánh bản lề trái): đứng dọc, không cảnh báo, khoan CNC dọc (cùng X, cách nhau 128 mm theo Y).
+    let right_spec = Spec { pull: Pull::Bar, pull_pos: PullPos::Right, ..base.clone() };
+    let x_right = explode(&right_spec, 500, 600, 810, &book);
+    let r_right = drill(&x_right, &book);
+    sound(&x_right, &r_right, &book, "pull-pos-right");
+    let h_right = x_right.placed.iter().find(|p| p.role == Role::Handle).unwrap();
+    assert!(h_right.d[1] > h_right.d[0], "đặt bên phải phải xoay thanh dọc: {:?}", h_right.d);
+    assert!(!x_right.warnings.iter().any(|w| w.contains("bản lề")), "{:?}", x_right.warnings);
+    let door_r = x_right.panels.iter().enumerate().find(|(_, p)| p.role == Role::Front).unwrap();
+    let r_holes: Vec<_> = r_right.bores[door_r.0].iter().filter(|h| h.usage == Use::Handle).collect();
+    assert_eq!(r_holes.len(), 2);
+    assert_eq!(r_holes[0].at[0], r_holes[1].at[0], "tay nắm dọc: 2 lỗ cùng hoành độ X");
+    assert_eq!((r_holes[0].at[1] - r_holes[1].at[1]).abs(), 1280, "tâm lỗ dọc đúng 128 mm");
+
+    // 3. Đặt bên trái trên cánh bản lề trái -> phát cảnh báo kỹ thuật trùng bản lề.
+    let left_spec = Spec { pull: Pull::Bar, pull_pos: PullPos::Left, ..base.clone() };
+    let x_left = explode(&left_spec, 500, 600, 810, &book);
+    assert!(x_left.warnings.iter().any(|w| w.contains("trùng phía bản lề")), "phải cảnh báo trùng bản lề: {:?}", x_left.warnings);
+
+    // 4. Núm tròn đặt phía trên cánh mở bản lề trái -> lệch về góc mở bên phải để đủ lực kéo.
+    let knob_top = Spec { pull: Pull::Knob, pull_pos: PullPos::Top, ..base.clone() };
+    let x_knob = explode(&knob_top, 500, 600, 810, &book);
+    let knob = x_knob.placed.iter().find(|p| p.role == Role::Knob).unwrap();
+    assert!(knob.o[0] > 400, "núm đặt cạnh trên cánh bản lề trái phải về góc mở bên phải, o={:?}", knob.o);
+
+    // 5. Gola đặt ngang (Top) vs dọc (Right) trên tủ cao 1400 mm phải tính đúng mét dài nhôm và tách đơn giá trong Spec::custom().
+    let gola_top = Spec { pull: Pull::Gola, pull_pos: PullPos::Top, ..base.clone() };
+    let gola_right = Spec { pull: Pull::Gola, pull_pos: PullPos::Right, ..base.clone() };
+    let run_top = hw_qty(&explode(&gola_top, 500, 600, 1400, &book), "tn-gola");
+    let run_right = hw_qty(&explode(&gola_right, 500, 600, 1400, &book), "tn-gola");
+    assert!(run_right > run_top, "cánh 500×1297 mm: Gola dọc ({run_right} m) phải nhiều hơn Gola ngang ({run_top} m)");
+    assert_ne!(gola_top.custom(), gola_right.custom());
+
+    // 6. Cánh nâng đặt tay nắm cạnh trên -> cảnh báo trùng cạnh bản lề trên.
+    let lift_top = Spec {
+        pull: Pull::Bar,
+        pull_pos: PullPos::Top,
+        cabins: vec![Cabin { zones: vec![Zone { kind: ZoneKind::Lift, ..Zone::default() }], ..Cabin::default() }],
+        ..spec("bep-tren")
+    };
+    let x_lift = explode(&lift_top, 800, 350, 400, &book);
+    assert!(x_lift.warnings.iter().any(|w| w.contains("cánh nâng") || w.contains("bản lề")), "{:?}", x_lift.warnings);
+}
+
+/// Kế thừa vị trí tay nắm (cánh > ô > tủ) và tương thích ngược JSON cũ khi thiếu pull_pos.
+#[test]
+fn pull_pos_inheritance_and_json_compat() {
+    let mut s = spec("bep-duoi");
+    s.pull_pos = PullPos::Bottom;
+    let z = Zone {
+        pull_pos: Some(PullPos::Top),
+        leaves: vec![Leaf::default(), Leaf { pull_pos: Some(PullPos::Right), ..Leaf::default() }],
+        ..Zone::default()
+    };
+    assert_eq!(z.pull_pos(&s, 0), PullPos::Top);
+    assert_eq!(z.pull_pos(&s, 1), PullPos::Right);
+    assert_eq!(Zone::default().pull_pos(&s, 0), PullPos::Bottom);
+
+    let default_s = spec("bep-duoi");
+    let json = serde_json::to_value(&default_s).unwrap();
+    assert!(json.get("pull_pos").is_none(), "mặc định Auto không được ghi thừa vào JSON");
+    let back: Spec = serde_json::from_value(json).unwrap();
+    assert_eq!(back.pull_pos, PullPos::Auto);
+}
+
+/// Khoang tủ giá bát đũa 2 tầng nâng hạ kèm tay nâng gập đôi Blum Aventos HF:
+/// đúng 2 cánh gập đôi (Lift + LiftFold), giá bát nâng hạ (PullDown), tự động cộng đủ BOM giá bát + tay nâng Blum và khoan CNC khớp.
+#[test]
+fn dish_rack_blum_hf_structure_bom_and_cnc() {
+    let mut book = seed::library().book;
+    book.join.handle_cc = 128;
+    let s = spec("cab-gia-bat-blum");
+    let x = explode(&s, 800, 350, 800, &book);
+    let r = drill(&x, &book);
+    sound(&x, &r, &book, "cab-gia-bat-blum");
+    assert!(x.warnings.is_empty(), "khổ chuẩn 800×350×800 không được cảnh báo: {:?}", x.warnings);
+
+    // Đúng 2 cánh ngang gập đôi: trên Motion::Lift, dưới Motion::LiftFold; chỉ cánh dưới có tay nắm.
+    let fronts: Vec<_> = x.panels.iter().filter(|p| p.role == Role::Front).collect();
+    assert_eq!(fronts.len(), 2, "Blum Aventos HF phải tạo đúng 2 cánh gập đôi");
+    assert!(fronts.iter().any(|p| p.name == "Cánh trên gập đôi" && matches!(p.motion, Motion::Lift(..))));
+    assert!(fronts.iter().any(|p| p.name == "Cánh dưới gập đôi" && matches!(p.motion, Motion::LiftFold(..))));
+    let handles: Vec<_> = x.placed.iter().filter(|p| p.role == Role::Handle).collect();
+    assert_eq!(handles.len(), 1, "chỉ cánh dưới gập đôi có tay nắm");
+    assert!(matches!(handles[0].motion, Motion::LiftFold(..)));
+
+    // Đủ mô hình giá bát 2 tầng kéo hạ + gốm sứ + hộp lực Blum, chuyển động PullDown.
+    assert!(x.placed.iter().any(|p| p.role == Role::MetalLight && matches!(p.motion, Motion::PullDown(..))));
+    assert!(x.placed.iter().any(|p| p.role == Role::Ceramic && matches!(p.motion, Motion::PullDown(..))));
+    assert!(x.placed.iter().any(|p| p.role == Role::MetalDark && matches!(p.motion, Motion::Fixed)));
+
+    // Đồng bộ BOM & báo giá: tự động cộng 1 bộ giá bát nâng hạ + 1 bộ tay nâng Blum HF + bản lề cánh trên.
+    assert_eq!(hw_qty(&x, "gia-bat-nh"), 1);
+    assert_eq!(hw_qty(&x, "tay-nang-blum"), 1);
+    assert!(hw_qty(&x, &s.hinge) >= 2);
+    assert!(total(&x, &book) > 6_350_000, "giá vốn phải bao gồm giá bát (3.2M) + Blum HF (3.15M) + thùng cánh");
+
+    // Cảnh báo kỹ thuật khi khoang quá hẹp hoặc quá nông.
+    let x_narrow = explode(&s, 450, 350, 800, &book);
+    assert!(x_narrow.warnings.iter().any(|w| w.contains("ngoài khổ phụ kiện chuẩn")), "{:?}", x_narrow.warnings);
+    let x_shallow = explode(&s, 800, 240, 800, &book);
+    assert!(x_shallow.warnings.iter().any(|w| w.contains("quá nông")), "{:?}", x_shallow.warnings);
+}
+
+/// Đủ 5 chế độ khoang giá bát 2 tầng: ánh xạ phụ kiện, 3D scene motion, uses_in và mô tả báo giá.
+#[test]
+fn dish_rack_variants_bom_and_scene() {
+    let book = seed::library().book;
+    let base = spec("bep-tren");
+    let cases = [
+        (DishRack::PullDownBlumHf, "gia-bat-nh", Some("tay-nang-blum"), true, true),
+        (DishRack::PullDownBlumHk, "gia-bat-nh", Some("tay-nang-blum-hk"), false, true),
+        (DishRack::PullDownPiston, "gia-bat-nh", Some("tay-nang"), false, true),
+        (DishRack::PullDownSwing, "gia-bat-nh", None, false, true),
+        (DishRack::FixedBlumHf, "gia-bat", Some("tay-nang-blum"), true, false),
+    ];
+    for (dr, want_rack, want_lift, expect_bifold, expect_pulldown) in cases {
+        let s = Spec {
+            cabins: vec![Cabin { dish: dr, ..Cabin::default() }],
+            ..base.clone()
+        };
+        let x = explode(&s, 800, 350, 800, &book);
+        let r = drill(&x, &book);
+        sound(&x, &r, &book, dr.code());
+        assert_eq!(hw_qty(&x, want_rack), 1, "{}", dr.code());
+        assert!(s.uses_in(want_rack, &book), "uses_in thiếu {want_rack} cho {}", dr.code());
+        if let Some(lid) = want_lift {
+            assert_eq!(hw_qty(&x, lid), 1, "{}", dr.code());
+            assert!(s.uses_in(lid, &book), "uses_in thiếu {lid} cho {}", dr.code());
+        }
+        let prims = baogia::scene::shapes(&x, &s, (800, 350, 800), false, true, &book);
+        assert_eq!(prims.iter().any(|p| p.v.is_some_and(|v| v[0] == 6)), expect_bifold, "{}", dr.code());
+        assert_eq!(prims.iter().any(|p| p.v.is_some_and(|v| v[0] == 7)), expect_pulldown, "{}", dr.code());
+        let desc = baogia::edit::describe(&s, &book);
+        assert!(desc.contains("giá bát"), "{}: {desc}", dr.code());
+    }
+}
+
+/// Nâng cấp thư viện từ bản 11 lên 12 tự bổ sung tay nâng Blum và mẫu tủ giá bát 2 tầng mà không đụng giá đã sửa.
+#[test]
+fn library_twelve_upgrade_adds_blum_and_dish_cabinet() {
+    let mut l = seed::library();
+    l.book.hardware.retain(|h| !["tay-nang-blum", "tay-nang-blum-hk"].contains(&h.id.as_str()));
+    l.products.retain(|p| p.id != "cab-gia-bat-blum");
+    let custom_price = 999_000;
+    l.book.hardware.iter_mut().find(|h| h.id == "gia-bat-nh").unwrap().price = custom_price;
+    seed::upgrade(&mut l, 11);
+    assert!(l.book.hw("tay-nang-blum").is_some());
+    assert!(l.book.hw("tay-nang-blum-hk").is_some());
+    assert!(l.products.iter().any(|p| p.id == "cab-gia-bat-blum"));
+    assert_eq!(l.book.hw("gia-bat-nh").unwrap().price, custom_price, "giá xưởng đã sửa phải được giữ nguyên");
+}
+
