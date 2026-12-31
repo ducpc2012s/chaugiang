@@ -327,7 +327,10 @@ fn finish_label(id: &str, lib: &Library) -> Option<String> {
     if let Some(c) = lib.book.color(id) {
         return Some(format!("{} ({})", c.display_name(), c.hex));
     }
-    scene::FINISHES.iter().find(|f| f.0 == id).map(|f| format!("{} ({})", f.1, f.2))
+    if let (Some(name), Some(hex)) = (scene::finish_name(id), scene::finish_hex(id)) {
+        return Some(format!("{name} ({hex})"));
+    }
+    crate::catalog::builtin_color(id).map(|c| format!("{} ({})", c.display_name(), c.hex))
 }
 
 fn floor_label(id: &str) -> &'static str {
@@ -349,6 +352,72 @@ fn surface_prompt(board: &Board) -> &'static str {
             if board.grain { "natural woodgrain architectural panel" } else { "matte architectural cabinetry finish" }
         }
     }
+}
+
+fn color_surface_prompt(color: Option<&BoardColor>, board: Option<&Board>) -> &'static str {
+    if let Some(b) = board
+        && matches!(b.surface_kind(), BoardSurface::Glass | BoardSurface::Rattan | BoardSurface::Paint)
+    {
+        return surface_prompt(b);
+    }
+    if let Some(c) = color {
+        if c.surface == "acrylic" {
+            if matches!(c.finish.as_str(), "matte" | "supermatte") {
+                return if c.is_wood_pattern() {
+                    "matte woodgrain acrylic panel"
+                } else {
+                    "ultra-matte acrylic cabinetry panel"
+                };
+            }
+            if matches!(c.finish.as_str(), "metallic" | "pearl") || c.pattern == "kl" {
+                return "high-gloss metallic acrylic lacquer";
+            }
+            if matches!(c.pattern.as_str(), "betong" | "tra") {
+                return "high-gloss concrete / travertine-effect acrylic lacquer";
+            }
+            return "high-gloss mirror-finish acrylic lacquer";
+        }
+        if c.surface == "veneer" {
+            return "natural wood veneer with matte PU clear coat";
+        }
+        if c.finish == "gloss" {
+            return if c.surface == "laminate" {
+                if c.pattern == "kl" {
+                    "high-gloss metallic architectural laminate"
+                } else if matches!(c.pattern.as_str(), "da" | "maicat") {
+                    "high-gloss veined stone / marble architectural laminate"
+                } else if c.is_wood_pattern() {
+                    "high-gloss woodgrain architectural laminate"
+                } else {
+                    "high-gloss architectural laminate"
+                }
+            } else {
+                "high-gloss mirror-finish architectural panel"
+            };
+        }
+        if matches!(c.pattern.as_str(), "betong" | "tra") {
+            return "matte textured concrete / travertine architectural finish";
+        }
+        if matches!(c.finish.as_str(), "metallic" | "pearl") || c.pattern == "kl" {
+            return "brushed metallic architectural laminate";
+        }
+        if c.finish == "stone" || matches!(c.pattern.as_str(), "da" | "maicat") {
+            return "veined stone / marble architectural panel";
+        }
+        if c.finish == "fabric" || c.pattern == "vai" {
+            return "fine woven textile-textured cabinetry panel";
+        }
+        if c.finish == "supermatte" {
+            return "ultra-matte velvet soft-touch finish";
+        }
+        if c.surface == "laminate" {
+            return if c.is_wood_pattern() { "textured woodgrain satin laminate" } else { "textured satin laminate" };
+        }
+        if c.surface == "melamine" {
+            return if c.is_wood_pattern() { "matte woodgrain melamine" } else { "matte solid-color melamine" };
+        }
+    }
+    board.map(surface_prompt).unwrap_or("matte architectural cabinetry surface")
 }
 
 /// Tạo bản tóm tắt vật liệu & bố cục phòng hiện tại (tiếng Việt để hiển thị cho người dùng xem trước).
@@ -394,7 +463,8 @@ pub fn scene_summary_for(d: &Design, lib: &Library, room_id: Option<u32>) -> Str
                 if let Some(f) = finish_label(&o.color, lib) {
                     desc.push_str(&format!(" — cánh/mặt ngoài: {f}"));
                 }
-                if !o.color2.is_empty() && o.color2 != o.color
+                if !o.color2.is_empty()
+                    && lib.book.resolve_color_id(&o.color2) != lib.book.resolve_color_id(&o.color)
                     && let Some(c2) = finish_label(&o.color2, lib)
                 {
                     desc.push_str(&format!(", thùng: {c2}"));
@@ -489,7 +559,9 @@ pub fn build_prompt_with_camera(
         let name = if !o.name.is_empty() { o.name.as_str() } else { o.product.as_ref().map_or("Cabinet", |p| p.name.as_str()) };
         let spec = o.spec.as_ref().or_else(|| o.product.as_ref().map(|p| &p.spec));
         let front_fin = finish_label(&o.color, lib).unwrap_or_else(|| "matching cabinetry finish".into());
-        let surf = spec.and_then(|sp| lib.book.board(&sp.front)).map(surface_prompt).unwrap_or("matte architectural cabinetry surface");
+        let front_col = lib.book.color(&o.color);
+        let front_board = spec.and_then(|sp| lib.book.board(&sp.front));
+        let surf = color_surface_prompt(front_col, front_board);
         let mut line = format!("- {name}: {front_fin} ({surf})");
         if let Some(sp) = spec {
             match sp.shape {

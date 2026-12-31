@@ -10,7 +10,7 @@ use crate::style::*;
 use crate::model::*;
 use crate::money::*;
 use rust_decimal::Decimal;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Khe hở quanh cánh / mặt ngăn kéo.
 const GAP: i64 = 3;
@@ -245,6 +245,10 @@ pub struct Exploded {
     panel_edits: BTreeMap<String, PanelEdit>,
     /// Bảng độ dày ván tra nhanh khi tấm đổi loại ván riêng.
     board_thick: BTreeMap<String, i64>,
+    /// Ánh xạ (ván gốc, mã màu ghi đè, cánh phay?) → (ván đích, nẹp đơn đích, nẹp ván đôi đích, độ dày) cho `PanelEdit.color` & `Zone.box_color`.
+    color_overrides: BTreeMap<(String, String, bool), (String, String, String, i64)>,
+    /// Tập mã nẹp khổ lớn (ván đôi ≥ 35 mm) để giữ đúng nẹp đôi khi ghi đè màu tấm.
+    wide_edges: BTreeSet<String>,
     /// Màu riêng của ô hiện tại: [màu cánh, màu thùng].
     zone_colors: [String; 2],
     /// Ghi đè tạm cho tấm kế tiếp (dùng cho ExtraPanel).
@@ -309,10 +313,31 @@ impl Exploded {
         if edit.as_ref().is_some_and(|e| e.omit) {
             return;
         }
-        let board_s = edit.as_ref().filter(|e| !e.board.is_empty()).map_or(board, |e| e.board.as_str()).to_string();
-        let t = if board_s != board { self.board_thick.get(&board_s).copied().unwrap_or(t) } else { t };
-        let edge_s = edit.as_ref().filter(|e| !e.edge.is_empty()).map_or(edge, |e| e.edge.as_str()).to_string();
         let color = edit.as_ref().filter(|e| !e.color.is_empty()).map(|e| e.color.clone()).unwrap_or_default();
+        let (board_s, edge_s, t) = if let Some(ed) = edit.as_ref() {
+            if !ed.board.is_empty() {
+                let nt = self.board_thick.get(&ed.board).copied().unwrap_or(t);
+                let es = if !ed.edge.is_empty() { ed.edge.clone() } else { edge.to_string() };
+                (ed.board.clone(), es, nt)
+            } else if !color.is_empty() {
+                let (rb, re, nt) = resolve_override_board(book, board, edge, &color, false);
+                let es = if !ed.edge.is_empty() {
+                    ed.edge.clone()
+                } else if edge.is_empty() {
+                    String::new()
+                } else if self.wide_edges.contains(edge) && !re.is_empty() {
+                    book.wide_edge_for(&re)
+                } else {
+                    re
+                };
+                (rb, es, if nt > 0 { nt } else { t })
+            } else {
+                let es = if !ed.edge.is_empty() { ed.edge.clone() } else { edge.to_string() };
+                (board.to_string(), es, t)
+            }
+        } else {
+            (board.to_string(), edge.to_string(), t)
+        };
         let note = edit.as_ref().map(|e| e.note.clone()).unwrap_or_default();
         let shift = edit.as_ref().map_or([0; 3], |e| e.shift);
         let o = [o[0] + shift[0], o[1] + shift[1], o[2] + shift[2]];
@@ -357,6 +382,10 @@ impl Exploded {
         ]);
         let mut board_s = board.to_string();
         let mut edge_s = edge.to_string();
+        let explicit_board = edit.as_ref().is_some_and(|ed| !ed.board.is_empty());
+        let explicit_edge = edit.as_ref().is_some_and(|ed| !ed.edge.is_empty());
+        let has_panel_color = edit.as_ref().is_some_and(|ed| !ed.color.is_empty());
+        let has_zone_box_color = next_color.is_none() && a.role == Role::Carcass && !self.zone_colors[1].is_empty();
         let mut color = next_color.unwrap_or_else(|| match a.role {
             Role::Front => self.zone_colors[0].clone(),
             Role::Carcass => self.zone_colors[1].clone(),
@@ -397,6 +426,20 @@ impl Exploded {
             }
             if !ed.note.is_empty() {
                 note = ed.note;
+            }
+        }
+        if !explicit_board && (has_panel_color || has_zone_box_color) && !color.is_empty()
+            && let Some((rb, re, wide_re, nt)) = self.color_overrides.get(&(board_s.clone(), color.clone(), style.milled()))
+        {
+            board_s = rb.clone();
+            if *nt > 0 {
+                t = *nt;
+            }
+            if !explicit_edge && !edge_s.is_empty() {
+                let next_edge = if self.wide_edges.contains(&edge_s) { wide_re } else { re };
+                if !next_edge.is_empty() {
+                    edge_s = next_edge.clone();
+                }
             }
         }
         let (el, ew) = (i64::from(band[0]) + i64::from(band[1]), i64::from(band[2]) + i64::from(band[3]));
@@ -811,11 +854,95 @@ fn count_wall_brackets(x: &mut Exploded, book: &PriceBook, n: i64) {
     }
 }
 
+/// Suy loại ván & nẹp tương ứng khi có mã màu ghi đè riêng (theo ô `Zone`, tấm `PanelEdit`, hoặc `ExtraPanel`)
+/// mà không chỉ định đích danh loại ván. Giữ nguyên ván kính/tính theo m² (`is_glass_like`),
+/// ván mỏng < 15 mm (hậu, đáy ngăn kéo `mdf9`), và ván sơn phay (`BoardSurface::Paint` + `milled`).
+fn resolve_override_board(
+    book: &PriceBook,
+    base_board: &str,
+    base_edge: &str,
+    raw_color: &str,
+    milled: bool,
+) -> (String, String, i64) {
+    let mut board = base_board.to_string();
+    let mut edge = base_edge.to_string();
+    if !raw_color.is_empty()
+        && !base_board.is_empty()
+        && let Some(col) = book.color(raw_color)
+    {
+        let cur_b = book.board(base_board);
+        let is_glass = cur_b.is_some_and(Board::is_glass_like);
+        let is_thin = cur_b.is_some_and(|b| b.thickness < 15);
+        let keep_milled_paint = milled && cur_b.is_some_and(|b| b.surface_kind() == BoardSurface::Paint);
+        if !is_glass
+            && !is_thin
+            && let Some(next) = book.board_for_color(col, base_board)
+            && !(keep_milled_paint && book.board(&next).is_some_and(Board::coated_cannot_mill))
+        {
+            board = next;
+            edge = book.edge_for_board(&board, &col.id, base_edge);
+        } else if !is_glass
+            && !keep_milled_paint
+            && !col.edge.is_empty()
+            && cur_b.is_some_and(|b| book.board_uses_color(b, &col.id))
+            && book.edge(&col.edge).is_some()
+        {
+            edge = col.edge.clone();
+        }
+    }
+    let t = book.board(&board).map_or(0, |b| b.thickness);
+    (board, edge, t)
+}
+
 pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
+    explode_colored(s, w, d, h, &[String::new(), String::new()], book)
+}
+
+pub fn explode_colored(s: &Spec, w: i64, d: i64, h: i64, colors: &[String; 2], book: &PriceBook) -> Exploded {
+    let panel_edits: BTreeMap<String, PanelEdit> = s.panel_edits.iter().map(|(k, e)| {
+        let mut ed = e.clone();
+        if !ed.color.is_empty() {
+            ed.color = book.resolve_color_id(&ed.color).to_string();
+        }
+        (k.clone(), ed)
+    }).collect();
+    let mut distinct_overrides: BTreeSet<String> = panel_edits
+        .values()
+        .filter(|e| !e.color.is_empty())
+        .map(|e| e.color.clone())
+        .collect();
+    for z in s.cabins.iter().flat_map(|c| c.zones.iter().chain(&c.up)) {
+        if !z.box_color.is_empty() {
+            distinct_overrides.insert(book.resolve_color_id(&z.box_color).to_string());
+        }
+    }
+    let mut color_overrides = BTreeMap::new();
+    let mut wide_edges = BTreeSet::new();
+    if !distinct_overrides.is_empty() {
+        wide_edges = book
+            .edges
+            .iter()
+            .filter(|e| e.width >= 35)
+            .map(|e| e.id.clone())
+            .collect();
+        for cid in &distinct_overrides {
+            for b in &book.boards {
+                for milled in [false, true] {
+                    let (rb, re, nt) = resolve_override_board(book, &b.id, "", cid, milled);
+                    if rb != b.id || !re.is_empty() {
+                        let wide_re = if re.is_empty() { String::new() } else { book.wide_edge_for(&re) };
+                        color_overrides.insert((b.id.clone(), cid.clone(), milled), (rb, re, wide_re, nt));
+                    }
+                }
+            }
+        }
+    }
     let mut x = Exploded {
         scope: "s".into(),
-        panel_edits: s.panel_edits.clone(),
+        panel_edits,
         board_thick: book.boards.iter().map(|b| (b.id.clone(), b.thickness)).collect(),
+        color_overrides,
+        wide_edges,
         ..Exploded::default()
     };
     let mut file = |at: String, cuts: &[Cut]| for c in cuts { x.cuts.entry(format!("{at}{}", c.on)).or_default().push(c.clone()) };
@@ -844,18 +971,36 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
         for ep in &s.extra_panels {
             let al = Axis::from_u8(ep.ax[0]);
             let aw = if ep.ax[1] == ep.ax[0] { if al == Axis::Y { Axis::Z } else { Axis::Y } } else { Axis::from_u8(ep.ax[1]) };
-            let board_id = if ep.board.is_empty() { if ep.front && !s.front.is_empty() { &s.front } else { &s.carcass } } else { &ep.board };
-            let edge_id = if ep.edge.is_empty() { if ep.front { &s.front_edge } else { &s.edge } } else { &ep.edge };
-            let t = book.board(board_id).map_or(17, |b| b.thickness);
+            let base_board = if ep.front && !s.front.is_empty() { s.front.as_str() } else { s.carcass.as_str() };
+            let base_edge = if ep.front { s.front_edge.as_str() } else { s.edge.as_str() };
+            let resolved_color = if ep.color.is_empty() { String::new() } else { book.resolve_color_id(&ep.color).to_string() };
+            let (board_id, edge_id) = if ep.board.is_empty() && !resolved_color.is_empty() {
+                let (rb, re, _) = resolve_override_board(book, base_board, base_edge, &resolved_color, false);
+                let edge = if ep.edge.is_empty() { re } else { ep.edge.clone() };
+                (rb, edge)
+            } else {
+                let board = if ep.board.is_empty() { base_board.to_string() } else { ep.board.clone() };
+                let edge = if ep.edge.is_empty() {
+                    if !ep.board.is_empty() {
+                        book.edge_for_board(&board, &resolved_color, base_edge)
+                    } else {
+                        base_edge.to_string()
+                    }
+                } else {
+                    ep.edge.clone()
+                };
+                (board, edge)
+            };
+            let t = book.board(&board_id).map_or(17, |b| b.thickness);
             let name = if ep.name.trim().is_empty() { "Tấm thêm" } else { ep.name.trim() };
             x.next_band = Some(ep.band);
-            if !ep.color.is_empty() {
-                x.next_color = Some(ep.color.clone());
+            if !resolved_color.is_empty() {
+                x.next_color = Some(resolved_color);
             }
             if !ep.note.is_empty() {
                 x.next_note = Some(ep.note.clone());
             }
-            x.put(name, board_id, t, ep.size[0], ep.size[1], edge_id, (0, 0), at(ep.o, al, aw, if ep.front { Role::Front } else { Role::Carcass }));
+            x.put(name, &board_id, t, ep.size[0], ep.size[1], &edge_id, (0, 0), at(ep.o, al, aw, if ep.front { Role::Front } else { Role::Carcass }));
         }
     }
     for p in &s.parts {
@@ -887,10 +1032,17 @@ pub fn explode(s: &Spec, w: i64, d: i64, h: i64, book: &PriceBook) -> Exploded {
         match book.board(&p.board) {
             None => notes.push(format!("{}: chưa chọn ván", p.name)),
             Some(b) if !b.by_area => {
+                let raw_color = if !p.color.is_empty() { p.color.as_str() } else { colors[usize::from(!p.front)].as_str() };
+                let color_id = book.resolve_color_id(raw_color);
+                let grain = book.effective_board_grain(&b.id, color_id);
                 let (sl, sw) = (b.sheet_l - 2 * book.rates.trim, b.sheet_w - 2 * book.rates.trim);
-                let fits = (p.l <= sl && p.w <= sw) || (!b.grain && p.w <= sl && p.l <= sw);
+                let fits = (p.l <= sl && p.w <= sw) || (!grain && p.w <= sl && p.l <= sw);
                 if !fits {
-                    notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{}", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
+                    if grain && !b.grain {
+                        notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{} (theo chiều vân màu đã chọn)", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
+                    } else {
+                        notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{}", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
+                    }
                 }
                 if p.edge_mm() > 0 && book.edge(&p.edge).is_none() {
                     notes.push(format!("{}: chưa chọn nẹp dán cạnh", p.name));
@@ -2226,7 +2378,7 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
     for (n, slot) in slots.iter().enumerate() {
         x.scope = format!("z{}.{}.{n}", k.i, k.ti);
         let (z, zh, zy) = (&slot.zone, slot.h, s.plinth + slot.y);
-        x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+        x.zone_colors = [k.book.resolve_color_id(&z.front_color).to_string(), k.book.resolve_color_id(&z.box_color).to_string()];
         let z_slide = if z.slide.is_empty() { s.slide.as_str() } else { z.slide.as_str() };
         let z_hinge = if z.hinge.is_empty() { s.hinge.as_str() } else { z.hinge.as_str() };
         for ex in &z.extras {
@@ -2292,10 +2444,20 @@ fn cabin_box(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
                 x.warn(format!("Đợt dài {wi} mm dễ võng, nên chia thêm khoang"));
             }
         }
-        let f = if z.front.is_empty() { s.front.as_str() } else { z.front.as_str() };
-        let z_fe = if z.front.is_empty() { fe.to_string() } else { k.book.edge_for_board(f, &z.front_color, fe) };
-        let fe = z_fe.as_str();
-        let tf = thick(f);
+        let z_fc = k.book.resolve_color_id(&z.front_color);
+        let (f_owned, z_fe, tf) = if !z.front.is_empty() {
+            let fb = z.front.clone();
+            let fe2 = k.book.edge_for_board(&fb, z_fc, fe);
+            let t2 = thick(&fb);
+            (fb, fe2, t2)
+        } else if !z_fc.is_empty() {
+            let z_milled = z.style.unwrap_or(s.style).milled()
+                || z.leaves.iter().any(|l| l.style.is_some_and(DoorStyle::milled));
+            resolve_override_board(k.book, &s.front, fe, z_fc, z_milled)
+        } else {
+            (s.front.clone(), fe.to_string(), thick(&s.front))
+        };
+        let (f, fe) = (f_owned.as_str(), z_fe.as_str());
         match z.kind {
             ZoneKind::Open | ZoneKind::Device => {}
             ZoneKind::Fixed => front(x, s, k.book, Face { name: "Mặt giả", board: f, edge: fe, t: tf, o: [x0 + 1, zy + 1, zf], w: mw - GAP, h: zh - GAP, motion: Motion::Fixed, look: (z.look(s, 0).0, Pull::None), bar: None, side: 3, end: 3 }),
@@ -2406,19 +2568,27 @@ fn explode_hood_bay(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
     let z = slot0.map(|sl| &sl.zone);
     x.scope = format!("z{}.{}.0", k.i, k.ti);
     if let Some(z) = z {
-        x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+        x.zone_colors = [k.book.resolve_color_id(&z.front_color).to_string(), k.book.resolve_color_id(&z.box_color).to_string()];
         for ex in &z.extras {
             x.hw(&ex.hw, ex.qty);
         }
     }
-    let f = z.filter(|z| !z.front.is_empty()).map_or(s.front.as_str(), |z| z.front.as_str());
-    let z_fe_owned = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
-        k.book.edge_for_board(f, &z.front_color, fe)
+    let z_fc = z.map_or("", |z| k.book.resolve_color_id(&z.front_color));
+    let (f_owned, z_fe_owned, tf) = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
+        let fb = z.front.clone();
+        let fe2 = k.book.edge_for_board(&fb, z_fc, fe);
+        let t2 = thick(&fb);
+        (fb, fe2, t2)
+    } else if !z_fc.is_empty() {
+        let z_milled = z.is_some_and(|z| {
+            z.style.unwrap_or(s.style).milled()
+                || z.leaves.iter().any(|l| l.style.is_some_and(DoorStyle::milled))
+        });
+        resolve_override_board(k.book, &s.front, fe, z_fc, z_milled)
     } else {
-        fe.to_string()
+        (s.front.clone(), fe.to_string(), thick(&s.front))
     };
-    let z_fe = z_fe_owned.as_str();
-    let tf = thick(f);
+    let (f, z_fe) = (f_owned.as_str(), z_fe_owned.as_str());
     let z_hinge = z.filter(|z| !z.hinge.is_empty()).map_or(s.hinge.as_str(), |z| z.hinge.as_str());
     let hood_led = s.led || z.is_some_and(|z| z.led);
 
@@ -2802,19 +2972,27 @@ fn explode_dish_bay(x: &mut Exploded, s: &Spec, b: &Bay, k: &CabinBox) {
     let z = slot0.map(|sl| &sl.zone);
     x.scope = format!("z{}.{}.0", k.i, k.ti);
     if let Some(z) = z {
-        x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+        x.zone_colors = [k.book.resolve_color_id(&z.front_color).to_string(), k.book.resolve_color_id(&z.box_color).to_string()];
         for ex in &z.extras {
             x.hw(&ex.hw, ex.qty);
         }
     }
-    let f = z.filter(|z| !z.front.is_empty()).map_or(s.front.as_str(), |z| z.front.as_str());
-    let z_fe_owned = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
-        k.book.edge_for_board(f, &z.front_color, fe)
+    let z_fc = z.map_or("", |z| k.book.resolve_color_id(&z.front_color));
+    let (f_owned, z_fe_owned, tf) = if let Some(z) = z.filter(|z| !z.front.is_empty()) {
+        let fb = z.front.clone();
+        let fe2 = k.book.edge_for_board(&fb, z_fc, fe);
+        let t2 = thick(&fb);
+        (fb, fe2, t2)
+    } else if !z_fc.is_empty() {
+        let z_milled = z.is_some_and(|z| {
+            z.style.unwrap_or(s.style).milled()
+                || z.leaves.iter().any(|l| l.style.is_some_and(DoorStyle::milled))
+        });
+        resolve_override_board(k.book, &s.front, fe, z_fc, z_milled)
     } else {
-        fe.to_string()
+        (s.front.clone(), fe.to_string(), thick(&s.front))
     };
-    let z_fe = z_fe_owned.as_str();
-    let tf = thick(f);
+    let (f, z_fe) = (f_owned.as_str(), z_fe_owned.as_str());
     let z_hinge = z.filter(|z| !z.hinge.is_empty()).map_or(s.hinge.as_str(), |z| z.hinge.as_str());
 
     // Cảnh báo kỹ thuật theo khổ tiêu chuẩn giá bát 2 tầng (600 / 700 / 800 / 900 mm).
@@ -3322,7 +3500,7 @@ fn sliding_body(x: &mut Exploded, s: &Spec, x_off: i64, [w, d, th]: [i64; 3], y0
             for (sn, slot) in slots.iter().enumerate() {
                 x.scope = format!("z{k}.0.{sn}");
                 let (z, zh, zy) = (&slot.zone, slot.h, s.plinth + slot.y);
-                x.zone_colors = [z.front_color.clone(), z.box_color.clone()];
+                x.zone_colors = [book.resolve_color_id(&z.front_color).to_string(), book.resolve_color_id(&z.box_color).to_string()];
                 let z_slide = if z.slide.is_empty() { s.slide.as_str() } else { z.slide.as_str() };
                 for ex in &z.extras {
                     x.hw(&ex.hw, ex.qty);
@@ -3722,17 +3900,21 @@ pub fn cost_of_colored(x: &Exploded, colors: &[String; 2], book: &PriceBook) -> 
     let mut edges: BTreeMap<(&str, &str), i64> = BTreeMap::new();
     for p in &x.parts {
         let raw_color = if !p.color.is_empty() { p.color.as_str() } else { colors[usize::from(!p.front)].as_str() };
+        let color_id = book.resolve_color_id(raw_color);
         let board_color = book
             .board(&p.board)
-            .and_then(|b| book.color_applies_to_board(b, raw_color))
+            .and_then(|b| book.color_applies_to_board(b, color_id))
             .filter(|col| col.price > 0)
             .map_or("", |col| col.id.as_str());
         *area.entry((&p.board, board_color)).or_default() += p.area_mm2();
         if p.edge_mm() > 0 && book.board(&p.board).is_some_and(|b| !b.by_area) {
-            let edge_color = book
-                .edge(&p.edge)
-                .and_then(|e| book.color_applies_to_edge(e, raw_color))
-                .map_or("", |col| col.id.as_str());
+            let edge_color = if book.board(&p.board).is_some_and(|b| book.board_uses_color(b, color_id)) {
+                book.edge(&p.edge)
+                    .and_then(|e| book.color_applies_to_edge(e, color_id))
+                    .map_or("", |col| col.id.as_str())
+            } else {
+                ""
+            };
             *edges.entry((&p.edge, edge_color)).or_default() += p.edge_mm();
         }
     }
@@ -3920,7 +4102,7 @@ pub fn calc_item(i: &Item, book: &PriceBook) -> ItemCalc {
         CostMode::None => None,
         CostMode::Manual => (i.manual_cost > 0 && !qty.is_zero()).then(|| to_vnd(qty * Decimal::from(i.manual_cost))),
         CostMode::Spec => {
-            let mut x = explode(&i.spec, i.w, i.d, i.h, book);
+            let mut x = explode_colored(&i.spec, i.w, i.d, i.h, &i.colors, book);
             if book.join.count {
                 for (id, n) in crate::joinery::drill(&x, book).hardware {
                     x.hw(id, n);
@@ -3935,27 +4117,21 @@ pub fn calc_item(i: &Item, book: &PriceBook) -> ItemCalc {
             let mut missing = false;
             let mut extra_notes = Vec::new();
             for p in &x.parts {
-                let raw_color = i.colors[usize::from(!p.front)].as_str();
+                let raw_color = if !p.color.is_empty() { p.color.as_str() } else { i.colors[usize::from(!p.front)].as_str() };
+                let color_id = book.resolve_color_id(raw_color);
                 match book.board(&p.board) {
                     None => missing = true,
                     Some(b) => {
-                        if book.effective_board_price(&b.id, raw_color) <= 0 {
+                        if book.effective_board_price(&b.id, color_id) <= 0 {
                             extra_notes.push(format!("Ván “{}” đang có giá nhập 0 đ nên chưa tính được giá vốn", b.name));
                             missing = true;
                         }
                         if !b.by_area {
-                            let grain = book.effective_board_grain(&b.id, raw_color);
-                            if grain != b.grain {
-                                let (sl, sw) = (b.sheet_l - 2 * book.rates.trim, b.sheet_w - 2 * book.rates.trim);
-                                let fits = (p.l <= sl && p.w <= sw) || (!grain && p.w <= sl && p.l <= sw);
-                                if !fits {
-                                    extra_notes.push(format!("{} {}×{} lớn hơn khổ tấm {}×{} (theo chiều vân màu đã chọn)", p.name, p.l, p.w, b.sheet_l, b.sheet_w));
-                                }
-                            }
                             if p.edge_mm() > 0 {
+                                let edge_cid = if book.board_uses_color(b, color_id) { color_id } else { "" };
                                 match book.edge(&p.edge) {
                                     None => missing = true,
-                                    Some(e) if book.effective_edge_price(&e.id, raw_color) <= 0 => {
+                                    Some(e) if book.effective_edge_price(&e.id, edge_cid) <= 0 => {
                                         extra_notes.push(format!("Nẹp “{}” đang có giá nhập 0 đ nên chưa tính được giá vốn", e.name));
                                         missing = true;
                                     }

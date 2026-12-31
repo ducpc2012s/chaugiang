@@ -3,7 +3,7 @@
 //!
 //! Toạ độ mặt bằng tính bằng mm, x sang phải, y xuống dưới (như nhìn bản vẽ).
 
-use crate::{calc::*, choices, edit, model::*, money::*, scene};
+use crate::{calc::*, catalog, choices, edit, model::*, money::*, scene};
 use rust_decimal::{Decimal, prelude::FromPrimitive};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -820,15 +820,17 @@ pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
             *c = "#f2efe9".into();
         }
     };
+    let clean_id = |s: &mut String, max: usize| *s = s.trim().chars().filter(|c| !c.is_control()).take(max).collect();
     for r in &mut d.rooms {
         clean(&mut r.name, 100);
+        clean_id(&mut r.floor, 60);
         for s in [&mut r.finish_ids.floor, &mut r.finish_ids.skirt, &mut r.finish_ids.ceiling, &mut r.finish_ids.paint] {
             clean(s, 60);
         }
         if r.pts.len() < 3 || r.pts.len() > 80 {
             return Err(format!("Phòng “{}” cần từ 3 đến 80 góc", r.name));
         }
-        if r.pts.iter().flatten().any(|v| v.abs() > MAX_POS as i64) {
+        if r.pts.iter().flatten().any(|v| v.unsigned_abs() > MAX_POS as u64) {
             return Err(format!("Phòng “{}” nằm quá xa", r.name));
         }
         r.wt.truncate(r.pts.len());
@@ -855,7 +857,7 @@ pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
         }
     }
     for w in &mut d.walls {
-        if [w.a, w.b].iter().flatten().any(|v| v.abs() > MAX_POS as i64) || w.a == w.b {
+        if [w.a, w.b].iter().flatten().any(|v| v.unsigned_abs() > MAX_POS as u64) || w.a == w.b {
             return Err("Tường tự do đặt sai vị trí".into());
         }
         size(w.h, "Chiều cao tường")?;
@@ -878,6 +880,7 @@ pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
     }
     for o in &mut d.objects {
         clean(&mut o.name, 200);
+        clean(&mut o.group, 80);
         clean(&mut o.stone_id, 60);
         if ![o.x, o.y, o.rot].iter().all(|v| v.is_finite() && v.abs() <= MAX_POS) || !(0..=MAX_MM).contains(&o.z) {
             return Err(format!("“{}” đặt sai vị trí", o.label()));
@@ -888,9 +891,10 @@ pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
             return Err(format!("Sâu phải từ 0 đến {MAX_MM} mm"));
         }
         if o.kind == PRODUCT {
-            if o.product.is_none() {
+            let Some(p) = o.product.as_deref_mut() else {
                 return Err("Sản phẩm thiếu dữ liệu mẫu, hãy tải lại trang".into());
-            }
+            };
+            edit::check_product_snapshot(p)?;
             if !o.color.is_empty() && !book.has_color(&o.color) {
                 o.color.clear();
             }
@@ -902,6 +906,9 @@ pub fn check_with_book(d: &mut Design, book: &PriceBook) -> Res {
             }
         } else if scene::decor(&o.kind).is_none() {
             return Err(format!("Không có mẫu “{}” trong thư viện", o.kind));
+        } else {
+            clean_id(&mut o.color, 80);
+            clean_id(&mut o.color2, 80);
         }
     }
     let mut ids: Vec<u32> = d.rooms.iter().flat_map(|r| std::iter::once(r.id).chain(r.openings.iter().map(|o| o.id))).chain(d.objects.iter().map(|o| o.id))
@@ -1047,27 +1054,32 @@ pub fn item_of(o: &Object, lib: &Library) -> Option<Item> {
     let mut spec = o.spec.clone().unwrap_or_else(|| p.spec.clone());
     if p.cost_mode == CostMode::Spec && o.spec.is_none() {
         if let Some(col) = lib.book.color(&o.color)
-            && !col.board.is_empty()
-            && lib.book.board(&col.board).is_some()
             && !spec.front.is_empty()
-            && !lib.book.board(&spec.front).is_some_and(|b| b.by_area)
         {
-            spec.front = col.board.clone();
-            spec.front_edge = lib.book.edge_for_board(&col.board, &col.id, &spec.front_edge);
+            let cur_b = lib.book.board(&spec.front);
+            let is_glass = cur_b.is_some_and(|b| b.is_glass_like());
+            let keep_milled_paint = spec.style.milled()
+                && cur_b.is_some_and(|b| b.surface_kind() == BoardSurface::Paint);
+            if !is_glass
+                && let Some(next) = lib.book.board_for_color(col, &spec.front)
+                && !(keep_milled_paint && lib.book.board(&next).is_some_and(|b| b.coated_cannot_mill()))
+            {
+                spec.front = next;
+                spec.front_edge = lib.book.edge_for_board(&spec.front, &col.id, &spec.front_edge);
+            }
         }
         if let Some(col) = lib.book.color(&o.color2)
-            && !col.board.is_empty()
-            && lib.book.board(&col.board).is_some()
             && !spec.carcass.is_empty()
-            && !lib.book.board(&spec.carcass).is_some_and(|b| b.by_area)
+            && !lib.book.board(&spec.carcass).is_some_and(|b| b.is_glass_like())
+            && let Some(next) = lib.book.board_for_color(col, &spec.carcass)
         {
-            spec.carcass = col.board.clone();
-            spec.edge = lib.book.edge_for_board(&col.board, &col.id, &spec.edge);
+            spec.carcass = next;
+            spec.edge = lib.book.edge_for_board(&spec.carcass, &col.id, &spec.edge);
         }
     }
     let mut i = Item { w: o.w, d: o.d, h: o.h, spec, name: o.label(), ..edit::item_from(p, 0) };
     if p.cost_mode == CostMode::Spec {
-        let code = |c: &String| if lib.book.has_color(c) { c.clone() } else { String::new() };
+        let code = |c: &String| if lib.book.has_color(c) { lib.book.resolve_color_id(c).to_string() } else { String::new() };
         i.colors = [code(&o.color), code(&o.color2)];
         let spec_changed = i.spec != p.spec;
         // Bất kỳ tuỳ biến nào về cấu tạo, kích thước ngoài chiều đo, hoặc mã màu có giá riêng đều tự chuyển sang giá vốn + lợi nhuận.
@@ -1240,7 +1252,7 @@ fn merge_spec(cur: &mut Spec, base: &Spec, new: &Spec) {
         modules, drawer_modules, drawers_per_module, open_modules, inner_drawers,
         shelves, doors_per_module, top_rails, band_all, plinth, upper_h, end_panels,
         hinge, slide, handle, leg, sliding, slider, track, arm,
-        cabins, ends, parts, extras, style, pull, leaves, cuts, plan, recess, wall_mount,
+        cabins, ends, parts, extras, style, pull, pull_pos, leaves, cuts, plan, recess, wall_mount,
         led, wall_style, altar_style, panel_edits, extra_panels
     );
 }
@@ -1704,7 +1716,7 @@ pub fn sample(lib: &Library) -> Design {
         } else {
             let Some(p) = lib.products.iter().find(|p| p.id == kind) else { return };
             let [w, dd, h] = size.unwrap_or([p.w, p.d, p.h]);
-            let col = if color.is_empty() { "soi" } else { color };
+            let col = if color.is_empty() { catalog::DEFAULT_WOOD_ID } else { color };
             let is_solid = lib.book.color(col).is_some_and(|c| !matches!(c.pattern.as_str(), "go" | "goth"));
             let spec = if is_solid && p.spec.front == "mdf17v" && lib.book.board("mdf17t").is_some() {
                 let mut s = p.spec.clone();
@@ -1714,14 +1726,14 @@ pub fn sample(lib: &Library) -> Design {
                 None
             };
             Object {
-                kind: PRODUCT.into(), w, d: dd, h, z: z.unwrap_or(p.elev), color: col.into(), color2: "trang".into(),
+                kind: PRODUCT.into(), w, d: dd, h, z: z.unwrap_or(p.elev), color: col.into(), color2: catalog::DEFAULT_WHITE_ID.into(),
                 product: Some(Box::new(p.clone())), spec, stone: p.spec.top_rails, ..Object::default()
             }
         };
         d.objects.push(Object { id: oid, x, y, rot, ..o });
     };
-    put("bep-duoi", 5500.0, 300.0, 0.0, None, Some([3000, 600, 810]), "xanh-reu");
-    put("bep-tren", 5500.0, 175.0, 0.0, None, Some([3000, 350, 800]), "soi");
+    put("bep-duoi", 5500.0, 300.0, 0.0, None, Some([3000, 600, 810]), "ac-mel-ms-216-zn");
+    put("bep-tren", 5500.0, 175.0, 0.0, None, Some([3000, 350, 800]), "ac-388ev");
     put("kinh-op", 5500.0, 4.0, 0.0, None, Some([3000, 0, 600]), "");
     put("tu-lanh", 3530.0, 360.0, 0.0, None, None, "");
     put("bep-tu", 6300.0, 310.0, 0.0, None, None, "");
@@ -1731,23 +1743,23 @@ pub fn sample(lib: &Library) -> Design {
         put("ghe-an", x, y, r, None, None, "");
     }
     put("den-tha", 5500.0, 2500.0, 0.0, None, None, "");
-    put("ke-tv", 1700.0, 200.0, 0.0, None, Some([2200, 400, 400]), "oc-cho");
+    put("ke-tv", 1700.0, 200.0, 0.0, None, Some([2200, 400, 400]), "ac-440rl");
     put("tv", 1700.0, 35.0, 0.0, None, None, "");
     put("tham", 1350.0, 2150.0, 0.0, None, Some([2300, 1500, 12]), "");
     put("sofa", 1300.0, 3250.0, 180.0, None, None, "");
     put("ban-tra", 1350.0, 2100.0, 0.0, None, Some([1000, 550, 400]), "");
-    put("tu-giay", 5650.0, 3625.0, 180.0, None, Some([1200, 350, 1200]), "soi");
+    put("tu-giay", 5650.0, 3625.0, 180.0, None, Some([1200, 350, 1200]), "ac-388ev");
     put("cay", 300.0, 300.0, 0.0, None, Some([500, 500, 1300]), "");
-    put("tu-ao", 1300.0, 7000.0, 180.0, None, Some([2600, 600, 2400]), "soi");
-    put("giuong", 2575.0, 5450.0, 90.0, None, None, "oc-cho");
-    put("tab", 3400.0, 6500.0, 90.0, None, None, "oc-cho");
+    put("tu-ao", 1300.0, 7000.0, 180.0, None, Some([2600, 600, 2400]), "ac-388ev");
+    put("giuong", 2575.0, 5450.0, 90.0, None, None, "ac-440rl");
+    put("tab", 3400.0, 6500.0, 90.0, None, None, "ac-440rl");
     put("rem", 70.0, 5600.0, 270.0, None, Some([2200, 140, 2600]), "");
-    put("tu-ao-lua", 6675.0, 6300.0, 90.0, None, Some([2000, 650, 2400]), "xanh-bac");
-    put("giuong-12", 4750.0, 6275.0, 180.0, None, None, "tan-bi");
-    put("ban", 6300.0, 4200.0, 0.0, None, None, "tan-bi");
+    put("tu-ao-lua", 6675.0, 6300.0, 90.0, None, Some([2000, 650, 2400]), "gml-mel-ml-217");
+    put("giuong-12", 4750.0, 6275.0, 180.0, None, None, "mp-mel-mh202");
+    put("ban", 6300.0, 4200.0, 0.0, None, None, "mp-mel-mh202");
     put("ghe-xoay", 6300.0, 4750.0, 180.0, None, None, "");
     put("may-tinh", 6300.0, 4050.0, 0.0, None, None, "");
-    put("tu-lavabo", 8750.0, 700.0, 90.0, None, None, "soi");
+    put("tu-lavabo", 8750.0, 700.0, 90.0, None, None, "ac-388ev");
     put("lavabo", 8800.0, 700.0, 90.0, None, None, "");
     put("bon-cau", 8650.0, 1600.0, 90.0, None, None, "");
     d.next_id = oid;

@@ -196,14 +196,24 @@ fn card(p: &Product, lib: &Library) -> Value {
 
 /// Lưu một tủ đã chỉnh thành mẫu trong bảng giá để dùng lại. Trùng tên thì ghi đè mẫu cũ của xưởng.
 pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> {
-    o.name = o.name.trim().chars().take(200).collect();
+    o.name = o.name.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+    o.color = o.color.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    o.color2 = o.color2.trim().chars().filter(|c| !c.is_control()).take(80).collect();
     if o.name.is_empty() {
         return Err(Err::User("Hãy đặt tên cho mẫu tủ".into()));
     }
     if let Some(s) = &o.spec {
         crate::edit::check_spec(s)?;
     }
-    if o.kind != PRODUCT || ![o.w, o.d, o.h].iter().all(|v| (1..=30_000).contains(v)) || !(0..=30_000).contains(&o.z) {
+    if let Some(p) = o.product.as_deref_mut() {
+        crate::edit::check_product_snapshot(p)?;
+    }
+    if o.kind != PRODUCT
+        || !(1..=30_000).contains(&o.w)
+        || !(0..=30_000).contains(&o.d)
+        || !(1..=30_000).contains(&o.h)
+        || !(0..=5_000).contains(&o.z)
+    {
         return Err(Err::User("Kích thước tủ chưa hợp lệ".into()));
     }
     let s = app.store();
@@ -211,8 +221,9 @@ pub async fn keep(State(app): S, Json(mut o): Json<Object>) -> Res<Json<Value>> 
     let i = item_of(&o, &lib).ok_or(Err::NotFound)?;
     let desc = crate::edit::describe(&i.spec, &lib.book);
     let p = crate::edit::keep_product(&mut lib, Item { desc, ..i }, "Mẫu của xưởng", o.z)?;
+    let out = card(&p, &lib);
     s.save_library(&lib)?;
-    Ok(Json(card(&p, &lib)))
+    Ok(Json(out))
 }
 
 /// Lưu một cụm tủ thành Combo của xưởng để kéo thả dùng lại ở các công trình khác.
@@ -225,8 +236,9 @@ pub async fn keep_combo(State(app): S, Json(combo): Json<Combo>) -> Res<Json<Val
     } else {
         lib.combos.push(saved.clone());
     }
+    let card = crate::combos::combo_card(&saved, &lib);
     s.save_library(&lib)?;
-    Ok(Json(crate::combos::combo_card(&saved, &lib)))
+    Ok(Json(card))
 }
 
 #[derive(Deserialize)]
@@ -246,8 +258,16 @@ pub async fn del_combo(State(app): S, Json(req): Json<DelCombo>) -> Res<Json<Val
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize, Default)]
+pub struct DataQuery {
+    #[serde(default)]
+    slim: String,
+}
+
 /// Dữ liệu mở trang: bản vẽ, thư viện, màu sắc, vật tư chọn được.
-pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
+/// Hỗ trợ `?slim=1` (opt-in) để bỏ qua `finishes` & `colorMeta` trùng lặp khi client đã tải `/api/colors`.
+pub async fn data(State(app): S, Path(id): Path<i64>, Query(q): Query<DataQuery>) -> Res<Json<Value>> {
+    let slim = matches!(q.slim.trim(), "1" | "true" | "yes");
     let s = app.store();
     let (d, rev) = load(&s, id)?;
     let (lib, set, library_rev) = (s.library()?, s.settings()?, s.library_rev()?);
@@ -265,17 +285,37 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
     let decor: Vec<Value> = scene::DECOR.iter().map(|e| json!({ "item": e, "prims": scene::decor_prims(e.kind, (e.size[0], e.size[1], e.size[2])) })).collect();
     let named = |v: Vec<(&str, &str)>| -> Vec<Value> { v.into_iter().map(|(id, name)| json!([id, name])).collect() };
     let hw = |k: HwKind| named(lib.book.hardware.iter().filter(|h| h.kind == k).map(|h| (h.id.as_str(), h.name.as_str())).collect());
-    let finishes: Vec<Value> = if lib.book.colors.is_empty() {
-        scene::FINISHES.iter().map(|f| json!(f)).collect()
+    let finishes: Vec<Value> = if slim {
+        Vec::new()
+    } else if lib.book.colors.is_empty() {
+        scene::FINISHES
+            .iter()
+            .map(|f| json!([f.0, f.1, f.2, f.3, f.4, "", "", "", 0u8]))
+            .collect()
     } else {
-        lib.book.colors.iter().map(|c| json!([c.id, c.short_label(), c.hex, c.pattern, c.group])).collect()
+        lib.book
+            .colors
+            .iter()
+            .map(|c| json!([c.id, c.short_label(), c.hex, c.pattern, c.group, c.surface, c.finish, c.tex, c.tex_aspect]))
+            .collect()
     };
-    let color_meta: serde_json::Map<String, Value> = lib.book.colors.iter().map(|c| {
-        (c.id.clone(), json!({
-            "sku": c.sku, "brand": c.brand, "name": c.name, "display": c.display_name(),
-            "board": c.board, "edge": c.edge, "price": c.price, "edge_price": c.edge_price, "grain": c.grain,
-        }))
-    }).collect();
+    let color_meta: serde_json::Map<String, Value> = if slim {
+        serde_json::Map::new()
+    } else {
+        lib.book
+            .colors
+            .iter()
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    json!({
+                        "sku": c.sku, "brand": c.brand, "name": c.name, "display": c.display_name(),
+                        "board": c.board, "edge": c.edge, "price": c.price, "edge_price": c.edge_price, "grain": c.grain,
+                    }),
+                )
+            })
+            .collect()
+    };
     let board_meta: serde_json::Map<String, Value> = lib.book.boards.iter().map(|b| {
         (b.id.clone(), json!({
             "default_edge": b.default_edge, "surface": b.surface_kind().code(),
@@ -327,6 +367,10 @@ pub async fn data(State(app): S, Path(id): Path<i64>) -> Res<Json<Value>> {
         m.insert("diagHinge".into(), json!(lib.book.bindings.diag_hinge));
         m.insert("company".into(), json!(set.company.name));
         m.insert("ai".into(), ai_meta(&set));
+        m.insert("colorAliases".into(), json!(crate::catalog::legacy_alias_map()));
+        m.insert("defaultColor".into(), json!(crate::catalog::DEFAULT_WOOD_ID));
+        m.insert("defaultWhite".into(), json!(crate::catalog::DEFAULT_WHITE_ID));
+        m.insert("colorsUrl".into(), json!("/api/colors"));
     }
     Ok(Json(out))
 }
@@ -377,9 +421,10 @@ pub async fn save(State(app): S, Path(id): Path<i64>, Json(b): Json<Save>) -> Re
     let (lib, set) = (s.library()?, s.settings()?);
     let mut d = Design { id, ..b.design };
     crate::design::check_with_book(&mut d, &lib.book)?;
+    let info = full_info(&s, &d, &lib, &set)?;
     let rev = if d == old { rev } else { s.put_design(&d)? };
     let library_rev = s.library_rev()?;
-    Ok(Json(json!({ "rev": rev, "library_rev": library_rev, "info": full_info(&s, &d, &lib, &set)? })).into_response())
+    Ok(Json(json!({ "rev": rev, "library_rev": library_rev, "info": info })).into_response())
 }
 
 /// Yêu cầu dựng hình một vật.

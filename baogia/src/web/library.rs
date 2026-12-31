@@ -230,70 +230,438 @@ fn boards(l: &Library) -> Html {
     }
 }
 
+const COLORS_PER_PAGE: usize = 50;
+const MAIN_BRANDS: [&str; 4] = ["An Cường", "Minh Long", "Mộc Phát", "Ba Thanh"];
+const COLOR_SURFACES: [(&str, &str, &str); 5] = [
+    ("melamine", "Melamine", "MEL"),
+    ("laminate", "Laminate", "LAM"),
+    ("acrylic", "Acrylic", "ACR"),
+    ("veneer", "Veneer", "VEN"),
+    ("khac", "Khác", "KHÁC"),
+];
+const COLOR_PATTERN_FILTERS: [(&str, &str); 6] = [
+    ("go", "Vân gỗ"),
+    ("tr", "Đơn sắc"),
+    ("da", "Vân đá"),
+    ("vai", "Vân vải"),
+    ("kl", "Kim loại"),
+    ("khac", "Trang trí"),
+];
+
+fn is_workshop_sku(c: &BoardColor) -> bool {
+    let b = c.brand.trim();
+    b.is_empty() || !MAIN_BRANDS.contains(&b) || !crate::catalog::has_builtin_id(&c.id)
+}
+
+fn norm_surface(s: &str) -> &'static str {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("melamine") {
+        "melamine"
+    } else if s.eq_ignore_ascii_case("laminate") {
+        "laminate"
+    } else if s.eq_ignore_ascii_case("acrylic") {
+        "acrylic"
+    } else if s.eq_ignore_ascii_case("veneer") {
+        "veneer"
+    } else {
+        "khac"
+    }
+}
+
+fn surface_meta(s: &str) -> (&'static str, &'static str, &'static str) {
+    let code = norm_surface(s);
+    COLOR_SURFACES
+        .iter()
+        .copied()
+        .find(|(c, _, _)| *c == code)
+        .unwrap_or(("khac", "Khác", "KHÁC"))
+}
+
+fn matches_pattern(pattern: &str, van: &str) -> bool {
+    match van {
+        "" => true,
+        "go" => matches!(pattern, "go" | "goth"),
+        "tr" => pattern.is_empty(),
+        "da" => matches!(pattern, "da" | "tra"),
+        "vai" => pattern == "vai",
+        "kl" => pattern == "kl",
+        "khac" => !matches!(pattern, "" | "go" | "goth" | "da" | "tra" | "vai" | "kl"),
+        other => pattern == other,
+    }
+}
+
+fn valid_tex_hash(tex: &str) -> bool {
+    tex.len() == 16 && tex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn pattern_keywords(pat: &str) -> &'static str {
+    match pat.trim() {
+        "go" | "goth" => "van go",
+        "" => "don sac mau tron",
+        "da" => "van da",
+        "tra" => "van da travertine",
+        "vai" => "van vai",
+        "kl" => "kim loai",
+        "betong" => "be tong trang tri",
+        "maicat" => "terrazzo trang tri",
+        _ => "trang tri",
+    }
+}
+
+fn matches_multi_tokens(hay: &str, tokens: &[&str]) -> bool {
+    let words: Vec<&str> = hay
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    tokens.iter().all(|tk| {
+        if tk.bytes().any(|b| b.is_ascii_digit()) {
+            hay.contains(tk)
+        } else if tk.chars().count() <= 2 {
+            words.contains(tk)
+        } else {
+            words.iter().any(|w| *w == *tk || w.starts_with(tk))
+        }
+    })
+}
+
+fn color_haystack(c: &BoardColor) -> String {
+    let (surf_code, surf_label, _) = surface_meta(&c.surface);
+    let pat_kw = pattern_keywords(&c.pattern);
+    let mut raw = String::with_capacity(
+        c.brand.len()
+            + c.sku.len()
+            + c.name.len()
+            + c.id.len()
+            + surf_code.len()
+            + surf_label.len()
+            + c.subline.len()
+            + c.pattern.len()
+            + pat_kw.len()
+            + 24,
+    );
+    for part in [
+        c.brand.as_str(),
+        c.sku.as_str(),
+        c.name.as_str(),
+        c.id.as_str(),
+        surf_code,
+        surf_label,
+        c.subline.as_str(),
+        c.pattern.as_str(),
+        pat_kw,
+    ] {
+        if !part.is_empty() {
+            if !raw.is_empty() {
+                raw.push(' ');
+            }
+            raw.push_str(part);
+        }
+    }
+    if is_workshop_sku(c) {
+        raw.push_str(" xuong");
+    }
+    crate::catalog::fold_vi(&raw).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn colors_url(q: &str, hang: &str, bm: &str, van: &str, gia: &str, loai: &str, p: usize) -> String {
+    let mut u = String::from("/bang-gia?nhom=mau-van");
+    for (k, v) in [
+        ("q", q.trim()),
+        ("hang", hang.trim()),
+        ("bm", bm.trim()),
+        ("van", van.trim()),
+        ("gia", gia.trim()),
+        ("loai", loai.trim()),
+    ] {
+        if !v.is_empty() {
+            u.push('&');
+            u.push_str(k);
+            u.push('=');
+            u.push_str(&enc(v));
+        }
+    }
+    if p > 1 {
+        u.push_str(&format!("&p={p}"));
+    }
+    u
+}
+
+fn page_slots(page: usize, total_pages: usize) -> Vec<Option<usize>> {
+    let mut nums = vec![1usize, total_pages];
+    let lo = page.saturating_sub(2).max(1);
+    let hi = page.saturating_add(2).min(total_pages);
+    for n in lo..=hi {
+        nums.push(n);
+    }
+    nums.sort_unstable();
+    nums.dedup();
+    let mut out = Vec::with_capacity(nums.len() + 2);
+    for (idx, n) in nums.iter().copied().enumerate() {
+        if idx > 0 && n > nums[idx - 1] + 1 {
+            out.push(None);
+        }
+        out.push(Some(n));
+    }
+    out
+}
+
 fn colors(l: &Library, g: &Group) -> Html {
     let mut groups: Vec<&str> = Vec::new();
     for c in &l.book.colors {
-        if !groups.contains(&c.group.as_str()) {
+        if !c.group.is_empty() && !groups.contains(&c.group.as_str()) {
             groups.push(&c.group);
         }
     }
-    let find = g.q.trim().to_lowercase();
-    let shown = |c: &&BoardColor| {
-        if find.is_empty() {
-            g.loai.is_empty() || g.loai == c.group
-        } else {
-            c.name.to_lowercase().contains(&find)
-                || c.sku.to_lowercase().contains(&find)
-                || c.brand.to_lowercase().contains(&find)
-                || c.group.to_lowercase().contains(&find)
+    let q_trim = g.q.trim();
+    let hang_trim = g.hang.trim();
+    let bm_trim = g.bm.trim();
+    let van_trim = g.van.trim();
+    let gia_trim = g.gia.trim();
+    let loai_trim = g.loai.trim();
+
+    let hang_folded = crate::catalog::fold_vi(hang_trim);
+    let bm_folded = crate::catalog::fold_vi(bm_trim);
+    let van_norm = van_trim.to_ascii_lowercase();
+    let only_custom = gia_trim == "1";
+    let find = crate::catalog::fold_vi(q_trim).split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let has_workshop = l.book.colors.iter().any(is_workshop_sku);
+    let custom_count = l
+        .book
+        .colors
+        .iter()
+        .filter(|c| c.has_custom_price() || !crate::catalog::has_builtin_id(&c.id))
+        .count();
+    let priced_count = l.book.colors.iter().filter(|c| c.has_custom_price()).count();
+
+    let subset: Vec<&BoardColor> = l
+        .book
+        .colors
+        .iter()
+        .filter(|c| {
+            if !loai_trim.is_empty() && c.group != loai_trim {
+                return false;
+            }
+            if !hang_folded.is_empty() {
+                if hang_folded == "xuong" {
+                    if !is_workshop_sku(c) {
+                        return false;
+                    }
+                } else if crate::catalog::fold_vi(c.brand.trim()) != hang_folded {
+                    return false;
+                }
+            }
+            if !bm_folded.is_empty() && norm_surface(&c.surface) != bm_folded {
+                return false;
+            }
+            if !van_norm.is_empty() && !matches_pattern(&c.pattern, &van_norm) {
+                return false;
+            }
+            if only_custom && !(c.has_custom_price() || !crate::catalog::has_builtin_id(&c.id)) {
+                return false;
+            }
+            true
+        })
+        .collect();
+
+    let filtered: Vec<&BoardColor> = if find.is_empty() {
+        subset
+    } else {
+        let tokens: Vec<&str> = find.split(' ').collect();
+        let indexed: Vec<(&BoardColor, String)> =
+            subset.into_iter().map(|c| (c, color_haystack(c))).collect();
+        let mut hits: Vec<&BoardColor> =
+            indexed.iter().filter(|(_, h)| h.contains(&find)).map(|(c, _)| *c).collect();
+        if hits.is_empty() && tokens.len() > 1 {
+            hits = indexed
+                .iter()
+                .filter(|(_, h)| matches_multi_tokens(h, &tokens))
+                .map(|(c, _)| *c)
+                .collect();
+        }
+        hits
+    };
+
+    let total_all = l.book.colors.len();
+    let total_filtered = filtered.len();
+    let total_pages = total_filtered.div_ceil(COLORS_PER_PAGE).max(1);
+    let page = g.p.clamp(1, total_pages);
+    let start = (page - 1) * COLORS_PER_PAGE;
+    let end = (start + COLORS_PER_PAGE).min(total_filtered);
+    let mut page_rows: Vec<&BoardColor> =
+        if start < total_filtered { filtered[start..end].to_vec() } else { Vec::new() };
+
+    let mut pinned_sel = false;
+    if !g.sel.is_empty()
+        && !page_rows.iter().any(|c| c.id == g.sel)
+        && let Some(sel_color) = l.book.colors.iter().find(|c| c.id == g.sel)
+    {
+        page_rows.insert(0, sel_color);
+        if page_rows.len() > COLORS_PER_PAGE {
+            page_rows.pop();
+        }
+        pinned_sel = true;
+    }
+
+    let has_filters = !q_trim.is_empty()
+        || !hang_trim.is_empty()
+        || !bm_trim.is_empty()
+        || !van_trim.is_empty()
+        || only_custom
+        || !loai_trim.is_empty();
+
+    let range_text = if total_filtered == 0 {
+        "Đang xem 0 / 0 mã".to_string()
+    } else {
+        format!(
+            "Đang xem {}–{} / {} mã",
+            fmt_money((start + 1) as i64),
+            fmt_money(end as i64),
+            fmt_money(total_filtered as i64)
+        )
+    };
+
+    let render_pager = || -> Html {
+        let slots = page_slots(page, total_pages);
+        html! {
+            div.mau-pager-bar data-total=(total_filtered) data-page=(page) data-pages=(total_pages) {
+                span.mau-range { (range_text) }
+                @if total_pages > 1 {
+                    nav.pager aria-label="Phân trang mã màu" data-total=(total_filtered) data-page=(page) data-pages=(total_pages) {
+                        @if page > 1 {
+                            a.pg-btn href=(colors_url(q_trim, hang_trim, bm_trim, van_trim, if only_custom { "1" } else { "" }, loai_trim, page - 1)) { "« Trước" }
+                        } @else {
+                            span.pg-btn.off aria-disabled="true" { "« Trước" }
+                        }
+                        @for slot in &slots {
+                            @match slot {
+                                None => span.pg-gap aria-hidden="true" { "…" },
+                                Some(n) if *n == page => {
+                                    a.pg-num aria-current="page" href=(colors_url(q_trim, hang_trim, bm_trim, van_trim, if only_custom { "1" } else { "" }, loai_trim, *n)) { (n) }
+                                }
+                                Some(n) => {
+                                    a.pg-num href=(colors_url(q_trim, hang_trim, bm_trim, van_trim, if only_custom { "1" } else { "" }, loai_trim, *n)) { (n) }
+                                }
+                            }
+                        }
+                        @if page < total_pages {
+                            a.pg-btn href=(colors_url(q_trim, hang_trim, bm_trim, van_trim, if only_custom { "1" } else { "" }, loai_trim, page + 1)) { "Sau »" }
+                        } @else {
+                            span.pg-btn.off aria-disabled="true" { "Sau »" }
+                        }
+                    }
+                }
+            }
         }
     };
+
+    let gia_active = if only_custom { "1" } else { "" };
     let left = html! {
         form.tim method="get" action="/bang-gia" {
             input type="hidden" name="nhom" value="mau-van";
+            @if !hang_trim.is_empty() { input type="hidden" name="hang" value=(hang_trim); }
+            @if !bm_trim.is_empty() { input type="hidden" name="bm" value=(bm_trim); }
+            @if !van_trim.is_empty() { input type="hidden" name="van" value=(van_trim); }
+            @if only_custom { input type="hidden" name="gia" value="1"; }
             div.search-box {
                 (icons::search())
-                input type="search" name="q" value=(g.q) placeholder="Tìm mã màu, hãng, tên…" aria-label="Tìm mã màu ván";
+                input type="search" name="q" value=(g.q) placeholder="Tìm mã màu, tên, hãng (vd: 388, sồi, PARC 01)…" aria-label="Tìm mã màu ván";
+                button.icon-btn.sm type="submit" title="Tìm" aria-label="Tìm" { (icons::search()) }
             }
         }
-        nav.loc aria-label="Nhóm màu ván" {
-            a href="/bang-gia?nhom=mau-van" aria-current=[(g.loai.is_empty() && find.is_empty()).then_some("true")] { "Tất cả (" (l.book.colors.len()) ")" }
-            @for x in &groups { a href={ "/bang-gia?nhom=mau-van&loai=" (enc(x)) } aria-current=[(g.loai == *x && find.is_empty()).then_some("true")] { (x) } }
+        span.mau-meta data-total=(total_filtered) data-page=(page) data-pages=(total_pages) { (range_text) }
+        @if has_filters {
+            a.link.nho href="/bang-gia?nhom=mau-van" { "Xoá bộ lọc" }
         }
     };
+
+    let bulk_note = html! {
+        small.mute {
+            "Áp dụng cho toàn bộ " (fmt_money(priced_count as i64)) " mã đang có giá riêng trong bảng giá (không giới hạn theo trang hay bộ lọc)."
+        }
+    };
+
     let patterns = [
         ("", "Màu trơn"),
         ("go", "Vân gỗ"),
         ("goth", "Vân gỗ thẳng"),
         ("da", "Vân đá"),
-        ("tra", "Kính / gương màu"),
-        ("maicat", "Vân cát"),
+        ("tra", "Đá Travertine"),
+        ("maicat", "Terrazzo / trang trí"),
         ("betong", "Bê tông"),
         ("vai", "Vân vải"),
         ("kl", "Kim loại"),
     ];
-    let board_opts = || std::iter::once(("", "Theo ván của tủ")).chain(l.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())));
-    let edge_opts = || std::iter::once(("", "Theo nẹp mặc định")).chain(l.book.edges.iter().map(|e| (e.id.as_str(), e.name.as_str())));
+    let board_opts = || {
+        std::iter::once(("", "Theo ván của tủ"))
+            .chain(l.book.boards.iter().map(|b| (b.id.as_str(), b.name.as_str())))
+    };
+    let edge_opts = || {
+        std::iter::once(("", "Theo nẹp mặc định"))
+            .chain(l.book.edges.iter().map(|e| (e.id.as_str(), e.name.as_str())))
+    };
     let grain_opts = [("", "Theo ván"), ("1", "Có vân"), ("0", "Không vân")];
+
     html! {
-        (tools("color", "Thêm mã màu", "giá nhập riêng mã màu", true, left, None))
+        (tools("color", "Thêm mã màu", "giá nhập riêng mã màu", true, left, Some(bulk_note)))
+        div.mau-filters {
+            div.mau-frow {
+                nav.loc aria-label="Lọc theo hãng" {
+                    a href=(colors_url(q_trim, "", bm_trim, van_trim, gia_active, "", 1)) aria-current=[hang_folded.is_empty().then_some("true")] {
+                        "Tất cả (" (fmt_money(total_all as i64)) ")"
+                    }
+                    @for b in MAIN_BRANDS {
+                        @let active = hang_folded == crate::catalog::fold_vi(b);
+                        a href=(colors_url(q_trim, if active { "" } else { b }, bm_trim, van_trim, gia_active, "", 1)) aria-current=[active.then_some("true")] { (b) }
+                    }
+                    @if has_workshop || hang_folded == "xuong" {
+                        @let active = hang_folded == "xuong";
+                        a href=(colors_url(q_trim, if active { "" } else { "Xưởng" }, bm_trim, van_trim, gia_active, "", 1)) aria-current=[active.then_some("true")] { "Xưởng" }
+                    }
+                }
+                nav.loc.mau-gia aria-label="Lọc mã có giá riêng" {
+                    a href=(colors_url(q_trim, hang_trim, bm_trim, van_trim, if only_custom { "" } else { "1" }, "", 1)) aria-current=[only_custom.then_some("true")] {
+                        "Có giá riêng (" (fmt_money(custom_count as i64)) ")"
+                    }
+                }
+            }
+            div.mau-frow {
+                nav.loc aria-label="Lọc theo bề mặt" {
+                    a href=(colors_url(q_trim, hang_trim, "", van_trim, gia_active, "", 1)) aria-current=[bm_folded.is_empty().then_some("true")] { "Mọi bề mặt" }
+                    @for (code, label, _) in COLOR_SURFACES {
+                        @let active = bm_folded == code;
+                        a href=(colors_url(q_trim, hang_trim, if active { "" } else { code }, van_trim, gia_active, "", 1)) aria-current=[active.then_some("true")] { (label) }
+                    }
+                }
+                nav.loc aria-label="Lọc theo kiểu vân" {
+                    a href=(colors_url(q_trim, hang_trim, bm_trim, "", gia_active, "", 1)) aria-current=[van_norm.is_empty().then_some("true")] { "Mọi vân" }
+                    @for (code, label) in COLOR_PATTERN_FILTERS {
+                        @let active = van_norm == code;
+                        a href=(colors_url(q_trim, hang_trim, bm_trim, if active { "" } else { code }, gia_active, "", 1)) aria-current=[active.then_some("true")] { (label) }
+                    }
+                }
+            }
+        }
         datalist #dshangs {
             option value="An Cường" {}
             option value="Minh Long" {}
             option value="Mộc Phát" {}
             option value="Ba Thanh" {}
+            option value="Xưởng" {}
             option value="KES" {}
         }
         datalist #dsnhommau { @for x in &groups { option value=(x) {} } }
-        @if !l.book.colors.iter().any(|c| shown(&c)) {
+        @if page_rows.is_empty() {
             div.empty { p { "Không có mã màu nào khớp. " a href="/bang-gia?nhom=mau-van" { "Xem tất cả" } } }
         } @else {
+            (render_pager())
             div.sheet-wrap role="region" aria-label="Bảng mã màu ván hãng" tabindex="0" { table.xl.edit.mau {
                 thead { tr {
                     th.rn scope="col" { "#" }
-                    th.c scope="col" { "Màu" }
+                    th.c.csw-col scope="col" { "Màu" }
                     th scope="col" { "Hãng" }
                     th scope="col" { "Mã hãng" }
+                    th.c scope="col" { "Bề mặt" }
                     th scope="col" { "Tên màu" }
                     th scope="col" { "Nhóm" }
                     th scope="col" { "Kiểu vân" }
@@ -304,17 +672,42 @@ fn colors(l: &Library, g: &Group) -> Html {
                     th scope="col" { "Vân" }
                     th scope="col" aria-label="Xoá" {}
                 } }
-                tbody { @for (idx, c) in l.book.colors.iter().filter(shown).enumerate() {
+                tbody { @for (idx, c) in page_rows.iter().enumerate() {
                     @let k = |f: &str| format!("color.{}.{f}", c.id);
                     @let gval = match c.grain { None => "", Some(true) => "1", Some(false) => "0" };
-                    @let is_brand_group = c.group == "Mã màu hãng";
-                    @let brand_hint = if is_brand_group { "An Cường" } else { "—" };
-                    @let sku_hint = if is_brand_group { "MS 388 EV" } else { "—" };
-                    tr.xl-row {
-                        td.rn { (idx + 1) }
-                        td.c { input.swatch type="color" id=(k("hex")) data-k=(k("hex")) value=(c.hex) aria-label={ "Màu hiển thị " (c.name) }; }
-                        td.cbrand { (input(&k("brand"), &c.brand, "Hãng").hint(brand_hint).list("dshangs").bare()) }
-                        td.csku { input.sku-in id=(k("sku")) data-k=(k("sku")) value=(c.sku) placeholder=(sku_hint) aria-label="Mã hãng" autocomplete="off"; }
+                    @let (surf_code, surf_label, surf_short) = surface_meta(&c.surface);
+                    @let is_builtin = crate::catalog::has_builtin_id(&c.id);
+                    @let is_sel = !g.sel.is_empty() && c.id == g.sel;
+                    @let row_no = if pinned_sel && idx == 0 {
+                        "★".to_string()
+                    } else if pinned_sel {
+                        (start + idx).to_string()
+                    } else {
+                        (start + idx + 1).to_string()
+                    };
+                    tr.xl-row.open[is_sel] id={ "i" (c.id) } {
+                        td.rn { (row_no) }
+                        td.c.csw-cell {
+                            div.mau-sw {
+                                @if valid_tex_hash(&c.tex) {
+                                    img.mau-thumb src={ "/static/tex/" (c.tex) ".webp" } loading="lazy" decoding="async" width="28" height="28" alt="";
+                                }
+                                input.swatch type="color" id=(k("hex")) data-k=(k("hex")) value=(c.hex) aria-label={ "Màu hiển thị " (c.name) };
+                            }
+                        }
+                        td.cbrand { (input(&k("brand"), &c.brand, "Hãng").hint("Hãng").list("dshangs").bare()) }
+                        td.csku { input.sku-in id=(k("sku")) data-k=(k("sku")) value=(c.sku) placeholder="Mã hãng" aria-label="Mã hãng" autocomplete="off"; }
+                        td.c.csurf {
+                            @if is_builtin {
+                                span class={ "sbadge surf-" (surf_code) } title=(surf_label) { (surf_short) }
+                            } @else {
+                                select class={ "surf-sel surf-" (surf_code) } id=(k("surface")) data-k=(k("surface")) aria-label="Bề mặt" title=(surf_label) {
+                                    @for (sc, sl, ss) in COLOR_SURFACES {
+                                        option value=(sc) selected[sc == surf_code] title=(sl) { (ss) }
+                                    }
+                                }
+                            }
+                        }
                         td.cname { (input(&k("name"), &c.name, "Tên màu").bare()) }
                         td.cgroup { (input(&k("group"), &c.group, "Nhóm màu").list("dsnhommau").bare()) }
                         td.cpat { (select_bare(&k("pattern"), &c.pattern, "Kiểu vân", patterns)) }
@@ -327,6 +720,7 @@ fn colors(l: &Library, g: &Group) -> Html {
                     }
                 } }
             } }
+            (render_pager())
         }
     }
 }
@@ -455,7 +849,15 @@ fn profits(l: &Library) -> Html {
 
 /// Mã hoá chữ có dấu cho địa chỉ trang.
 fn enc(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 fn products(l: &Library, g: &Group) -> Html {

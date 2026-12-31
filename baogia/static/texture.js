@@ -1,5 +1,13 @@
 // Vân vật liệu tính bằng nhiễu theo từng điểm ảnh, không dùng ảnh ngoài. Mọi vân lặp khít hai chiều.
-const mix = (a, b, t) => a + (b - a) * t, soft = t => t * t * (3 - 2 * t), hexOf = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => a + (b - a) * t, soft = t => t * t * (3 - 2 * t);
+const normHex = (c, fb = '#d8d4cc') => {
+  if (typeof c !== 'string') return fb;
+  const t = c.trim();
+  if (/^#[0-9a-f]{6}$/i.test(t)) return t;
+  if (/^#[0-9a-f]{3}$/i.test(t)) return `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`;
+  return fb;
+};
+const hexOf = c => { const h = normHex(c); return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); };
 const cl = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 /** Nhiễu mượt lặp lại sau `n` × `m` ô; toạ độ 0–1. */
 function noise(seed, n, m) {
@@ -43,21 +51,228 @@ function wood(seed, rings, flat) {
     return 0.06 - late * w * 0.17 + (fib(u, v) - 0.5) * 0.13 + (fine(u, v) - 0.5) * 0.11 + (tone(u, v) - 0.5) * 0.1 - (p > 0.7 ? (p - 0.7) * 0.75 * (0.25 + late) : 0);
   };
 }
-const seedOf = t => [...t].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7);
+const hasOwn = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+const seedOf = t => [...String(t || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7);
+export const props = kind => (hasOwn(KINDS, kind) ? KINDS[kind] : undefined);
+export const isWood = kind => kind === 'go' || kind === 'goth';
 /** Vẽ vân lên canvas; `scale` thu nhỏ cho ô màu mẫu. */
 export function texture(kind, hex, code, scale = 1) {
-  const K = KINDS[kind], [w, h] = K.px.map(v => Math.round(v * scale)), base = hexOf(hex), f = K.make(seedOf(code), base), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const sc = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const K = props(kind);
+  if (!K) {
+    const s = Math.max(1, Math.round(64 * sc)), c = document.createElement('canvas');
+    c.width = c.height = s;
+    const g = c.getContext('2d');
+    g.fillStyle = normHex(hex);
+    g.fillRect(0, 0, s, s);
+    return c;
+  }
+  const [w, h] = K.px.map(v => Math.max(1, Math.round(v * sc))), base = hexOf(hex), f = K.make(seedOf(code), base), c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'), im = g.createImageData(w, h), d = im.data;
   for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) { const q = f((x + 0.5) / w, (y + 0.5) / h); for (let i = 0; i < 3; i++) d[o + i] = typeof q === 'number' ? (q < 0 ? base[i] * (1 + q) : base[i] + (255 - base[i]) * q * 0.75) : q[i]; d[o + 3] = 255; }
   g.putImageData(im, 0, 0); return c;
 }
-export const props = kind => KINDS[kind];
-export const isWood = kind => kind === 'go' || kind === 'goth';
 const chips = new Map();
 /** Ảnh nhỏ của một màu để làm nút chọn; màu trơn trả null. */
-export function chip([code, , hex, kind]) {
-  if (!KINDS[kind]) return null;
+export function chip(tup) {
+  if (!Array.isArray(tup)) return null;
+  const [code, , hex, kind] = tup;
+  if (!props(kind)) return null;
   const k = `${code}:${hex}:${kind}`;
   if (!chips.has(k)) { const full = texture(kind, hex, code, isWood(kind) ? 0.22 : 0.16), c = document.createElement('canvas'); c.width = c.height = 60; const g = c.getContext('2d'); if (kind === 'vai') g.drawImage(texture(kind, hex, code, 0.5), 0, 0, 60, 60, 0, 0, 60, 60); else g.drawImage(full, 0, 0, Math.min(full.width, isWood(kind) ? 80 : full.width), Math.min(full.height, isWood(kind) ? 90 : full.height), 0, 0, 60, 60); chips.set(k, c.toDataURL()); }
   return chips.get(k);
+}
+
+// ------------------------------------------------------------- PBR Profiles & Channel Packing
+/**
+ * Map a board SKU's `(surface, finish, pattern, kind, hasTex)` metadata to its physical PBR profile.
+ * Zero Three.js dependency; deterministic across all 45 live catalog triples and custom SKUs.
+ */
+export function pbrProfile(surface, finish, pattern, kind, hasTex) {
+  const s = typeof surface === 'string' ? surface.trim().toLowerCase() : '';
+  const f = typeof finish === 'string' ? finish.trim().toLowerCase() : '';
+  const p = typeof pattern === 'string' ? pattern.trim().toLowerCase() : '';
+  const k = typeof kind === 'string' ? kind.trim().toLowerCase() : 'matte';
+  const tex = !!hasTex;
+
+  // 1. Decor upholstery (sofa/chair/rug/pillow)
+  if (k === 'fabric') {
+    return { name: 'fabric_decor', physical: false, roughness: 0.94, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.55, bumpScale: tex ? 1.10 : 0, roughVar: tex ? 0.05 : 0, metalMap: false };
+  }
+  // 2. SuperMatte & Matte Acrylic (never forced mirror-gloss even on acr18 board)
+  if (f === 'supermatte' || (s === 'acrylic' && f === 'matte')) {
+    return { name: 'supermatte', physical: false, roughness: 0.85, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.65, bumpScale: tex ? 0.20 : 0, roughVar: tex ? 0.04 : 0, metalMap: false };
+  }
+  // 3. Pearlescent finishes (Acrylic / Laminate pearl)
+  if (f === 'pearl') {
+    return { name: 'pearl', physical: true, roughness: 0.24, metalness: 0.18, clearcoat: 0.65, clearcoatRoughness: 0.14, envMapIntensity: 1.25, bumpScale: tex ? 0.10 : 0, roughVar: tex ? 0.04 : 0, metalMap: false };
+  }
+  // 4a. High-gloss metallic (Acrylic metallic / Glossy Metallica / metallic on gloss front)
+  if ((f === 'metallic' || p === 'kl') && (s === 'acrylic' || f === 'gloss' || k === 'gloss')) {
+    return { name: 'gloss_metallic', physical: true, roughness: 0.18, metalness: 0.78, clearcoat: 0.90, clearcoatRoughness: 0.05, envMapIntensity: 1.50, bumpScale: tex ? 0.12 : 0, roughVar: tex ? 0.05 : 0, metalMap: tex };
+  }
+  // 4b. Brushed / satin metallic (Laminate Metallica / Melamine metallic)
+  if (f === 'metallic' || p === 'kl') {
+    return { name: 'metallic', physical: false, roughness: 0.30, metalness: 0.78, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 1.45, bumpScale: tex ? 0.30 : 0, roughVar: tex ? 0.08 : 0, metalMap: tex };
+  }
+  // 5. Acrylic High-Gloss (solid or printed pattern under mirror acrylic topcoat)
+  if (s === 'acrylic') {
+    return { name: 'acrylic_gloss', physical: true, roughness: 0.07, metalness: 0, clearcoat: 1.00, clearcoatRoughness: 0.045, envMapIntensity: 1.35, bumpScale: 0, roughVar: 0, metalMap: false };
+  }
+  // 6. High-Gloss Laminate
+  if (f === 'gloss') {
+    return { name: 'laminate_gloss', physical: true, roughness: 0.10, metalness: 0, clearcoat: 0.90, clearcoatRoughness: 0.06, envMapIntensity: 1.25, bumpScale: 0, roughVar: 0, metalMap: false };
+  }
+  // 7. Glossy board front override (only for custom/uncategorized SKUs without an explicit non-gloss surface/pattern)
+  if (k === 'gloss' && (!s || s === 'khac') && f !== 'matte' && f !== 'textured' && f !== 'fabric' && p !== 'vai' && p !== 'betong' && p !== 'tra') {
+    return { name: 'board_gloss', physical: true, roughness: 0.07, metalness: 0, clearcoat: 1.00, clearcoatRoughness: 0.045, envMapIntensity: 1.35, bumpScale: 0, roughVar: 0, metalMap: false };
+  }
+  // 8. Concrete & Travertine (strictly before marble_stone and melamine/laminate)
+  if (p === 'betong' || p === 'tra') {
+    return { name: 'concrete', physical: false, roughness: 0.82, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.75, bumpScale: tex ? 0.85 : 0, roughVar: tex ? 0.10 : 0, metalMap: false };
+  }
+  // 9. Woven fabric / linen / leather
+  if (f === 'fabric' || p === 'vai') {
+    return { name: 'fabric', physical: false, roughness: 0.94, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.55, bumpScale: tex ? 1.10 : 0, roughVar: tex ? 0.05 : 0, metalMap: false };
+  }
+  // 10. Natural Veneer (deep wood pores + warm satin PU coat)
+  if (s === 'veneer') {
+    return { name: 'veneer', physical: true, roughness: 0.52, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.32, envMapIntensity: 1.00, bumpScale: tex ? 0.88 : 0, roughVar: tex ? 0.14 : 0, metalMap: false };
+  }
+  // 11. Polished Marble / Stone / Terrazzo (excludes matte/textured decorative patterns)
+  if ((p === 'da' || p === 'maicat' || f === 'stone') && f !== 'matte' && f !== 'textured') {
+    return { name: 'marble_stone', physical: true, roughness: 0.18, metalness: 0.02, clearcoat: 0.45, clearcoatRoughness: 0.12, envMapIntensity: 1.15, bumpScale: tex ? 0.18 : 0, roughVar: tex ? 0.06 : 0, metalMap: false };
+  }
+  // 12. Laminate HPL
+  if (s === 'laminate') {
+    return { name: 'laminate', physical: false, roughness: 0.44, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.95, bumpScale: tex ? (f === 'textured' ? 0.72 : isWood(p) ? 0.55 : 0.25) : 0, roughVar: tex ? 0.10 : 0, metalMap: false };
+  }
+  // 13. Textured Melamine (synchronized / deep emboss)
+  if (f === 'textured') {
+    return { name: 'melamine_textured', physical: false, roughness: tex ? 0.56 : 0.60, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: tex ? 0.88 : 0.85, bumpScale: tex ? 0.68 : 0, roughVar: tex ? 0.11 : 0, metalMap: false };
+  }
+  // 14. Default Melamine & legacy/custom fallback
+  return { name: 'melamine', physical: false, roughness: 0.52, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, envMapIntensity: 0.90, bumpScale: tex ? (isWood(p) ? 0.42 : 0.35) : 0, roughVar: tex ? 0.09 : 0, metalMap: false };
+}
+
+export const needsPbrTex = p => !!(p && (p.bumpScale > 0 || p.roughVar > 0 || p.metalMap));
+
+/** Meter-scale physical tile dimensions `[mw, mh]` for real WebP swatch maps. */
+export function tileSize(texAspect, pattern, img) {
+  const iw = img ? (img.naturalWidth || img.width || 0) : 0;
+  const ih = img ? (img.naturalHeight || img.height || 0) : 0;
+  if (texAspect === 2 || (!texAspect && iw > 0 && ih > iw * 1.4)) return [1.22, 2.44];
+  switch (pattern) {
+    case 'vai': return [0.32, 0.32];
+    case 'kl': return [0.60, 0.60];
+    case 'da':
+    case 'betong':
+    case 'tra':
+    case 'maicat': return [1.22, 1.22];
+    case 'go':
+    case 'goth': return [0.90, 0.90];
+    default: return [1.0, 1.0];
+  }
+}
+
+let _readCanvas = null, _readCtx = null;
+
+/**
+ * Derive a single packed linear PBR canvas from a decoded swatch image/canvas:
+ *   R = bump height [0..255]        (Three.js bumpMap .x)
+ *   G = absolute roughness [0..255] (Three.js roughnessMap .g; set mat.roughness = 1.0 when attached)
+ *   B = absolute metalness [0..255] (Three.js metalnessMap .b; set mat.metalness = 1.0 when attached; 255 if !metalMap)
+ *   A = 255
+ * Returns null if profile does not need any derived PBR maps.
+ */
+export function buildPbrMaps(img, profile) {
+  if (!img || !needsPbrTex(profile)) return null;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return null;
+
+  if (!_readCanvas) {
+    _readCanvas = document.createElement('canvas');
+    _readCtx = _readCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (_readCanvas.width !== w || _readCanvas.height !== h) {
+    _readCanvas.width = w;
+    _readCanvas.height = h;
+  }
+  _readCtx.clearRect(0, 0, w, h);
+  _readCtx.drawImage(img, 0, 0, w, h);
+  const src = _readCtx.getImageData(0, 0, w, h).data;
+
+  const n = w * h;
+  const luma = new Float32Array(n);
+  const hist = new Uint32Array(256);
+  for (let i = 0, o = 0; i < n; i++, o += 4) {
+    const L = 0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2];
+    luma[i] = L;
+    const b = (L + 0.5) | 0;
+    hist[b < 0 ? 0 : b > 255 ? 255 : b]++;
+  }
+
+  // 5th–95th percentile contrast window in O(256)
+  const t05 = n * 0.05, t95 = n * 0.95;
+  let acc = 0, lo = 0, hi = 255, gotLo = false;
+  for (let b = 0; b < 256; b++) {
+    acc += hist[b];
+    if (!gotLo && acc >= t05) { lo = b; gotLo = true; }
+    if (acc >= t95) { hi = b; break; }
+  }
+  const mid = (lo + hi) * 0.5;
+  // Minimum contrast floor (10) prevents 0/0 NaN on flat textures (span===0)
+  // and suppresses 1–2 LSB WebP block amplification on near-flat swatches.
+  const invSpan = 1 / Math.max(hi - lo, 10);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext('2d');
+  const outImg = outCtx.createImageData(w, h);
+  const out = outImg.data;
+
+  const baseR = profile.roughness;
+  const twoRV = 2 * profile.roughVar;
+  const baseM = profile.metalness;
+  const useM = !!profile.metalMap;
+
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y + 1 < h ? y + 1 : h - 1;
+    const row = y * w, rowm = ym * w, rowp = yp * w;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x + 1 < w ? x + 1 : w - 1;
+      const idx = row + x;
+      const L = luma[idx];
+      // Clamped-edge 4-neighbor average matches MIRRORED_REPEAT boundary reflection
+      const avg = 0.25 * (luma[row + xm] + luma[row + xp] + luma[rowm + x] + luma[rowp + x]);
+      let nL = 0.5 + (L - mid) * invSpan;
+      if (nL < 0) nL = 0; else if (nL > 1) nL = 1;
+      let hp = 0.5 + (L - avg) * invSpan * 2.0;
+      if (hp < 0) hp = 0; else if (hp > 1) hp = 1;
+
+      const o = idx * 4;
+      let hgt = nL * 0.7 + hp * 0.3;
+      if (hgt < 0) hgt = 0; else if (hgt > 1) hgt = 1;
+      out[o] = (hgt * 255 + 0.5) | 0;
+
+      let r = baseR + (0.5 - nL) * twoRV;
+      if (r < 0.045) r = 0.045; else if (r > 1) r = 1;
+      out[o + 1] = (r * 255 + 0.5) | 0;
+
+      if (useM) {
+        let m = baseM + (nL - 0.5) * 0.14;
+        if (m < 0) m = 0; else if (m > 1) m = 1;
+        out[o + 2] = (m * 255 + 0.5) | 0;
+      } else {
+        out[o + 2] = 255;
+      }
+      out[o + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
 }

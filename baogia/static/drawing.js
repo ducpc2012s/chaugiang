@@ -92,7 +92,7 @@ class Sheet {
 /** Vẽ các khối đã chiếu. `ink.of(chất liệu, vật)` trả màu, hoặc rỗng khi vẽ nét. */
 function draw(S, list, o, ink, { cut = false } = {}) {
   for (const f of list) {
-    const { p } = f, glass = p.m === 'kinh', base = ink.of(p.m, o), fill = f.cut ? (ink.color ? mix(base, '#3a2a1c', 0.5) : '#6d665e') : ink.color ? (p.m === 'hau' ? mix(base, '#6b5a48', 0.14) : cut && !glass ? mix(base, '#ffffff', 0.35) : base) : p.m === 'taynam' ? '#4a443d' : ['den', 'man', 'kinhden', 'vachbep'].includes(p.m) ? '#dcd9d4' : '#ffffff';
+    const { p } = f, glass = p.m === 'kinh', mk = p.c && (p.m === 'canh' || p.m === 'thung' || p.m === 'hau') ? `${p.m}@${p.c}` : p.m, base = ink.of(mk, o), fill = f.cut ? (ink.color ? mix(base, '#3a2a1c', 0.5) : '#6d665e') : ink.color ? (p.m === 'hau' ? mix(base, '#6b5a48', 0.14) : cut && !glass ? mix(base, '#ffffff', 0.35) : base) : p.m === 'taynam' ? '#4a443d' : ['den', 'man', 'kinhden', 'vachbep'].includes(p.m) ? '#dcd9d4' : '#ffffff';
     const at = { fill, class: 'khoi' + (f.cut ? ' cat' : ''), 'fill-opacity': glass && !f.cut ? 0.45 : undefined }, W = (f.s1 - f.s0) * S.k, H = (f.v1 - f.v0) * S.k;
     const go = l => 'M' + l.map(q => S.X(q[0]).toFixed(1) + ' ' + S.Y(q[1]).toFixed(1)).join('L') + 'Z';
     if (f.path) { S.add('path', { d: f.path.map(go).join(''), 'fill-rule': 'evenodd', ...at }); if (f.mills?.length && W > 14) S.add('path', { d: f.mills.map(go).join(''), class: 'phay' });

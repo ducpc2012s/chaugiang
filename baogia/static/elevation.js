@@ -10,8 +10,173 @@ const CAP = 26;
 export function elevations(x) {
   const { h, icon, btn, S, menu } = x, head = h('div.md-top'), body = h('div.md-body'), box = h('div.tk-md', {}, head, body), keep = k => { try { return localStorage.getItem(k); } catch { return null; } };
   let mode = 'tuong', room = null, face = null, obj = null, zoom = 1, color = keep('tk-md-mau') !== '0', loose = false, held = 0;
-  const ink = () => ({ color, of: (m, o) => (m === 'canh' || m === 'chinh' ? x.hex(o.color) : m === 'thung' || m === 'hau' ? x.hex(o.color2 || 'trang') : m === 'kinh' ? '#cfe3e4' : m === 'kinhmau' ? '#d9e4df' : FIXED[m]?.color || '#bbbbbb'), wall: s => s.wallColor });
-  const ctx = { shape: o => S.shape(o), point: o => x.points.has(o.kind), opening: o => x.opening(o) };
+  const validHex = s => typeof s === 'string' && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(s.trim());
+  const normHex = (s, fb = '#f5f4f0') => {
+    if (typeof s !== 'string') return fb;
+    const t = s.trim();
+    if (/^#[0-9a-f]{6}$/i.test(t)) return t;
+    if (/^#[0-9a-f]{3}$/i.test(t)) return `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`;
+    return fb;
+  };
+  const cleanStr = v => (typeof v === 'string' ? v.trim() : '');
+  const cleanLabel = v => { const s = cleanStr(v); return s && s !== 'undefined' ? s : ''; };
+  const own = (o, k) => (o && typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  const aliasOf = (aliases, k) => {
+    if (!aliases || typeof k !== 'string' || !k) return undefined;
+    const v = aliases instanceof Map ? aliases.get(k) : (typeof aliases === 'object' ? own(aliases, k) : undefined);
+    return cleanStr(v) || undefined;
+  };
+  const defWhite = () => cleanStr(typeof x.defaultWhite === 'function' ? x.defaultWhite() : x.defaultWhite)
+    || cleanStr(S?.defaultWhite) || cleanStr(S?.mats?.defaultWhite) || 'ac-101sh';
+  const defWood = () => cleanStr(typeof x.defaultColor === 'function' ? x.defaultColor() : x.defaultColor)
+    || cleanStr(typeof x.defaultWood === 'function' ? x.defaultWood() : x.defaultWood)
+    || cleanStr(S?.defaultColor) || cleanStr(S?.mats?.defaultWood) || 'ac-388ev';
+
+  const tupleEntry = (m, fallbackId, matched = true) => {
+    const id = cleanStr(m[0]) || fallbackId;
+    const label = cleanLabel(m[1]) || cleanLabel(x.finish?.(id));
+    const hx = validHex(m[2]) ? m[2] : (validHex(x.hex?.(id)) ? x.hex(id) : undefined);
+    return { id, label, hex: normHex(hx), matched };
+  };
+  const matsExact = id => {
+    if (!id || !S?.mats) return null;
+    if (S.mats.f instanceof Map) {
+      const m = S.mats.f.get(id);
+      return Array.isArray(m) && m.length >= 3 ? tupleEntry(m, id, true) : null;
+    }
+    if (typeof S.mats.resolve === 'function') {
+      const m = S.mats.resolve(id);
+      return Array.isArray(m) && m.length >= 3 && cleanStr(m[0]) === id ? tupleEntry(m, id, true) : null;
+    }
+    return null;
+  };
+  const finishExact = id => {
+    if (!id || typeof x.finish !== 'function') return null;
+    const label = cleanLabel(x.finish(id));
+    if (!label) return null;
+    const hx = x.hex?.(id);
+    return { id, label, hex: normHex(validHex(hx) ? hx : undefined), matched: true };
+  };
+  const hexExact = id => {
+    if (!id || S?.mats || typeof x.finish === 'function' || typeof x.hex !== 'function') return null;
+    const hx = x.hex(id);
+    return validHex(hx) ? { id, label: '', hex: normHex(hx), matched: true } : null;
+  };
+  const lookupId = (id, aliases) => {
+    if (!id) return null;
+    const mapped = aliasOf(aliases, id) || aliasOf(S?.mats?.aliases, id);
+    const hasAlias = !!(mapped && mapped !== id);
+    // 1. Exact match in S.mats (preserves customized legacy IDs exact-first)
+    const me = matsExact(id);
+    if (me) return me;
+    // 2. Alias match in S.mats (canonicalizes legacy IDs like 'soi' -> 'ac-388ev' atomically)
+    if (hasAlias) {
+      const ma = matsExact(mapped);
+      if (ma) return ma;
+    }
+    // 3. Mock S.mats without .f Map: distinguish internal alias hit from default fallback
+    if (S?.mats && !(S.mats.f instanceof Map) && typeof S.mats.resolve === 'function') {
+      const m = S.mats.resolve(hasAlias ? mapped : id);
+      if (Array.isArray(m) && m.length >= 3) {
+        const mid = cleanStr(m[0]);
+        const defM = S.mats.resolve('');
+        const defId = Array.isArray(defM) ? cleanStr(defM[0]) : '';
+        if (mid && (mid === id || (hasAlias && mid === mapped) || mid !== defId)) return tupleEntry(m, mid, true);
+      }
+    }
+    // 4. x.finish catalog (standalone without S.mats, or custom ID outside S.mats.f)
+    const fe = finishExact(id);
+    if (fe) {
+      if (hasAlias) {
+        const fa = finishExact(mapped);
+        if (fa && fa.label === fe.label && fa.hex === fe.hex) return fa;
+      }
+      return fe;
+    }
+    if (hasAlias) {
+      const fa = finishExact(mapped);
+      if (fa) return fa;
+    }
+    // 5. Minimal standalone mock without S.mats and without x.finish (x.hex only)
+    if (hasAlias) {
+      const ha = hexExact(mapped);
+      if (ha) return ha;
+    }
+    return hexExact(id);
+  };
+  const resolveEntry = (raw, fallback) => {
+    const fb = cleanStr(fallback) || defWhite();
+    const code = cleanStr(raw) || fb;
+    const aliases = x.colorAliases ?? x.aliases ?? S?.colorAliases ?? S?.aliases ?? S?.mats?.aliases;
+
+    // Stage 1: Optional Mode 1 x.resolveColor(code) (tuple, color object, hex string, or candidate ID)
+    let cand = code;
+    if (typeof x.resolveColor === 'function') {
+      const rc = x.resolveColor(code);
+      if (Array.isArray(rc) && rc.length >= 3) {
+        return { id: cleanStr(rc[0]) || code, label: cleanLabel(rc[1]), hex: normHex(rc[2]), matched: true };
+      }
+      if (rc && typeof rc === 'object' && !Array.isArray(rc) && rc !== Object.prototype && ('id' in rc || 'label' in rc || 'name' in rc || 'display' in rc || 'hex' in rc)) {
+        const label = cleanLabel(rc.label) || cleanLabel(rc.name) || cleanLabel(rc.display);
+        return { id: cleanStr(rc.id) || code, label, hex: normHex(rc.hex), matched: true };
+      }
+      if (typeof rc === 'string') {
+        const s = rc.trim();
+        if (s) {
+          if (validHex(s)) return { id: code, label: '', hex: normHex(s), matched: true };
+          cand = s;
+        }
+      }
+    }
+
+    // Stage 2: Unified catalog resolution (Mode 1 string / Mode 2 / Mode 3)
+    const hit = lookupId(cand, aliases);
+    if (hit) return hit;
+
+    // Stage 3: Single-source fallback (guarantees id, label, hex all originate from fb / S.mats fallback)
+    if (fb !== cand) {
+      const fbHit = lookupId(fb, aliases);
+      if (fbHit) return { ...fbHit, matched: false };
+    }
+    if (typeof S?.mats?.resolve === 'function') {
+      const m = S.mats.resolve(fb);
+      if (Array.isArray(m) && m.length >= 3) return tupleEntry(m, fb, false);
+    }
+    return { id: fb, label: '', hex: '#f5f4f0', matched: false };
+  };
+  const colorHex = (raw, fb) => resolveEntry(raw, fb).hex;
+  const colorLabel = (raw, fb) => resolveEntry(raw, fb).label;
+  const colorId = (raw, fb) => resolveEntry(raw, fb).id;
+
+  const ink = () => ({
+    color,
+    of: (m, o) => {
+      if (typeof m === 'string') {
+        const at = m.indexOf('@');
+        if (at > 0) return colorHex(m.slice(at + 1));
+      }
+      if (m === 'canh' || m === 'chinh') return colorHex(o?.color);
+      if (m === 'thung' || m === 'hau') return colorHex(o?.color2 || defWhite());
+      if (m === 'kinh') return '#cfe3e4';
+      if (m === 'kinhmau') return '#d9e4df';
+      return normHex(own(FIXED, m)?.color, '#bbbbbb');
+    },
+    wall: s => normHex(s?.wallColor, '#f2efe9'),
+  });
+  const safeOpening = o => {
+    const g = x.opening?.(o);
+    if (!g) return g;
+    const oc = cleanStr(o?.color);
+    const leaf = validHex(g.leaf) ? normHex(g.leaf) : colorHex(oc || defWood(), defWood());
+    let frame = validHex(g.frame) ? normHex(g.frame) : (g.kind === 'di' ? '#f1ede5' : '#55555a');
+    // Pre-M4 design.js falls back to '#55555a' (or undefined) when a legacy color on a window/sliding door misses C.hexes:
+    if (g.kind !== 'di' && oc && (!validHex(g.frame) || (frame === '#55555a' && S?.mats?.f && !S.mats.f.has(oc)))) {
+      const entry = resolveEntry(oc);
+      if (entry.matched) frame = entry.hex;
+    }
+    return { ...g, leaf, frame };
+  };
+  const ctx = { shape: o => S.shape(o), point: o => x.points.has(o.kind), opening: safeOpening };
 
   // ---- Danh sách mặt tường
   const outside = () => S.d.walls.filter(w => !roomOf(w)), roomOf = w => roomAt(S.d, (w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2);
@@ -20,7 +185,7 @@ export function elevations(x) {
     const free = q.r ? S.d.walls.filter(w => roomOf(w) === q.r) : outside();
     return [...(q.r ? walls(q.r).map(w => ({ key: 't' + w.i, name: `Tường ${w.i + 1}`, r: q.r, w, i: w.i, back: false })) : []), ...free.flatMap((f, n) => [false, true].map(back => ({ key: `v${f.id}${back ? 's' : 't'}`, name: `Vách ${n + 1}, mặt ${back ? 'sau' : 'trước'}`, r: f, w: walls(f)[0], i: 0, back })))];
   }
-  const scene = f => { const s = wallScene(S.d, f.r, f.w, f.back, ctx); s.wallColor = f.r.wall || '#f2efe9'; return s; };
+  const scene = f => { const s = wallScene(S.d, f.r, f.w, f.back, ctx); s.wallColor = normHex(f.r.wall, '#f2efe9'); return s; };
   const busy = f => { const s = scene(f); return s.items.filter(q => isProduct(q.o)).length * 3 + s.items.length + s.open.length; };
   const best = l => l.map(f => [f, busy(f)]).sort((a, b) => b[1] - a[1])[0]?.[0];
   function current() {
@@ -48,7 +213,7 @@ export function elevations(x) {
   };
   function facts(o) {
     const s = spec(o), b = boxy(o), one = (t, v) => v && h('div', {}, h('dt', {}, t), h('dd', {}, v)), mat = c => x.board(c), by = o && x.byParts(o);
-    return h('dl.md-so', {}, one('Kích thước', `${fmt(o.w)} × ${fmt(depth(o))} × ${fmt(o.h)} mm`), one('Đáy cách sàn', o.z > 0 && `${fmt(o.z)} mm`), by && [one('Ván thùng', mat(s.carcass)), one('Ván cánh', mat(s.front)), b && one('Ván hậu', mat(s.back))], x.byParts(o) && s.front && one('Màu cánh', x.finish(o.color)), b && one('Màu thùng', x.finish(o.color2 || 'trang')), b && [one('Bản lề', !s.sliding && x.hardware(s.hinge)), one('Ray ngăn kéo', x.hardware(s.slide)), one('Tay nắm', x.hardware(s.handle)), one('Phào chân', s.plinth > 0 && `${fmt(s.plinth)} mm`)], !isProduct(o) && !x.points.has(o.kind) && one('Màu', x.finish(o.color)), one('Mặt đá', o.stone && 'dày 40 mm'));
+    return h('dl.md-so', {}, one('Kích thước', `${fmt(o.w)} × ${fmt(depth(o))} × ${fmt(o.h)} mm`), one('Đáy cách sàn', o.z > 0 && `${fmt(o.z)} mm`), by && [one('Ván thùng', mat(s.carcass)), one('Ván cánh', mat(s.front)), b && one('Ván hậu', mat(s.back))], x.byParts(o) && s.front && one('Màu cánh', colorLabel(o.color)), b && one('Màu thùng', colorLabel(o.color2 || defWhite())), b && [one('Bản lề', !s.sliding && x.hardware(s.hinge)), one('Ray ngăn kéo', x.hardware(s.slide)), one('Tay nắm', x.hardware(s.handle)), one('Phào chân', s.plinth > 0 && `${fmt(s.plinth)} mm`)], !isProduct(o) && !x.points.has(o.kind) && one('Màu', colorLabel(o.color)), one('Mặt đá', o.stone && 'dày 40 mm'));
   }
   const goods = () => { const by = new Map(); for (const o of S.d.objects) { if (!isProduct(o)) continue; const r = roomFor(S.d, o), k = r ? r.name || 'Phòng' : 'Ngoài phòng'; if (!by.has(k)) by.set(k, []); by.get(k).push(o); } return [...by]; };
 
@@ -186,7 +351,7 @@ export function elevations(x) {
   }
   const wallPages = q => faces(q).filter(f => { const s = scene(f); return s.items.length || s.open.length; }).map(f => wallPage(q, f));
   function itemPages(list) {
-    const same = new Map(); for (const o of list) { if (!isProduct(o)) continue; const k = JSON.stringify([x.name(o), o.w, o.d, o.h, o.color, o.color2, o.stone, x.spec(o)]), r = roomFor(S.d, o)?.name; if (!same.has(k)) same.set(k, { o, n: 0, at: new Set() }); const q = same.get(k); q.n++; if (r) q.at.add(r); }
+    const same = new Map(); for (const o of list) { if (!isProduct(o)) continue; const k = JSON.stringify([x.name(o), o.w, o.d, o.h, colorId(o.color), colorId(o.color2 || defWhite()), o.stone, x.spec(o)]), r = roomFor(S.d, o)?.name; if (!same.has(k)) same.set(k, { o, n: 0, at: new Set() }); const q = same.get(k); q.n++; if (r) q.at.add(r); }
     return [...same.values()].map(q => itemPage(q.o, q.n, [...q.at].join(', ')));
   }
   function printMenu(at) {

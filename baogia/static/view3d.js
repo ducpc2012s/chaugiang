@@ -6,22 +6,140 @@ import {
   OrbitControls, RoomEnvironment, RoundedBoxGeometry, mergeGeometries,
 } from './three.js';
 import { relief } from './panel.js';
-import { texture, props } from './texture.js';
+import { texture, props, pbrProfile, needsPbrTex, tileSize, buildPbrMaps } from './texture.js';
 import { walls, segs, poly, arcInfo, outer, holes, niches, bounds, rad, depth, top, labelPoint, roomAt, roomFor, sunken, freePoly, level, parent, holds, edgeDist, inPoly, blocks, inset, tray, arm, pieces, toPlan } from './geom.js';
 import { lensToFov } from './camera_director.js';
 
 const M = 0.001;
+const MIRRORED_REPEAT = 1002; // Three.js r188 MirroredRepeatWrapping (native gl.MIRRORED_REPEAT)
+const MAX_TEX_MATS = 64;
+const SAFE_WHITE = ['ac-101sh', 'Trắng', '#f5f4f0', '', 'Màu trơn', 'melamine', 'matte', '', 0];
+const SAFE_FLOOR = ['go-sang', 'Sàn gỗ', '#c9a97c', 'g'];
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+const TEX_HASH_RE = /^[0-9a-f]{16}$/;
+const safeHex = (h, fb = '#f5f4f0') => {
+  if (typeof h !== 'string') return fb;
+  const t = h.trim();
+  if (HEX_RE.test(t)) return t;
+  if (/^#[0-9a-f]{3}$/i.test(t)) return `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`;
+  return fb;
+};
+const hasOwn = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+let nextMatGen = 1;
+const BUILTIN_LEGACY_ALIASES = {
+  'anh-dao': 'ac-mel-ms-605-rm',
+  'be': 'ac-mel-ms-220-1-mm',
+  'be-tong': 'ac-mel-ms-lux458-mtl',
+  'be-tong-dam': 'ac-mel-ms-lux430-mtl',
+  'cam-xe': 'bt-mel-bt-37',
+  'co-vit': 'gml-mel-ml-219',
+  'da-marquina': 'ac-lam-lf-7403-hg',
+  'da-trang': 'mp-mel-0136',
+  'da-travertine': 'ac-lam-lk-pf4421-d',
+  'da-xam': 'bt-mel-bt-60',
+  'dat-nung': 'ac-mel-ms-lq243',
+  'den': 'ac-mel-ms-230-sc05',
+  'den-xuoc': 'ac-lam-ll-2502',
+  'do-dun': 'gml-mel-ml-027',
+  'dong-xuoc': 'ac-lam-lf-d2807',
+  'go-do': 'bt-mel-bt-07',
+  'hong-dat': 'ac-mel-ms-222-zn',
+  'hong-phan': 'gml-mel-ml-226',
+  'huong': 'mp-mel-0303',
+  'kem': 'ac-mel-ms-245-ap',
+  'mun': 'mp-mel-0338',
+  'nau-dat': 'ac-mel-ms-lux234-prl',
+  'nhom-xuoc': 'ac-lam-lf-dh191-srm',
+  'oc-cho': 'ac-440rl',
+  'oc-cho-dam': 'ac-mel-ms-432-pl',
+  'soi': 'ac-388ev',
+  'soi-khoi': 'ac-mel-ms-467-sc04',
+  'soi-trang': 'mp-mel-0320',
+  'soi-xam': 'ac-mel-ms-465-sc04',
+  'tan-bi': 'mp-mel-mh202',
+  'teak': 'bt-mel-bt-31',
+  'terrazzo': 'ac-lam-lf-8812-ck',
+  'thong': 'mp-mel-p1334-stp2-egger',
+  'tram': 'ac-mel-ms-4601-t',
+  'trang': 'ac-101sh',
+  'trang-am': 'ac-mel-ms-9205-s',
+  'vai-lanh': 'mp-mel-pf425-stp3-egger',
+  'vai-xam': 'ac-mel-ms-9326-fr',
+  'vang-mu': 'ac-mel-ms-lq285',
+  'xam-dam': 'ac-mel-ms-lq240',
+  'xam-kem': 'ac-mel-ms-269-sh',
+  'xam-nhat': 'ac-mel-ms-258-sh',
+  'xanh-bac': 'gml-mel-ml-217',
+  'xanh-khoi': 'ac-mel-ms-214-zn',
+  'xanh-la': 'mp-mel-0029-lu',
+  'xanh-reu': 'ac-mel-ms-216-zn',
+  'xanh-than': 'bt-mel-sc-028m',
+};
 let seed = 7;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+// Three.js r188 ignores material.envMapIntensity when material.envMap === null (uses scene.environmentIntensity).
+// Scale scene.environmentIntensity per draw via onBeforeRender and restore via obj.onAfterRender so per-material
+// envMapIntensity works identically across both View3D (0.5) and Thumbs (0.7) without cross-context envMap refs.
+function restoreSceneEnv(_r, scene) {
+  if (scene?.userData?._savedEnv !== undefined) {
+    scene.environmentIntensity = scene.userData._savedEnv;
+    scene.userData._savedEnv = undefined;
+  }
+}
+function scaleSceneEnv(_r, scene, _c, _g, obj) {
+  if (!scene || !scene.environment || this.envMap) return;
+  if (scene.userData._savedEnv === undefined) scene.userData._savedEnv = scene.environmentIntensity;
+  scene.environmentIntensity = scene.userData._savedEnv * this.envMapIntensity;
+  if (obj && !obj._envAfterHooked) {
+    const prev = obj.onAfterRender;
+    obj.onAfterRender = function (r, s, c, g, mat, grp) {
+      restoreSceneEnv(r, s);
+      if (prev) prev.call(this, r, s, c, g, mat, grp);
+    };
+    obj._envAfterHooked = true;
+  }
+}
+function attachEnvScale(m, envIntensity) {
+  m.envMapIntensity = envIntensity;
+  m._envHook = scaleSceneEnv;
+  m.onBeforeRender = scaleSceneEnv;
+  return m;
+}
+function syncClone(q, m) {
+  q.color.copy(m.color);
+  q.map = m.map;
+  q.bumpMap = m.bumpMap;
+  q.bumpScale = m.bumpScale;
+  q.roughnessMap = m.roughnessMap;
+  q.roughness = m.roughness;
+  q.metalnessMap = m.metalnessMap;
+  q.metalness = m.metalness;
+  q.envMapIntensity = m.envMapIntensity;
+  if ('clearcoat' in m && 'clearcoat' in q) {
+    q.clearcoat = m.clearcoat;
+    q.clearcoatRoughness = m.clearcoatRoughness;
+  }
+  if (m._envHook) {
+    q._envHook = m._envHook;
+    q.onBeforeRender = m._envHook;
+  }
+  q.vertexColors = true;
+  q.needsUpdate = true;
+}
 
 // ------------------------------------------------------------- Vật liệu
 function canvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; }
 function shade(hex, k) { const c = new Color(hex); return '#' + (k < 0 ? c.multiplyScalar(1 + k) : c.lerp(new Color('#fff'), k)).getHexString(); }
-function tex(c, mw, mh) {
+function makeTex(c, mw, mh, srgb, wrap) {
   const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(1 / mw, 1 / mh); t.anisotropy = 8;
+  t.colorSpace = srgb ? SRGBColorSpace : '';
+  t.wrapS = t.wrapT = wrap;
+  t.repeat.set(1 / mw, 1 / mh);
+  t.anisotropy = 8;
   return t;
 }
+function tex(c, mw, mh) { return makeTex(c, mw, mh, true, RepeatWrapping); }
 const floorTex = {
   g: (hex, code) => {
     // Mỗi thanh ván lấy một mảnh khác nhau của cùng một tấm vân gỗ.
@@ -60,29 +178,400 @@ const memo = (k, f) => { if (!cache.has(k)) cache.set(k, f()); return cache.get(
 const glass = () => memo('kinh', () => new MeshPhysicalMaterial({ color: '#cfe3e4', roughness: 0.05, transparent: true, opacity: 0.28, depthWrite: false, side: DoubleSide }));
 const FABRIC = /sofa|ghe|don|tham|goi/;
 export class Materials {
-  constructor(finishes, floors) { this.f = new Map(finishes.map(f => [f[0], f])); this.fl = new Map(floors.map(f => [f[0], f])); }
-  finish(code, kind) {
-    const f = this.f.get(code) || this.f.get('trang') || [...this.f.values()][0];
-    return memo(`f:${f[0]}:${f[2]}:${f[3]}:${kind}`, () => {
-      const rough = { gloss: 0.1, fabric: 0.95, matte: 0.56 }[kind], K = props(f[3]);
-      if (K) {
-        const c = texture(f[3], f[2], f[0]), o = { map: tex(c, ...K.size), roughness: kind === 'gloss' ? 0.12 : kind === 'fabric' ? 0.95 : K.rough, metalness: K.metal || 0 };
-        // Thớ gỗ, sợi vải nổi nhẹ để bắt sáng như bề mặt thật.
-        if (K.bump && kind !== 'gloss') { o.bumpMap = tex(c, ...K.size); o.bumpMap.colorSpace = ''; o.bumpScale = K.bump; }
-        return kind === 'gloss' ? new MeshPhysicalMaterial({ ...o, clearcoat: 1, clearcoatRoughness: 0.05 }) : new MeshStandardMaterial(o);
+  constructor(finishes = [], floors = [], opts = {}) {
+    this._gen = nextMatGen++;
+    this._disposed = false;
+    this.f = new Map();
+    for (const item of finishes || []) {
+      if (Array.isArray(item) && typeof item[0] === 'string' && item[0]) this.f.set(item[0], item);
+    }
+    this.fl = new Map();
+    for (const item of floors || []) {
+      if (Array.isArray(item) && typeof item[0] === 'string' && item[0]) this.fl.set(item[0], item);
+    }
+    this._first = this.f.values().next().value || SAFE_WHITE;
+    this._firstFloor = this.fl.values().next().value || SAFE_FLOOR;
+
+    // Prototype-safe alias Map: honor explicit opts.aliases (even empty {}), fall back to 47 built-in aliases only when omitted.
+    const hasAliasesOpt = !!(opts && Object.prototype.hasOwnProperty.call(opts, 'aliases') && opts.aliases !== undefined);
+    const rawAliases = hasAliasesOpt ? opts.aliases : BUILTIN_LEGACY_ALIASES;
+    this.aliases = new Map();
+    if (rawAliases instanceof Map) {
+      for (const [k, v] of rawAliases) if (typeof k === 'string' && typeof v === 'string') this.aliases.set(k, v);
+    } else if (rawAliases && typeof rawAliases === 'object') {
+      for (const [k, v] of Object.entries(rawAliases)) if (typeof v === 'string') this.aliases.set(k, v);
+    }
+
+    const optStr = v => (typeof v === 'string' ? v.trim() : '');
+    this.defaultWhite = optStr(opts?.defaultWhite)
+      || (this.f.has('ac-101sh') ? 'ac-101sh' : this.f.has('trang') ? 'trang' : this._first[0]);
+    this.defaultWood = optStr(opts?.defaultWood)
+      || optStr(opts?.defaultColor)
+      || (this.f.has('ac-388ev') ? 'ac-388ev' : this.f.has('soi') ? 'soi' : this.defaultWhite);
+
+    this._onUpdate = typeof opts?.onUpdate === 'function' ? opts.onUpdate : null;
+    this._views = new Set();
+    this._solidCache = new Map();
+    this._texCache = new Map();
+    this._imgCache = new Map();
+    this._imgInflight = new Map();
+    this._imgInflightPreload = new Set();
+    this._preloadPins = new Map();
+    this._preloaded = new Set();
+    this._pending = new Set();
+    this._minImgCap = MAX_TEX_MATS;
+  }
+  addListener(fn) { if (typeof fn === 'function' && !this._disposed) this._views.add(fn); }
+  removeListener(fn) { this._views.delete(fn); }
+  _notify() {
+    if (this._disposed) return;
+    this._onUpdate?.();
+    for (const fn of this._views) fn();
+  }
+  resolve(code) {
+    const k = typeof code === 'string' ? code.trim() : '';
+    if (k) {
+      const exact = this.f.get(k);
+      if (exact) return exact;
+      const mapped = this.aliases.get(k);
+      if (mapped) {
+        const hit = this.f.get(mapped);
+        if (hit) return hit;
       }
-      return kind === 'gloss' ? new MeshPhysicalMaterial({ color: f[2], roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 }) : new MeshStandardMaterial({ color: f[2], roughness: rough });
+    }
+    const dw = this.defaultWhite;
+    if (dw) {
+      const hit = this.f.get(dw);
+      if (hit) return hit;
+      const dwMapped = this.aliases.get(dw);
+      if (dwMapped) {
+        const mhit = this.f.get(dwMapped);
+        if (mhit) return mhit;
+      }
+    }
+    return this.f.get('ac-101sh') || this.f.get('trang') || this._first || SAFE_WHITE;
+  }
+  resolveId(code) { return this.resolve(code)[0]; }
+  _createBaseMat(hex, prof) {
+    const base = { color: safeHex(hex), roughness: prof.roughness, metalness: prof.metalness };
+    const m = prof.physical
+      ? new MeshPhysicalMaterial({ ...base, clearcoat: prof.clearcoat, clearcoatRoughness: prof.clearcoatRoughness })
+      : new MeshStandardMaterial(base);
+    m._disposed = false;
+    m._clones = new Set();
+    return attachEnvScale(m, prof.envMapIntensity);
+  }
+  _applyCanvasMaps(m, albedoCanvas, mw, mh, prof, wrap) {
+    const colorTex = makeTex(albedoCanvas, mw, mh, true, wrap);
+    m.map = colorTex;
+    m.color.set('#ffffff');
+    if (needsPbrTex(prof)) {
+      const pbrCanvas = buildPbrMaps(albedoCanvas, prof);
+      if (pbrCanvas) {
+        const pbrTex = makeTex(pbrCanvas, mw, mh, false, wrap);
+        if (prof.bumpScale > 0) {
+          m.bumpMap = pbrTex;
+          m.bumpScale = prof.bumpScale;
+        }
+        if (prof.roughVar > 0) {
+          m.roughnessMap = pbrTex;
+          m.roughness = 1.0;
+        }
+        if (prof.metalMap) {
+          m.metalnessMap = pbrTex;
+          m.metalness = 1.0;
+        }
+      }
+    }
+    m.needsUpdate = true;
+    if (m._clones) for (const q of m._clones) syncClone(q, m);
+  }
+  _hasLiveTexHash(texHash) {
+    for (const m of this._texCache.values()) {
+      if (m._texHash === texHash) return true;
+    }
+    return false;
+  }
+  _loadImage(texHash, fromPreload = false) {
+    if (this._disposed || !TEX_HASH_RE.test(texHash)) return Promise.resolve(null);
+    if (this._imgCache.has(texHash)) {
+      const img = this._imgCache.get(texHash);
+      this._imgCache.delete(texHash);
+      this._imgCache.set(texHash, img);
+      if (fromPreload && this._preloadPins.has(texHash)) {
+        this._preloaded.add(texHash);
+      }
+      return Promise.resolve(img);
+    }
+    if (this._imgInflight.has(texHash)) {
+      if (fromPreload) this._imgInflightPreload.add(texHash);
+      return this._imgInflight.get(texHash);
+    }
+    if (fromPreload) this._imgInflightPreload.add(texHash);
+    const p = new Promise(resolve => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        this._imgInflight.delete(texHash);
+        const wasPreload = this._imgInflightPreload.delete(texHash);
+        if (this._disposed) {
+          resolve(null);
+          return;
+        }
+        const live = this._hasLiveTexHash(texHash);
+        if (!wasPreload && !live) {
+          resolve(img);
+          return;
+        }
+        const pinned = this._preloadPins.has(texHash);
+        this._imgCache.delete(texHash);
+        this._imgCache.set(texHash, img);
+        if (pinned) this._preloaded.add(texHash);
+        this._trimImgCache(pinned || this._preloadPins.size > 0, texHash);
+        resolve(img);
+      };
+      img.onerror = () => {
+        this._imgInflight.delete(texHash);
+        this._imgInflightPreload.delete(texHash);
+        resolve(null);
+      };
+      img.src = `/static/tex/${texHash}.webp`;
     });
+    this._imgInflight.set(texHash, p);
+    return p;
+  }
+  finish(code, kind = 'matte') {
+    const f = this.resolve(code);
+    const id = f[0] || '';
+    const hex = safeHex(f[2]);
+    const pat = typeof f[3] === 'string' ? f[3] : '';
+    const surf = typeof f[5] === 'string' ? f[5] : '';
+    const fin = typeof f[6] === 'string' ? f[6] : '';
+    const texHash = typeof f[7] === 'string' && TEX_HASH_RE.test(f[7]) ? f[7] : '';
+    const aspect = Number(f[8]) || 0;
+    const slot = kind || 'matte';
+    const hasProcedural = !texHash && !!props(pat);
+    const hasTex = !!(texHash || hasProcedural);
+    const key = `${id}|${hex}|${pat}|${surf}|${fin}|${texHash}|${aspect}|${slot}`;
+
+    if (this._disposed) {
+      return this._createBaseMat(hex, pbrProfile(surf, fin, pat, slot, hasTex));
+    }
+
+    if (!hasTex) {
+      if (!this._solidCache.has(key)) {
+        const prof = pbrProfile(surf, fin, pat, slot, false);
+        this._solidCache.set(key, this._createBaseMat(hex, prof));
+      }
+      return this._solidCache.get(key);
+    }
+
+    if (this._texCache.has(key)) {
+      const hit = this._texCache.get(key);
+      this._texCache.delete(key);
+      this._texCache.set(key, hit);
+      if (hit._texHash) {
+        this._preloaded.delete(hit._texHash);
+        if (this._imgCache.has(hit._texHash)) {
+          const img = this._imgCache.get(hit._texHash);
+          this._imgCache.delete(hit._texHash);
+          this._imgCache.set(hit._texHash, img);
+        }
+      }
+      return hit;
+    }
+
+    const prof = pbrProfile(surf, fin, pat, slot, true);
+    const m = this._createBaseMat(hex, prof);
+    m._texHash = texHash;
+    this._texCache.set(key, m);
+
+    if (texHash) {
+      const hydrate = img => {
+        if (this._disposed || m._disposed) return;
+        const w = img ? (img.naturalWidth || img.width || 0) : 0;
+        const h = img ? (img.naturalHeight || img.height || 0) : 0;
+        if (w > 0 && h > 0) {
+          const c = canvas(w, h, g => g.drawImage(img, 0, 0, w, h));
+          const [mw, mh] = tileSize(aspect, pat, img);
+          this._applyCanvasMaps(m, c, mw, mh, prof, MIRRORED_REPEAT);
+        } else {
+          const K = props(pat);
+          if (K) {
+            const c = texture(pat, hex, id);
+            this._applyCanvasMaps(m, c, K.size[0], K.size[1], prof, RepeatWrapping);
+          }
+        }
+      };
+      if (this._imgCache.has(texHash)) {
+        const cached = this._imgCache.get(texHash);
+        this._imgCache.delete(texHash);
+        this._imgCache.set(texHash, cached);
+        this._preloaded.delete(texHash);
+        hydrate(cached);
+        return m;
+      }
+      if (!this._disposed) {
+        this._preloaded.delete(texHash);
+        const p = this._loadImage(texHash, false).then(img => {
+          if (this._disposed || m._disposed) return;
+          hydrate(img);
+          this._notify();
+        }).finally(() => this._pending.delete(p));
+        this._pending.add(p);
+      }
+      return m;
+    }
+
+    const K = props(pat);
+    if (K) {
+      const c = texture(pat, hex, id);
+      this._applyCanvasMaps(m, c, K.size[0], K.size[1], prof, RepeatWrapping);
+    }
+    return m;
+  }
+  async preload(codes) {
+    if (this._disposed) return;
+    const list = typeof codes === 'string'
+      ? [codes]
+      : (codes && typeof codes[Symbol.iterator] === 'function' ? [...codes] : []);
+    const hashes = new Set();
+    for (const code of list) {
+      if (typeof code !== 'string' || !code.trim()) continue;
+      const f = this.resolve(code);
+      const h = typeof f?.[7] === 'string' && TEX_HASH_RE.test(f[7]) ? f[7] : '';
+      if (h) hashes.add(h);
+    }
+    const pinned = hashes.size > 0 && hashes.size <= MAX_TEX_MATS ? [...hashes] : [];
+    for (const h of pinned) {
+      this._preloadPins.set(h, (this._preloadPins.get(h) || 0) + 1);
+    }
+    try {
+      if (hashes.size) {
+        await Promise.allSettled([...hashes].map(h => this._loadImage(h, true)));
+      }
+      await this.whenReady();
+    } finally {
+      for (const h of pinned) {
+        if (!this._disposed && this._imgCache.has(h)) this._preloaded.add(h);
+        const n = (this._preloadPins.get(h) || 0) - 1;
+        if (n > 0) this._preloadPins.set(h, n);
+        else this._preloadPins.delete(h);
+      }
+    }
+  }
+  async whenReady() {
+    while (!this._disposed && this._pending.size > 0) {
+      await Promise.allSettled([...this._pending]);
+    }
+  }
+  _disposeMat(m) {
+    if (!m || m._disposed) return;
+    m._disposed = true;
+    const texs = new Set([m.map, m.bumpMap, m.roughnessMap, m.metalnessMap]);
+    if (m._clones) {
+      for (const q of m._clones) {
+        q._disposed = true;
+        q.map = q.bumpMap = q.roughnessMap = q.metalnessMap = null;
+        q.dispose();
+      }
+      m._clones.clear();
+    }
+    m._toned = null;
+    m.map = m.bumpMap = m.roughnessMap = m.metalnessMap = null;
+    for (const t of texs) if (t) t.dispose();
+    m.dispose();
+  }
+  trim(activeScene) {
+    if (this._disposed) return;
+    if (this._texCache.size > MAX_TEX_MATS) {
+      const active = new Set();
+      if (activeScene && typeof activeScene.traverse === 'function') {
+        activeScene.traverse(obj => {
+          const mat = obj?.material;
+          if (!mat) return;
+          if (Array.isArray(mat)) {
+            for (const q of mat) {
+              if (!q) continue;
+              active.add(q);
+              if (q._base) active.add(q._base);
+            }
+          } else {
+            active.add(mat);
+            if (mat._base) active.add(mat._base);
+          }
+        });
+      }
+      const isUsed = m => active.has(m) || (m._clones && [...m._clones].some(q => active.has(q)));
+      for (const [k, m] of [...this._texCache]) {
+        if (this._texCache.size <= MAX_TEX_MATS) break;
+        if (isUsed(m)) continue;
+        this._texCache.delete(k);
+        this._disposeMat(m);
+      }
+    }
+    const activeHashes = new Set();
+    for (const m of this._texCache.values()) {
+      if (m._texHash) activeHashes.add(m._texHash);
+    }
+    this._minImgCap = Math.max(MAX_TEX_MATS, activeHashes.size);
+    this._trimImgCache(this._preloadPins.size > 0);
+  }
+  _trimImgCache(allowDisplaceLive = false, protectHash = '') {
+    const cap = Math.max(MAX_TEX_MATS, this._minImgCap);
+    if (this._imgCache.size <= cap) return;
+    const liveHashes = new Set();
+    const unhydratedHashes = new Set();
+    for (const m of this._texCache.values()) {
+      if (!m._texHash) continue;
+      liveHashes.add(m._texHash);
+      if (!m.map) unhydratedHashes.add(m._texHash);
+    }
+    const evictPass = pred => {
+      if (this._imgCache.size <= cap) return;
+      for (const h of [...this._imgCache.keys()]) {
+        if (this._imgCache.size <= cap) break;
+        if (!pred(h)) continue;
+        this._imgCache.delete(h);
+        this._preloaded.delete(h);
+      }
+    };
+    evictPass(h => !liveHashes.has(h) && !this._preloadPins.has(h) && !this._preloaded.has(h));
+    if (!allowDisplaceLive && this._preloaded.size === 0) return;
+    evictPass(h => !unhydratedHashes.has(h) && !this._preloadPins.has(h) && !this._preloaded.has(h) && h !== protectHash);
+    evictPass(h => !unhydratedHashes.has(h) && !this._preloadPins.has(h) && h !== protectHash);
+    evictPass(h => !this._preloadPins.has(h) && h !== protectHash);
+    evictPass(h => !this._preloadPins.has(h));
+    evictPass(h => h !== protectHash);
+  }
+  disposeAll() {
+    if (this._disposed) return;
+    this._disposed = true;
+    for (const m of this._texCache.values()) this._disposeMat(m);
+    for (const m of this._solidCache.values()) this._disposeMat(m);
+    this._texCache.clear();
+    this._solidCache.clear();
+    this._imgCache.clear();
+    this._imgInflight.clear();
+    this._imgInflightPreload.clear();
+    this._preloadPins.clear();
+    this._preloaded.clear();
+    this._pending.clear();
+    this._minImgCap = MAX_TEX_MATS;
+    this._views.clear();
+    this._onUpdate = null;
   }
   get(key, o, gloss) {
-    const at = key.indexOf('@');
-    if (at > 0) {
-      const base = key.slice(0, at), col = key.slice(at + 1);
-      return this.finish(col, base === 'canh' && gloss ? 'gloss' : 'matte');
+    if (typeof key === 'string') {
+      const at = key.indexOf('@');
+      if (at > 0) {
+        const base = key.slice(0, at), col = key.slice(at + 1);
+        return this.finish(col, base === 'canh' && gloss ? 'gloss' : 'matte');
+      }
     }
-    if (key === 'canh') return this.finish(o.color, gloss ? 'gloss' : 'matte');
-    if (key === 'thung' || key === 'hau') return this.finish(o.color2 || 'trang', 'matte');
-    if (key === 'chinh') return this.finish(o.color, FABRIC.test(o.kind) ? 'fabric' : 'matte');
+    if (key === 'canh') return this.finish(o?.color, gloss ? 'gloss' : 'matte');
+    if (key === 'thung' || key === 'hau') return this.finish(o?.color2 || this.defaultWhite, 'matte');
+    if (key === 'chinh') return this.finish(o?.color, FABRIC.test(o?.kind || '') ? 'fabric' : 'matte');
     if (key === 'kinh') return glass();
     // Mây đan mắt cáo: nan chéo và nan đứng ngang, ô trống nhìn xuyên được.
     if (key === 'may') return memo('may', () => { const t = tex(canvas(128, 128, (g, w) => { g.clearRect(0, 0, w, w); const line = (x0, y0, x1, y1, k, c) => { g.strokeStyle = c; g.lineWidth = k; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }; for (const [k, c] of [[15, '#a98552'], [11, '#dfc291'], [4, '#ecd6ad']]) { for (const p of [0, 64, 128]) { line(p, 0, p, w, k, c); line(0, p, w, p, k, c); } for (const p of [-128, -64, 0, 64, 128]) { line(p, 0, p + w, w, k * 0.72, c); line(p + w, 0, p, w, k * 0.72, c); } } }), 0.03, 0.03); return new MeshStandardMaterial({ map: t, roughness: 0.8, alphaTest: 0.5, side: DoubleSide }); });
@@ -147,10 +636,17 @@ export class Materials {
       g.fillStyle = '#efe6d6'; g.fillRect(0, 0, w, w);
       for (const [c, x, y, r] of [['#c98d5e', 90, 100, 58], ['#5f7257', 160, 165, 66], ['#2f4256', 195, 80, 34], ['#e2c7a2', 60, 190, 44]]) { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
     }), 0.9, 0.6) }));
-    return memo('x:' + key, () => new MeshStandardMaterial(FIXED[key] || { color: '#bbb' }));
+    const fk = hasOwn(FIXED, key) ? key : '';
+    return memo('x:' + fk, () => new MeshStandardMaterial(fk ? FIXED[fk] : { color: '#bbb' }));
   }
-  floor(code) { const f = this.fl.get(code) || [...this.fl.values()][0]; return memo('s:' + f[0], () => new MeshStandardMaterial({ map: floorTex[f[3]](f[2], f[0]), roughness: f[3] === 'o' ? 0.3 : 0.55 })); }
-  paint(hex) { return memo('p:' + hex, () => new MeshStandardMaterial({ color: hex, roughness: 0.96 })); }
+  floor(code) {
+    const f = this.fl.get(code) || this._firstFloor || SAFE_FLOOR;
+    const kind = hasOwn(floorTex, f[3]) ? f[3] : '';
+    const fn = floorTex[kind];
+    const hex = safeHex(f[2], '#c9a97c');
+    return memo(`s:${f[0]}:${hex}:${kind}`, () => new MeshStandardMaterial({ map: fn(hex, f[0]), roughness: kind === 'o' ? 0.3 : 0.55 }));
+  }
+  paint(hex) { const c = safeHex(hex, '#f2efe9'); return memo('p:' + c, () => new MeshStandardMaterial({ color: c, roughness: 0.96 })); }
 }
 
 // ------------------------------------------------------------- Khối
@@ -262,7 +758,21 @@ export function build(prims, o, mats, gloss) {
   return root;
 }
 /** Bản sao của vật liệu có nhân thêm bóng nướng sẵn ở từng đỉnh. */
-const toned = m => memo('t:' + m.uuid, () => { const q = m.clone(); q.vertexColors = true; return q; });
+function toned(m) {
+  if (m._toned && !m._toned._disposed) return m._toned;
+  const q = m.clone();
+  q.vertexColors = true;
+  if (m._envHook) {
+    q._envHook = m._envHook;
+    q.onBeforeRender = m._envHook;
+  }
+  q._base = m;
+  q._disposed = false;
+  m._toned = q;
+  if (!m._clones) m._clones = new Set();
+  m._clones.add(q);
+  return q;
+}
 const hinge = (prims, v) => Math.min(...prims.filter(p => p.v && p.v[1] === v[1] && p.v[0] === 1).map(p => p.o[2]));
 export function swing(root, open) {
   root.traverse(g => {
@@ -421,7 +931,9 @@ function buildRoom(d, r, mats) {
 }
 /** Cánh cửa và khung: x dọc tường, z hướng vào phòng. */
 function buildOpening(o, mats) {
-  const g = new Group(), w = o.w * M, h = o.h * M, f = 0.045, own = o.color ? mats.finish(o.color, 'matte') : null;
+  const g = new Group(), w = o.w * M, h = o.h * M, f = 0.045;
+  const oc = typeof o.color === 'string' ? o.color.trim() : '';
+  const own = oc ? mats.finish(oc, 'matte') : null;
   const wood = memo('khuon', () => new MeshStandardMaterial({ color: '#f1ede5', roughness: 0.5 })), dark = memo('nhom', () => new MeshStandardMaterial({ color: '#3a3a3c', roughness: 0.4, metalness: 0.5 })), rail = own || dark;
   const bar = (G, x, y, z, a, b, c, m) => { const q = new Mesh(new BoxGeometry(a, b, c), m); q.position.set(x + a / 2, y + b / 2, z); q.castShadow = true; G.add(q); return q; };
   const frame = (G, x, y, a, b, t, z, m) => { bar(G, x, y, z, t, b, t, m); bar(G, x + a - t, y, z, t, b, t, m); bar(G, x, y + b - t, z, a, t, t, m); bar(G, x, y, z, a, t, t, m); };
@@ -431,7 +943,7 @@ function buildOpening(o, mats) {
     const two = o.leaves > 1, lw = (w - 2 * f) / (two ? 2 : 1);
     for (const left of two ? [true, false] : [!o.flip]) {
       const leaf = new Group(); leaf.position.set(left ? f : w - f, 0, o.out ? -0.03 : 0.03);
-      bar(leaf, left ? 0.001 : -lw + 0.001, 0.006, 0, lw - 0.002, h - f - 0.008, 0.04, own || mats.finish('soi', 'matte'));
+      bar(leaf, left ? 0.001 : -lw + 0.001, 0.006, 0, lw - 0.002, h - f - 0.008, 0.04, own || mats.finish(mats.defaultWood, 'matte'));
       const hx = left ? lw - 0.09 : -lw + 0.04;
       for (const z of [0.045, -0.045]) bar(leaf, hx, 1, z, 0.05, 0.16, 0.03, dark);
       leaf.userData.leaf = (left ? -1 : 1) * (o.out ? -1 : 1);
@@ -491,7 +1003,13 @@ export class View3D {
     const r = this.r = new WebGLRenderer({ canvas: el, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     r.toneMapping = NeutralToneMapping; r.toneMappingExposure = 0.9; r.shadowMap.enabled = true; r.shadowMap.type = PCFShadowMap;
     this.scene = new Scene(); this.scene.background = new Color('#e9e6e0');
-    const pm = new PMREMGenerator(r); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.5;
+    const pm = new PMREMGenerator(r), env = new RoomEnvironment();
+    this._envRT = pm.fromScene(env, 0.04);
+    this.scene.environment = this._envRT.texture;
+    this.scene.environmentIntensity = 0.5;
+    env.dispose(); pm.dispose();
+    this._mats = null; this._redraw = () => this.draw();
+    this._bindMats(st?.mats);
     this.sky = new HemisphereLight('#ffffff', '#cfc8bd', 0.9); this.scene.add(this.sky);
     const s = this.sun = new DirectionalLight('#fff9f0', 1.55); s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.03; s.shadow.radius = 5;
     this.scene.add(s, s.target);
@@ -500,18 +1018,26 @@ export class View3D {
     this.ctl.addEventListener('change', () => this.draw()); this.ctl.addEventListener('start', () => { this.auto = null; });
     this.marks = new Group(); this.scene.add(this.marks);
     this.ray = new Raycaster(); this.ptr();
-    new ResizeObserver(() => this.size()).observe(el.parentElement);
+    this._ro = new ResizeObserver(() => this.size());
+    this._ro.observe(el.parentElement);
+  }
+  _bindMats(mats) {
+    if (this._mats === mats) return;
+    this._mats?._views?.delete(this._redraw);
+    this._mats = mats || null;
+    this._mats?._views?.add(this._redraw);
   }
   get open() { return this.openCount() > 0; }
   size() {
+    if (this._disposed) return;
     const b = this.el.parentElement.getBoundingClientRect();
     if (b.width < 2 || b.height < 2) return;
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2)); this.r.setSize(b.width, b.height, false);
     this.cam.aspect = b.width / b.height; this.cam.updateProjectionMatrix(); if (this.auto && !this.walk) this.fit(...this.auto); else this.draw();
   }
-  draw() { if (!this.wait) { this.wait = true; requestAnimationFrame(() => { this.wait = false; this.paint(); }); } }
+  draw() { if (!this._disposed && !this.wait) { this.wait = true; requestAnimationFrame(() => { this.wait = false; this.paint(); }); } }
   paint() {
-    if (!this.el.offsetParent) return;
+    if (this._disposed || !this.el.offsetParent) return;
     // Ẩn tường và trần nằm giữa người xem và căn phòng.
     const c = this.cam.position, seen = new Set();
     const v = new Vector3();
@@ -528,16 +1054,20 @@ export class View3D {
     const s = Math.max(0.03, c.distanceTo(this.ctl.target) * 0.011);
     this.marks.children.forEach(m => { if (m.userData.side) m.scale.setScalar(s); });
     this.r.render(this.scene, this.cam);
+    restoreSceneEnv(this.r, this.scene);
     this.st.onFrame?.();
   }
   /** Đồng bộ cảnh với dữ liệu; chỉ dựng lại những gì đã đổi. */
   sync() {
-    const { d, mats } = this.st, dents = sunken(d).map(o => [o.x, o.y, o.z, o.w, o.d, o.h, o.rot]), sig = JSON.stringify(dents) + JSON.stringify(d.rooms.map(r => [r.pts, r.wt, r.arc, r.openings, r.thick, r.h, r.wall, r.ceil]));
+    if (this._disposed) return;
+    const { d, mats } = this.st, mgen = mats?._gen || 0;
+    this._bindMats(mats);
+    const dents = sunken(d).map(o => [o.x, o.y, o.z, o.w, o.d, o.h, o.rot]), sig = JSON.stringify(dents) + JSON.stringify(d.rooms.map(r => [r.pts, r.wt, r.arc, r.openings, r.thick, r.h, r.wall, r.ceil]));
     const live = new Set(), liveOpenings = new Set();
     for (const r of d.rooms) {
       live.add(r.id);
       for (const op of r.openings) liveOpenings.add(op.id);
-      const key = sig + r.id + r.floor, old = this.rooms.get(r.id);
+      const key = `${mgen}|${sig}${r.id}|${r.floor}`, old = this.rooms.get(r.id);
       if (old?.key === key) continue;
       if (old) { this.scene.remove(old.root); dispose(old.root); }
       const b = buildRoom(d, r, mats); b.key = key; this.rooms.set(r.id, b); this.scene.add(b.root); this.light = true;
@@ -547,7 +1077,7 @@ export class View3D {
     for (const w of d.walls) {
       live.add(w.id);
       for (const op of w.openings) liveOpenings.add(op.id);
-      const key = near + JSON.stringify([w.h, w.wall, w.openings]), old = this.rooms.get(w.id);
+      const key = `${mgen}|${near}${JSON.stringify([w.h, w.wall, w.openings])}`, old = this.rooms.get(w.id);
       if (old?.key === key) continue;
       if (old) { this.scene.remove(old.root); dispose(old.root); }
       const b = buildFree(d, w, mats); b.key = key; this.rooms.set(w.id, b); this.scene.add(b.root); this.light = true; this.applyLeaves(b.root);
@@ -560,10 +1090,11 @@ export class View3D {
       const { prims, key, from } = this.st.shape(o);
       let it = this.items.get(o.id);
       if (prims) {
-        const k = key + o.color + '|' + o.color2 + '|' + from.join();
+        const gl = this.st.gloss?.(o) ? 1 : 0;
+        const k = `${mgen}|${key}|${o.color || ''}|${o.color2 || ''}|${gl}|${from.join()}`;
         if (it?.key !== k) {
           if (it) { this.scene.remove(it.g); dispose(it.g); }
-          const g = build(prims, { ...o, w: from[0], d: from[1], h: from[2] }, mats, this.st.gloss(o));
+          const g = build(prims, { ...o, w: from[0], d: from[1], h: from[2] }, mats, !!gl);
           let hasMovers = false; g.traverse(ch => { if (ch.userData.v) hasMovers = true; });
           g.userData.id = o.id; it = { g, key: k, hasMovers }; this.items.set(o.id, it); this.scene.add(g);
           swing(g, this.openedObjects.has(o.id));
@@ -573,6 +1104,7 @@ export class View3D {
       if (it) { it.g.position.set(o.x * M, o.z * M, o.y * M); it.g.rotation.y = -rad(o.rot); }
     }
     for (const [id, it] of this.items) if (!alive.has(id)) { this.scene.remove(it.g); dispose(it.g); this.items.delete(id); this.openedObjects.delete(id); }
+    mats?.trim?.(this.scene);
     this.applyFocus();
     if (this.light) { this.light = false; this.aim(); }
     this.mark(); this.draw();
@@ -698,7 +1230,12 @@ export class View3D {
   step(f, s) { const y = this.walk.yaw; this.cam.position.x += -Math.sin(y) * f + Math.cos(y) * s; this.cam.position.z += -Math.cos(y) * f - Math.sin(y) * s; this.draw(); }
 
   mark() {
-    for (const m of [...this.marks.children]) { this.marks.remove(m); m.geometry.dispose(); }
+    for (const m of [...this.marks.children]) {
+      this.marks.remove(m);
+      m.geometry?.dispose?.();
+      if (Array.isArray(m.material)) m.material.forEach(q => q?.dispose?.());
+      else m.material?.dispose?.();
+    }
     const o = this.st.picked();
     for (const w of this.st.badIds()) { const q = this.st.d.objects.find(x => x.id === w); if (q && q !== o) this.outline(q, '#d0402b'); }
     if (!o) return;
@@ -811,7 +1348,7 @@ export class View3D {
   shot(w = 1920, h = 1200) {
     const [ow, oh] = [this.el.width, this.el.height], ratio = this.r.getPixelRatio();
     this.marks.visible = false; this.r.setPixelRatio(1); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.wait = false;
-    const show = this.el.offsetParent; if (show) this.paint(); else this.r.render(this.scene, this.cam);
+    const show = this.el.offsetParent; if (show) this.paint(); else { this.r.render(this.scene, this.cam); restoreSceneEnv(this.r, this.scene); }
     const url = this.el.toDataURL('image/png');
     this.marks.visible = true; this.r.setPixelRatio(ratio); this.r.setSize(ow / ratio, oh / ratio, false); this.cam.aspect = ow / oh; this.cam.updateProjectionMatrix(); this.size();
     return url;
@@ -942,6 +1479,7 @@ export class View3D {
       this.r.render(this.scene, this.cam);
       return this.el.toDataURL('image/png');
     } finally {
+      restoreSceneEnv(this.r, this.scene);
       for (const g of hiddenItems) g.visible = true;
       for (const ch of hiddenCeils) ch.visible = true;
       this.r.clippingPlanes = oldClips;
@@ -971,13 +1509,40 @@ export class View3D {
     this.ctl.update();
     this.draw();
   }
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._bindMats(null);
+    this._ro?.disconnect();
+    this._ro = null;
+    for (const b of this.rooms.values()) { this.scene.remove(b.root); dispose(b.root); }
+    this.rooms.clear();
+    for (const it of this.items.values()) { this.scene.remove(it.g); dispose(it.g); }
+    this.items.clear();
+    for (const m of [...this.marks.children]) {
+      this.marks.remove(m);
+      m.geometry?.dispose?.();
+      if (Array.isArray(m.material)) m.material.forEach(q => q?.dispose?.());
+      else m.material?.dispose?.();
+    }
+    this._envRT?.dispose();
+    this._envRT = null;
+    this.scene.environment = null;
+    this.ctl?.dispose?.();
+    this.r?.dispose?.();
+  }
 }
 
 /** Ảnh nhỏ cho thư viện, dùng chung một bộ dựng hình. */
 export class Thumbs {
   constructor(mats) {
     this.mats = mats; this.r = new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); this.r.setSize(176, 132, false); this.r.toneMapping = NeutralToneMapping; this.r.toneMappingExposure = 0.86;
-    this.scene = new Scene(); const pm = new PMREMGenerator(this.r); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.7;
+    this.scene = new Scene();
+    const pm = new PMREMGenerator(this.r), env = new RoomEnvironment();
+    this._envRT = pm.fromScene(env, 0.04);
+    this.scene.environment = this._envRT.texture;
+    this.scene.environmentIntensity = 0.7;
+    env.dispose(); pm.dispose();
     const s = new DirectionalLight('#fff9f0', 1.5); s.position.set(-2, 4, 3); this.scene.add(s, new HemisphereLight('#ffffff', '#c9b9a0', 0.9));
     this.cam = new PerspectiveCamera(26, 4 / 3, 0.01, 100);
   }
@@ -986,7 +1551,7 @@ export class Thumbs {
     const w = o.w * M, h = top({ ...o, z: 0 }) * M, d = depth(o) * M, c = new Vector3(0, h / 2, 0), pts = [];
     for (const x of [-w / 2, w / 2]) for (const y of [0, h]) for (const z of [-d / 2, d / 2]) pts.push(new Vector3(x, y, z));
     frame(this.cam, c, new Vector3(o.corner ? 0.9 : -0.55, o.corner ? 0.7 : 0.42, 1).normalize(), pts, 0.94);
-    this.r.render(this.scene, this.cam); const url = this.r.domElement.toDataURL('image/png');
+    this.r.render(this.scene, this.cam); restoreSceneEnv(this.r, this.scene); const url = this.r.domElement.toDataURL('image/png');
     this.scene.remove(g); dispose(g); return url;
   }
   makeCombo(preview) {
@@ -1011,8 +1576,8 @@ export class Thumbs {
     const c = new Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), pts = [];
     for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) pts.push(new Vector3(x, y, z));
     frame(this.cam, c, new Vector3(angled ? 0.62 : -0.48, angled ? 0.58 : 0.44, 1).normalize(), pts, 0.92);
-    this.r.render(this.scene, this.cam); const url = this.r.domElement.toDataURL('image/png');
+    this.r.render(this.scene, this.cam); restoreSceneEnv(this.r, this.scene); const url = this.r.domElement.toDataURL('image/png');
     this.scene.remove(root); dispose(root); return url;
   }
-  free() { this.r.dispose(); this.r.forceContextLoss(); }
+  free() { this._envRT?.dispose(); this._envRT = null; this.scene.environment = null; this.r.dispose(); this.r.forceContextLoss(); }
 }

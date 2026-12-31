@@ -3,12 +3,15 @@ use crate::{calc::m2, model::*, money::*, production::*, style::DoorStyle};
 use maud::{Html, html};
 use rust_decimal::Decimal;
 
-/// Lấy mã màu hex từ bảng giá (trống hoặc không khớp trả chuỗi rỗng để `color_swatch` dùng màu trung tính).
+/// Lấy mã màu hex từ bảng giá (ưu tiên khớp trực tiếp → ánh xạ mã cũ → dự phòng bảng màu gốc khi đã xoá mã hãng; trống trả chuỗi rỗng để `color_swatch` dùng màu trung tính).
 fn swatch_hex<'a>(book: &'a PriceBook, color_id: &str) -> &'a str {
     if color_id.is_empty() {
         ""
     } else {
-        book.color(color_id).map_or("", |c| c.hex.as_str())
+        book.color(color_id)
+            .map(|c| c.hex.as_str())
+            .or_else(|| crate::scene::finish_hex(color_id))
+            .unwrap_or("")
     }
 }
 

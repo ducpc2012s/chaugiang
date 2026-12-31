@@ -24,10 +24,10 @@ use axum::{
     routing::{get, post},
 };
 use maud::Html;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    net::{IpAddr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
@@ -137,6 +137,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/phien-ban", get(updates::version))
         .route("/cua-so", post(updates::window))
         .route("/cap-nhat", get(updates::status).post(updates::act))
+        .route("/api/colors", get(api_colors))
+        .route("/static/tex/{file}", get(tex_asset))
         .route("/static/{file}", get(asset))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -169,14 +171,261 @@ async fn asset(Path(file): Path<String>) -> Response {
     ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }
 
+const TEX_CACHE: &str = "public, max-age=31536000, immutable";
+const API_COLORS_CACHE: &str = "private, max-age=60, must-revalidate";
+
+/// So khớp `If-None-Match` theo RFC 9110 §13.1.2 (so sánh yếu, hỗ trợ `*`, `W/"..."`,
+/// danh sách phân tách dấu phẩy có tôn trọng dấu ngoặc kép và nhiều dòng header).
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    for val in headers.get_all(header::IF_NONE_MATCH) {
+        let Ok(raw) = val.to_str() else { continue };
+        let mut s = raw.trim();
+        while !s.is_empty() {
+            s = s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+            if s.is_empty() {
+                break;
+            }
+            if let Some(rest) = s.strip_prefix('*') {
+                let after = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                if after.is_empty() || after.starts_with(',') {
+                    return true;
+                }
+            }
+            // RFC 9110 §8.8.3: tiền tố yếu `W/` phân biệt chữ hoa; so sánh yếu chỉ đối chiếu opaque-tag `"..."`.
+            let cand = s.strip_prefix("W/").unwrap_or(s);
+            if let Some(after_open) = cand.strip_prefix('"') {
+                let Some(close) = after_open.find('"') else { break };
+                let trailing = &after_open[close + 1..];
+                let trailing_trimmed = trailing.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                let valid_delim = trailing_trimmed.is_empty() || trailing_trimmed.starts_with(',');
+                if valid_delim && &cand[..=close + 1] == etag {
+                    return true;
+                }
+                if let Some(comma) = trailing.find(',') {
+                    s = &trailing[comma + 1..];
+                } else {
+                    break;
+                }
+                continue;
+            }
+            if let Some(comma) = s.find(',') {
+                s = &s[comma + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    false
+}
+
+async fn tex_asset(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    let hash = file.strip_suffix(".webp").unwrap_or(&file);
+    let Some(body) = crate::catalog::texture(hash) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let etag = format!("\"{hash}\"");
+    let Ok(etag_hdr) = HeaderValue::from_str(&etag) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if etag_matches(&headers, &etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::CACHE_CONTROL, HeaderValue::from_static(TEX_CACHE)),
+                (header::ETAG, etag_hdr),
+            ],
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/webp")),
+            (header::CACHE_CONTROL, HeaderValue::from_static(TEX_CACHE)),
+            (header::ETAG, etag_hdr),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+const API_SURFACES: [[&str; 2]; 5] = [
+    ["melamine", "Melamine"],
+    ["laminate", "Laminate"],
+    ["acrylic", "Acrylic"],
+    ["veneer", "Veneer"],
+    ["khac", "Khác"],
+];
+
+const API_PATTERNS: [[&str; 2]; 6] = [
+    ["go", "Vân gỗ"],
+    ["", "Đơn sắc"],
+    ["da", "Vân đá"],
+    ["betong", "Bê tông"],
+    ["vai", "Vân vải"],
+    ["kl", "Kim loại"],
+];
+
+#[derive(Serialize)]
+struct ColorTuple<'a>(
+    &'a str, // 0: id
+    &'a str, // 1: sku
+    &'a str, // 2: name
+    usize,   // 3: brandIdx
+    usize,   // 4: surfIdx
+    &'a str, // 5: pattern
+    &'a str, // 6: hex
+    &'a str, // 7: finish
+    &'a str, // 8: tex
+    u8,      // 9: tex_aspect
+    &'a str, // 10: board
+    &'a str, // 11: edge
+    i64,     // 12: price
+    i64,     // 13: edge_price
+    i8,      // 14: grain (-1 = None, 0 = false, 1 = true)
+    &'a str, // 15: group
+    &'a str, // 16: subline
+);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiColors<'a> {
+    rev: i64,
+    brands: Vec<String>,
+    surfaces: &'static [[&'static str; 2]],
+    patterns: &'static [[&'static str; 2]],
+    aliases: &'static std::collections::BTreeMap<String, String>,
+    default_color: &'static str,
+    default_white: &'static str,
+    colors: Vec<ColorTuple<'a>>,
+}
+
+async fn api_colors(State(app): S, headers: HeaderMap) -> Res {
+    let (rev, etag_hdr, raw_colors) = {
+        let store = app.store();
+        let rev = store.library_rev()?;
+        let etag = format!("\"c-{rev}\"");
+        let etag_hdr = HeaderValue::from_str(&etag).map_err(anyhow::Error::from)?;
+        if etag_matches(&headers, &etag) {
+            return Ok((
+                StatusCode::NOT_MODIFIED,
+                [
+                    (header::CACHE_CONTROL, HeaderValue::from_static(API_COLORS_CACHE)),
+                    (header::ETAG, etag_hdr),
+                ],
+            )
+                .into_response());
+        }
+        let lib = store.library()?;
+        (rev, etag_hdr, lib.book.colors)
+    };
+
+    let mut brands: Vec<String> = vec![
+        "An Cường".into(),
+        "Minh Long".into(),
+        "Mộc Phát".into(),
+        "Ba Thanh".into(),
+        "Xưởng".into(),
+    ];
+    let mut colors = Vec::with_capacity(raw_colors.len());
+    for c in &raw_colors {
+        let b = c.brand.trim();
+        let brand_idx = if b.is_empty() {
+            4
+        } else if let Some(idx) = brands.iter().position(|x| x == b) {
+            idx
+        } else {
+            brands.push(b.to_string());
+            brands.len() - 1
+        };
+        let surf = c.surface.trim();
+        let surf_idx = if surf.eq_ignore_ascii_case("melamine") {
+            0
+        } else if surf.eq_ignore_ascii_case("laminate") {
+            1
+        } else if surf.eq_ignore_ascii_case("acrylic") {
+            2
+        } else if surf.eq_ignore_ascii_case("veneer") {
+            3
+        } else {
+            4
+        };
+        let grain: i8 = match c.grain {
+            None => -1,
+            Some(false) => 0,
+            Some(true) => 1,
+        };
+        colors.push(ColorTuple(
+            &c.id, &c.sku, &c.name, brand_idx, surf_idx, &c.pattern, &c.hex, &c.finish,
+            &c.tex, c.tex_aspect, &c.board, &c.edge, c.price, c.edge_price, grain, &c.group, &c.subline,
+        ));
+    }
+
+    let payload = ApiColors {
+        rev,
+        brands,
+        surfaces: &API_SURFACES,
+        patterns: &API_PATTERNS,
+        aliases: crate::catalog::legacy_alias_map(),
+        default_color: crate::catalog::DEFAULT_WOOD_ID,
+        default_white: crate::catalog::DEFAULT_WHITE_ID,
+        colors,
+    };
+    let body = serde_json::to_vec(&payload).map_err(anyhow::Error::from)?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::CACHE_CONTROL, HeaderValue::from_static(API_COLORS_CACHE)),
+            (header::ETAG, etag_hdr),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// Tên máy trong thanh địa chỉ phải là IP, localhost hoặc tên máy nội bộ. Chặn
 /// trang web lạ trỏ tên miền của họ vào máy này (DNS rebinding).
 fn local_host(host: &str) -> bool {
-    let name = match host.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
+    let valid_port = |p: &str| {
+        !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && matches!(p.parse::<u16>(), Ok(1..=65535))
     };
-    !name.is_empty() && (name.parse::<IpAddr>().is_ok() || !name.contains('.') || name.ends_with(".local"))
+    if let Some(rest) = host.strip_prefix('[') {
+        let Some((ip, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        let port_ok = tail.is_empty() || tail.strip_prefix(':').is_some_and(valid_port);
+        return port_ok && ip.parse::<Ipv6Addr>().is_ok();
+    }
+    let (name, port_ok) = match host.split_once(':') {
+        Some((n, p)) => (n, valid_port(p)),
+        None => (host, true),
+    };
+    if !port_ok
+        || name.is_empty()
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name
+            .bytes()
+            .any(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')))
+    {
+        return false;
+    }
+    name.parse::<Ipv4Addr>().is_ok() || !name.contains('.') || name.ends_with(".local")
+}
+
+fn attach_security_headers(mut res: Response, is_static: bool, is_api_colors: bool) -> Response {
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; style-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    );
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    if !is_static && !(is_api_colors && h.contains_key(header::CACHE_CONTROL)) {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    res
 }
 
 fn session_of(h: &HeaderMap) -> Option<&str> {
@@ -187,7 +436,7 @@ async fn guard(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: R
     let h = req.headers();
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     if !local_host(host) {
-        return (StatusCode::FORBIDDEN, "Địa chỉ truy cập không hợp lệ.").into_response();
+        return attach_security_headers((StatusCode::FORBIDDEN, "Địa chỉ truy cập không hợp lệ.").into_response(), false, false);
     }
     if req.method() != Method::GET && req.method() != Method::HEAD {
         let same = match h.get(header::ORIGIN) {
@@ -195,7 +444,7 @@ async fn guard(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: R
             None => h.get("sec-fetch-site").is_none_or(|v| v == "same-origin"),
         };
         if !same {
-            return (StatusCode::FORBIDDEN, "Yêu cầu đến từ trang khác nên bị từ chối.").into_response();
+            return attach_security_headers((StatusCode::FORBIDDEN, "Yêu cầu đến từ trang khác nên bị từ chối.").into_response(), false, false);
         }
     }
     let path = req.uri().path();
@@ -203,19 +452,17 @@ async fn guard(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: R
     if !peer.ip().to_canonical().is_loopback() && !open {
         let ok = session_of(h).is_some_and(|s| app.sessions.lock().is_ok_and(|x| x.contains(s)));
         if !ok {
-            return if req.method() == Method::GET { Redirect::to("/dang-nhap").into_response() } else { (StatusCode::UNAUTHORIZED, "Phiên đăng nhập đã hết, hãy tải lại trang.").into_response() };
+            let res = if req.method() == Method::GET {
+                Redirect::to("/dang-nhap").into_response()
+            } else {
+                (StatusCode::UNAUTHORIZED, "Phiên đăng nhập đã hết, hãy tải lại trang.").into_response()
+            };
+            return attach_security_headers(res, false, false);
         }
     }
     let is_static = path.starts_with("/static/");
-    let mut res = next.run(req).await;
-    let h = res.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; style-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
-    if !is_static {
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    }
-    res
+    let is_api_colors = path == "/api/colors";
+    attach_security_headers(next.run(req).await, is_static, is_api_colors)
 }
 
 #[derive(Deserialize)]
@@ -456,7 +703,37 @@ async fn production_xlsx(State(app): S, Path(id): Path<i64>) -> Res {
     Ok(download(&format!("Vat-tu-{}.xlsx", q.code()), XLSX, xlsx::production(&q, &p)?))
 }
 
-#[derive(Deserialize)]
+fn de_page<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    struct PageVisitor;
+    impl serde::de::Visitor<'_> for PageVisitor {
+        type Value = usize;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("page number")
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<usize, E> {
+            Ok(usize::try_from(v).unwrap_or(usize::MAX))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<usize, E> {
+            Ok(usize::try_from(v).unwrap_or(0))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<usize, E> {
+            match v.trim().parse::<usize>() {
+                Ok(n) => Ok(n),
+                Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Ok(usize::MAX),
+                Err(_) => Ok(0),
+            }
+        }
+        fn visit_none<E>(self) -> Result<usize, E> {
+            Ok(0)
+        }
+        fn visit_unit<E>(self) -> Result<usize, E> {
+            Ok(0)
+        }
+    }
+    d.deserialize_any(PageVisitor)
+}
+
+#[derive(Deserialize, Default)]
 pub struct Group {
     /// Mục đang xem: ván, nẹp, sản phẩm…
     #[serde(default)]
@@ -468,6 +745,17 @@ pub struct Group {
     pub q: String,
     #[serde(default)]
     pub sel: String,
+    /// Bộ lọc bảng màu ván hãng: hãng, bề mặt, kiểu vân, chỉ mã có giá riêng, số trang (1-based).
+    #[serde(default)]
+    pub hang: String,
+    #[serde(default)]
+    pub bm: String,
+    #[serde(default)]
+    pub van: String,
+    #[serde(default)]
+    pub gia: String,
+    #[serde(default, deserialize_with = "de_page")]
+    pub p: usize,
 }
 
 fn count_stale_drafts(store: &Store, lib: &Library) -> Res<usize> {
@@ -519,8 +807,14 @@ async fn library_edit(State(app): S, Query(mut g): Query<Group>, Form(e): Form<E
             store.save_library(&l)?;
         }
     }
-    // Sản phẩm mới mở sẵn để điền tên, giá.
-    let new = l.products.last().filter(|_| e.op == "act" && e.k == "add:prod").map(|p| p.id.clone());
+    // Sản phẩm / mã màu mới mở sẵn (và ghim đầu bảng màu) để điền tên, giá ngay.
+    let new = if e.op == "act" && e.k == "add:prod" {
+        l.products.last().map(|p| p.id.clone())
+    } else if e.op == "act" && e.k == "add:color" {
+        l.book.colors.first().map(|c| c.id.clone())
+    } else {
+        None
+    };
     if let Some(id) = &new {
         g.sel = id.clone();
     }
@@ -702,5 +996,6 @@ async fn backup(State(app): S) -> Res {
 async fn restore(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, body: Bytes) -> Res {
     only_local(peer)?;
     app.store().restore(&body).map_err(|e| Err::User(format!("{e:#}")))?;
+    app.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(goto("/".into()))
 }

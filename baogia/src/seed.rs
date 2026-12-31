@@ -28,34 +28,175 @@ fn hw(id: &str, name: &str, kind: HwKind, unit: &str, price: i64) -> Hardware {
     Hardware { id: id.into(), name: name.into(), kind, unit: unit.into(), price }
 }
 
-/// Danh mục màu khởi tạo: gồm 47 màu chuẩn xưởng + các mã màu hãng mẫu để xưởng sửa/thêm giá riêng.
+/// Danh mục màu khởi tạo: toàn bộ bộ màu 4 hãng (An Cường, Minh Long, Mộc Phát, Ba Thanh) từ `catalog.json`.
 pub fn default_colors() -> Vec<BoardColor> {
-    let mut out: Vec<BoardColor> = vec![
-        BoardColor { id: "ac-388ev".into(), sku: "MS 388 EV".into(), name: "Sồi tự nhiên".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#c8a06c".into(), pattern: "go".into(), board: "mdf17v".into(), edge: "pvc1".into(), price: 740_000, edge_price: 3_000, grain: Some(true) },
-        BoardColor { id: "ac-440rl".into(), sku: "MS 440 RL".into(), name: "Óc chó đậm".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#5a3c2b".into(), pattern: "go".into(), board: "mdf17v".into(), edge: "pvc1".into(), price: 760_000, edge_price: 3_000, grain: Some(true) },
-        BoardColor { id: "ac-101sh".into(), sku: "MS 101 SH".into(), name: "Trắng sứ".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#f5f4f0".into(), pattern: String::new(), board: "mdf17t".into(), edge: "pvc1".into(), price: 640_000, edge_price: 2_500, grain: Some(false) },
-        BoardColor { id: "ac-parc01".into(), sku: "PARC 01".into(), name: "Acrylic trắng bóng".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#f7f7f5".into(), pattern: String::new(), board: "acr18".into(), edge: "acr".into(), price: 2_050_000, edge_price: 9_500, grain: Some(false) },
-        BoardColor { id: "ac-lk4451".into(), sku: "LK 4451 A".into(), name: "Laminate sồi sáng".into(), brand: "An Cường".into(), group: "Mã màu hãng".into(), hex: "#cfa978".into(), pattern: "goth".into(), board: "lam18".into(), edge: "lam".into(), price: 1_380_000, edge_price: 6_500, grain: Some(true) },
-        BoardColor { id: "ml-202sh".into(), sku: "ML 202".into(), name: "Trắng ấm".into(), brand: "Minh Long".into(), group: "Mã màu hãng".into(), hex: "#ece6da".into(), pattern: String::new(), board: "mdf17t".into(), edge: "pvc1".into(), price: 610_000, edge_price: 2_500, grain: Some(false) },
-    ];
-    for &(id, name, hex, pattern, group) in crate::scene::FINISHES {
-        let wood = matches!(pattern, "go" | "goth");
-        out.push(BoardColor {
-            id: id.into(),
-            sku: String::new(),
-            name: name.into(),
-            brand: String::new(),
-            group: group.into(),
-            hex: hex.into(),
-            pattern: pattern.into(),
-            board: String::new(),
-            edge: String::new(),
-            price: 0,
-            edge_price: 0,
-            grain: if wood { Some(true) } else { None },
-        });
+    crate::catalog::default_colors()
+}
+
+struct V12Sample {
+    id: &'static str,
+    sku: &'static str,
+    name: &'static str,
+    brand: &'static str,
+    group: &'static str,
+    hex: &'static str,
+    pattern: &'static str,
+    board: &'static str,
+    edge: &'static str,
+    price: i64,
+    edge_price: i64,
+    grain: Option<bool>,
+}
+
+const V12_SAMPLES: &[V12Sample] = &[
+    V12Sample { id: "ac-388ev",  sku: "MS 388 EV", name: "Sồi tự nhiên",       brand: "An Cường",  group: "Mã màu hãng", hex: "#c8a06c", pattern: "go",   board: "mdf17v", edge: "pvc1", price: 740_000,   edge_price: 3_000, grain: Some(true)  },
+    V12Sample { id: "ac-440rl",  sku: "MS 440 RL", name: "Óc chó đậm",         brand: "An Cường",  group: "Mã màu hãng", hex: "#5a3c2b", pattern: "go",   board: "mdf17v", edge: "pvc1", price: 760_000,   edge_price: 3_000, grain: Some(true)  },
+    V12Sample { id: "ac-101sh",  sku: "MS 101 SH", name: "Trắng sứ",           brand: "An Cường",  group: "Mã màu hãng", hex: "#f5f4f0", pattern: "",     board: "mdf17t", edge: "pvc1", price: 640_000,   edge_price: 2_500, grain: Some(false) },
+    V12Sample { id: "ac-parc01", sku: "PARC 01",   name: "Acrylic trắng bóng", brand: "An Cường",  group: "Mã màu hãng", hex: "#f7f7f5", pattern: "",     board: "acr18",  edge: "acr",  price: 2_050_000, edge_price: 9_500, grain: Some(false) },
+    V12Sample { id: "ac-lk4451", sku: "LK 4451 A", name: "Laminate sồi sáng",  brand: "An Cường",  group: "Mã màu hãng", hex: "#cfa978", pattern: "goth", board: "lam18",  edge: "lam",  price: 1_380_000, edge_price: 6_500, grain: Some(true)  },
+    V12Sample { id: "ml-202sh",  sku: "ML 202",    name: "Trắng ấm",           brand: "Minh Long", group: "Mã màu hãng", hex: "#ece6da", pattern: "",     board: "mdf17t", edge: "pvc1", price: 610_000,   edge_price: 2_500, grain: Some(false) },
+];
+
+fn is_unmodified_legacy(c: &BoardColor, def_name: &str, def_hex: &str, def_pat: &str, def_grp: &str) -> bool {
+    let def_grain = if matches!(def_pat, "go" | "goth") { Some(true) } else { None };
+    c.price == 0
+        && c.edge_price == 0
+        && c.board.is_empty()
+        && c.edge.is_empty()
+        && c.sku.is_empty()
+        && c.brand.is_empty()
+        && c.name == def_name
+        && c.hex.eq_ignore_ascii_case(def_hex)
+        && c.pattern == def_pat
+        && c.group == def_grp
+        && c.grain == def_grain
+        && c.surface.is_empty()
+        && c.subline.is_empty()
+        && c.finish.is_empty()
+        && c.tex.is_empty()
+        && c.tex_aspect == 0
+}
+
+fn is_unmodified_v12_sample(c: &BoardColor, s: &V12Sample) -> bool {
+    c.sku == s.sku
+        && c.name == s.name
+        && c.brand == s.brand
+        && c.group == s.group
+        && c.hex.eq_ignore_ascii_case(s.hex)
+        && c.pattern == s.pattern
+        && c.board == s.board
+        && c.edge == s.edge
+        && c.price == s.price
+        && c.edge_price == s.edge_price
+        && c.grain == s.grain
+        && c.surface.is_empty()
+        && c.subline.is_empty()
+        && c.finish.is_empty()
+        && c.tex.is_empty()
+        && c.tex_aspect == 0
+}
+
+fn upgrade_colors_v13(existing: &mut Vec<BoardColor>, m1_list: Vec<BoardColor>) {
+    use std::collections::{HashMap, HashSet};
+    let legacy_map: HashMap<&str, (&str, &str, &str, &str)> = crate::scene::FINISHES
+        .iter()
+        .map(|&(id, name, hex, pat, grp)| (id, (name, hex, pat, grp)))
+        .collect();
+    let sample_map: HashMap<&str, &V12Sample> = V12_SAMPLES.iter().map(|s| (s.id, s)).collect();
+    let m1_map: HashMap<&str, usize> = m1_list
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+
+    let mut seen_custom: HashSet<String> = HashSet::new();
+    let mut kept_custom: Vec<BoardColor> = Vec::new();
+    let mut upgraded_m1: HashMap<String, (BoardColor, bool)> = HashMap::new();
+
+    for mut c in std::mem::take(existing) {
+        if let Some(&idx) = m1_map.get(c.id.as_str()) {
+            // Case C: mã đã có trong danh mục hãng mới (bao gồm 6 mã mẫu v7–v12).
+            if matches!(upgraded_m1.get(c.id.as_str()), Some(&(_, true))) {
+                continue;
+            }
+            let m1 = &m1_list[idx];
+            let maybe_sample = sample_map.get(c.id.as_str()).copied();
+            let is_v12_sample = maybe_sample.is_some_and(|s| is_unmodified_v12_sample(&c, s));
+            let updated = if is_v12_sample {
+                m1.clone()
+            } else if &c == m1 {
+                c
+            } else {
+                if c.surface.is_empty() {
+                    c.surface = m1.surface.clone();
+                }
+                if c.subline.is_empty() {
+                    c.subline = m1.subline.clone();
+                }
+                if c.finish.is_empty() {
+                    c.finish = m1.finish.clone();
+                }
+                if c.tex.is_empty() {
+                    if !m1.tex.is_empty() && c.pattern == m1.pattern {
+                        c.tex = m1.tex.clone();
+                        c.tex_aspect = m1.tex_aspect;
+                    } else {
+                        c.tex_aspect = 0;
+                    }
+                } else if c.tex == m1.tex {
+                    c.tex_aspect = m1.tex_aspect;
+                }
+                if c.group.is_empty() {
+                    c.group = m1.group.clone();
+                }
+                if c.hex.eq_ignore_ascii_case(&m1.hex) {
+                    c.hex = m1.hex.clone();
+                }
+                if let Some(s) = maybe_sample {
+                    if c.hex.eq_ignore_ascii_case(s.hex) {
+                        c.hex = m1.hex.clone();
+                    }
+                    if c.sku == s.sku {
+                        c.sku = m1.sku.clone();
+                    }
+                    if c.name == s.name {
+                        c.name = m1.name.clone();
+                    }
+                    if c.group == s.group {
+                        c.group = m1.group.clone();
+                    }
+                }
+                c
+            };
+            let updated_is_custom = &updated != m1;
+            if upgraded_m1.contains_key(updated.id.as_str()) && !updated_is_custom {
+                continue;
+            }
+            upgraded_m1.insert(updated.id.clone(), (updated, updated_is_custom));
+        } else if let Some(&(def_name, def_hex, def_pat, def_grp)) = legacy_map.get(c.id.as_str()) {
+            if is_unmodified_legacy(&c, def_name, def_hex, def_pat, def_grp) {
+                // Case A: màu chung cũ chưa từng sửa -> loại bỏ (ánh xạ ngầm qua legacy_alias).
+                // Không đánh dấu seen_custom để không bỏ sót bản sao cùng ID đã được xưởng sửa.
+            } else if seen_custom.insert(c.id.clone()) {
+                // Case B: màu chung cũ xưởng đã sửa giá/tên/mã riêng -> giữ nguyên (bản sửa đầu tiên thắng).
+                kept_custom.push(c);
+            }
+        } else if seen_custom.insert(c.id.clone()) {
+            // Case D: mã màu tự thêm của xưởng -> giữ nguyên (bản đầu tiên thắng).
+            kept_custom.push(c);
+        }
     }
-    out
+
+    let mut out = Vec::with_capacity(kept_custom.len() + m1_list.len());
+    out.extend(kept_custom);
+    for m1 in m1_list {
+        if let Some((custom_m1, _)) = upgraded_m1.remove(&m1.id) {
+            out.push(custom_m1);
+        } else {
+            out.push(m1);
+        }
+    }
+    *existing = out;
 }
 
 pub fn library() -> Library {
@@ -524,6 +665,9 @@ const AUX_LEFT: i64 = 6_000;
 /// Bảng giá lập từ bản `from`: thêm vật tư và mẫu mới của các bản sau, không đụng tới giá
 /// và sản phẩm xưởng đã sửa hay đã xoá. Mẫu cần vật tư xưởng đã xoá thì bỏ qua.
 pub fn upgrade(l: &mut Library, from: i64) {
+    if from >= crate::store::LIBRARY_VERSION {
+        return;
+    }
     let new = library();
     if from < 3 {
         for h in new.book.hardware.iter().filter(|h| V3_HW.contains(&h.id.as_str())) {
@@ -563,9 +707,6 @@ pub fn upgrade(l: &mut Library, from: i64) {
                     b.surface = ref_b.surface;
                 }
             }
-        }
-        if l.book.colors.is_empty() {
-            l.book.colors = default_colors();
         }
     }
     if from < 9 {
@@ -625,6 +766,9 @@ pub fn upgrade(l: &mut Library, from: i64) {
                 l.book.hardware.push(h.clone());
             }
         }
+    }
+    if from < 13 {
+        upgrade_colors_v13(&mut l.book.colors, new.book.colors);
     }
     for p in new.products {
         if from >= 2

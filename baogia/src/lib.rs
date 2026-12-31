@@ -1,6 +1,7 @@
 pub mod ai_render;
 pub mod cabin;
 pub mod calc;
+pub mod catalog;
 pub mod combos;
 #[cfg(windows)]
 pub mod desktop;

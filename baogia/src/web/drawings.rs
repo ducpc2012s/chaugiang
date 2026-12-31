@@ -159,24 +159,24 @@ fn unit(q: &Quote, u: &Cabinet) -> Html {
     }
 }
 
-fn blank_color_id<'a>(u: &'a Cabinet, b: &'a Blank) -> &'a str {
-    if !b.color.is_empty() {
+fn blank_color_id<'a>(book: &'a PriceBook, u: &'a Cabinet, b: &'a Blank) -> &'a str {
+    let raw = if !b.color.is_empty() {
         b.color.as_str()
     } else {
-        u.color_ids[if b.front { 0 } else { 1 }].as_str()
-    }
+        u.color_ids[usize::from(!b.front)].as_str()
+    };
+    book.resolve_color_id(raw)
 }
 
 fn board_title(q: &Quote, u: &Cabinet, b: &Blank) -> String {
     q.book.board(&b.board).map_or("⚠ chưa chọn ván".into(), |v| {
-        let cid = blank_color_id(u, b);
-        let show_color = !v.by_area && !q.book.color(cid).is_some_and(|col| !col.board.is_empty() && col.board != v.id);
-        let cname = if !b.color.is_empty() {
-            q.book.color(&b.color).map(|c| c.short_label())
+        let cid = blank_color_id(&q.book, u, b);
+        let cname = if q.book.board_uses_color(v, cid) {
+            q.book.color_label(cid)
         } else {
-            u.colors[if b.front { 0 } else { 1 }].clone()
+            None
         };
-        title(&v.name, if show_color { cname.as_deref() } else { None })
+        title(&v.name, cname.as_deref())
     })
 }
 
@@ -272,7 +272,7 @@ fn card(q: &Quote, u: &Cabinet, k: usize) -> Html {
             p { "Thành phẩm " b { (b.size[0]) " × " (b.size[1]) " × " (b.size[2]) } " · cắt " b { (mm10(b.cut[0])) " × " (mm10(b.cut[1])) } " · nẹp: " (bands(q, b)) @if !b.note.is_empty() { " · ghi chú: " b { (b.note) } } }
             @if !bad.is_empty() { p.lo { "Cần sửa trước khi khoan: " (bad.join("; ")) } }
             div.tamin {
-                (Html::from_already_escaped(drill_svg(b, &rows, q.book.effective_board_grain(&b.board, blank_color_id(u, b)))))
+                (Html::from_already_escaped(drill_svg(b, &rows, q.book.effective_board_grain(&b.board, blank_color_id(&q.book, u, b)))))
                 table.lo-khoan { thead { tr { th {} th { "Lỗ" } th.r { "Φ" } th.r { "Sâu" } th { "X từ trái" } th { "Y từ dưới" } } }
                     tbody {
                         @for (n, r) in rows.iter().enumerate() { tr {

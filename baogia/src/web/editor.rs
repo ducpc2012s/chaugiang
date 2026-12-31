@@ -522,7 +522,7 @@ fn bom_sheet(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
                 }
                 @if has_spec {
                     section.bom-pane #bom-p-vatlieu data-bom-pane="vatlieu" role="tabpanel" aria-labelledby="bom-t-vatlieu" hidden {
-                        (spec_materials("", &id.to_string(), s, b, Some(&i.colors), Some(id)))
+                        (spec_materials("", &id.to_string(), s, b, Some(&i.colors), Some(id), x.q.status != Status::Draft))
                     }
                     section.bom-pane #bom-p-cautao data-bom-pane="cautao" role="tabpanel" aria-labelledby="bom-t-cautao" hidden {
                         (spec_structure("", &id.to_string(), s, b))
@@ -533,36 +533,107 @@ fn bom_sheet(x: &Ctx, i: &Item, c: &ItemCalc) -> Html {
     }
 }
 
-/// Chọn mã màu ván (nhóm theo `BoardColor::group`, hiện mã hãng và giá riêng nếu có).
-fn color_select(k: &str, cur: &str, label: &str, colors: &[BoardColor]) -> Html {
-    let mut groups: Vec<&str> = Vec::new();
-    for c in colors {
-        if !groups.contains(&c.group.as_str()) {
-            groups.push(&c.group);
-        }
+fn color_surface_meta(s: &str) -> (&'static str, &'static str, &'static str) {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("melamine") {
+        ("melamine", "Melamine", "MEL")
+    } else if s.eq_ignore_ascii_case("laminate") {
+        ("laminate", "Laminate", "LAM")
+    } else if s.eq_ignore_ascii_case("acrylic") {
+        ("acrylic", "Acrylic", "ACR")
+    } else if s.eq_ignore_ascii_case("veneer") {
+        ("veneer", "Veneer", "VEN")
+    } else {
+        ("khac", "Khác", "KHÁC")
     }
-    let known = cur.is_empty() || colors.iter().any(|c| c.id == cur);
+}
+
+fn valid_tex_hash(tex: &str) -> bool {
+    tex.len() == 16 && tex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Nút mở hộp thoại chọn mã màu hãng (thay `<select>` hàng nghìn dòng, chuẩn CSP, hỗ trợ alias mã cũ).
+fn color_select(k: &str, cur: &str, label: &str, book: &PriceBook, locked: bool) -> Html {
+    let resolved = if cur.is_empty() { "" } else { book.resolve_color_id(cur) };
+    let found = book.color(cur);
+    let legacy_fallback = if found.is_none() && !cur.is_empty() {
+        crate::scene::finish_name(cur)
+    } else {
+        None
+    };
+
+    let (title_text, sub_text, surf_badge, is_warn) = match (cur.is_empty(), found, legacy_fallback) {
+        (true, _, _) => (
+            "Theo ván mặc định".to_string(),
+            if locked { String::new() } else { "Bấm để chọn mã màu hãng".to_string() },
+            None,
+            false,
+        ),
+        (false, Some(c), _) => {
+            let (sc, sl, ss) = color_surface_meta(&c.surface);
+            let mut parts: Vec<String> = vec![sl.to_string()];
+            if c.price > 0 {
+                parts.push(format!("{} đ", fmt_money(c.price)));
+            }
+            (c.display_name(), parts.join(" · "), Some((sc, ss)), false)
+        }
+        (false, None, Some(old_name)) => (
+            old_name.to_string(),
+            "⚠ không còn trong bảng giá".to_string(),
+            None,
+            true,
+        ),
+        (false, None, None) => (
+            format!("⚠ không còn trong bảng giá ({cur})"),
+            String::new(),
+            None,
+            true,
+        ),
+    };
+
     html! {
-        label.f {
-            span { (label) }
-            select id=(k) data-k=(k) aria-label=(label) {
-                option value="" selected[cur.is_empty()] { "Theo ván mặc định" }
-                @if !known { option value=(cur) selected { "⚠ không còn trong bảng giá (" (cur) ")" } }
-                @for g in groups { optgroup label=(g) {
-                    @for c in colors.iter().filter(|c| c.group == g) {
-                        option value=(c.id) selected[c.id == cur] {
-                            (c.display_name())
-                            @if c.price > 0 { " — " (fmt_money(c.price)) " đ" }
+        div.f.cp-field data-color-pick="1" {
+            span.cp-lbl { (label) }
+            input type="hidden" id=(k) data-k=(k) value=(resolved);
+            button.cp-trigger type="button" disabled[locked]
+                data-cp-open=(k)
+                data-cp-label=(label)
+                aria-haspopup="dialog"
+                aria-label={ (label) ": " (title_text) }
+            {
+                span.cp-sw aria-hidden="true" {
+                    @if let Some(c) = found {
+                        @if valid_tex_hash(&c.tex) {
+                            img.cp-thumb src={ "/static/tex/" (c.tex) ".webp" } loading="lazy" decoding="async" width="24" height="24" alt="";
+                        } @else {
+                            (icons::color_swatch(&c.hex, &c.display_name()))
+                        }
+                    } @else if let Some(old_name) = legacy_fallback {
+                        (icons::color_swatch(crate::scene::finish_hex(cur).unwrap_or("#d8d1c5"), old_name))
+                    } @else {
+                        (icons::color_swatch("#e6dfd4", &title_text))
+                    }
+                }
+                span.cp-meta {
+                    b.cp-name.lo[is_warn] { (title_text) }
+                    @if !sub_text.is_empty() || surf_badge.is_some() {
+                        small.cp-sub {
+                            @if let Some((sc, ss)) = surf_badge {
+                                span class={ "sbadge surf-" (sc) } { (ss) }
+                                " "
+                            }
+                            (sub_text)
                         }
                     }
-                } }
+                }
+                span.cp-chev aria-hidden="true" { (icons::chevron_down()) }
             }
         }
     }
 }
 
 /// Phần 1 của cấu tạo: Vật liệu ván, nẹp, mã màu hãng và kiểu cánh/tay nắm.
-fn spec_materials(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Option<&[String; 2]>, item_id: Option<u32>) -> Html {
+fn spec_materials(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Option<&[String; 2]>, item_id: Option<u32>, locked: bool) -> Html {
     let sk = |f: &str| format!("{prefix}spec.{id}.{f}");
     let boards = |none: Option<&'static str>| none.map(|n| ("", n)).into_iter().chain(b.boards.iter().map(|b| (b.id.as_str(), b.name.as_str()))).collect::<Vec<_>>();
     let edges = || b.edges.iter().map(|b| (b.id.as_str(), b.name.as_str()));
@@ -582,10 +653,10 @@ fn spec_materials(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Optio
             @if !b.colors.is_empty() {
                 div.grid2 {
                     @if s.shape != Shape::Free && (!s.is_cabinet() || !s.front.is_empty()) {
-                        (color_select(&format!("item.{iid}.color0"), &cols[0], if s.is_cabinet() { "Mã màu cánh / mặt ngoài" } else if s.shape == Shape::Altar { "Mã màu gỗ bàn thờ" } else { "Mã màu gỗ / mặt chính" }, &b.colors))
+                        (color_select(&format!("item.{iid}.color0"), &cols[0], if s.is_cabinet() { "Mã màu cánh / mặt ngoài" } else if s.shape == Shape::Altar { "Mã màu gỗ bàn thờ" } else { "Mã màu gỗ / mặt chính" }, b, locked))
                     }
                     @if s.is_cabinet() || s.shape == Shape::Free || (s.shape == Shape::Wall && s.wall_style.two_tone()) {
-                        (color_select(&format!("item.{iid}.color1"), &cols[1], if s.shape == Shape::Wall { "Mã màu mảng nhấn (đá / nỉ / bê tông)" } else if s.is_cabinet() { "Mã màu thùng" } else { "Mã màu ván" }, &b.colors))
+                        (color_select(&format!("item.{iid}.color1"), &cols[1], if s.shape == Shape::Wall { "Mã màu mảng nhấn (đá / nỉ / bê tông)" } else if s.is_cabinet() { "Mã màu thùng" } else { "Mã màu ván" }, b, locked))
                     }
                 }
             }
@@ -755,7 +826,7 @@ fn spec_structure(prefix: &str, id: &str, s: &Spec, b: &PriceBook) -> Html {
 /// Khung chỉnh cấu tạo đầy đủ (dùng cho Bảng giá sản phẩm mẫu).
 pub fn spec_editor(prefix: &str, id: &str, s: &Spec, b: &PriceBook, colors: Option<&[String; 2]>, item_id: Option<u32>) -> Html {
     html! {
-        (spec_materials(prefix, id, s, b, colors, item_id))
+        (spec_materials(prefix, id, s, b, colors, item_id, false))
         (spec_structure(prefix, id, s, b))
     }
 }

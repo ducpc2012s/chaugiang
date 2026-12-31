@@ -41,9 +41,9 @@ const TIP = [['', 'Vuông', 'M3 3H37V23H3Z'], ['bo', 'Bo tròn', 'M3 3H37V6A17 1
 
 /** Bộ phong cách: một lần bấm đổi kiểu cánh, tay nắm, màu. `son` = cánh phải sơn vì có phay mặt. */
 const SETS = [
-  ['Tối giản', 'phang', 'gola', 'xam-kem', 'xam-dam'], ['Hiện đại vân gỗ', 'phang', 'vat', 'oc-cho', 'xam-dam'], ['Bắc Âu', 'khung', 'num', 'trang-am', 'soi', 1], ['Nhật Bản', 'soi', 'lo', 'soi', 'trang-am', 1],
-  ['Japandi', 'lam', 'khoet', 'tan-bi', 'kem', 1], ['Tân cổ điển', 'phao', 'num', 'trang', 'trang', 1], ['Đông Dương', 'may', 'num', 'go-do', 'kem', 1], ['Đồng quê', 'khung', 'am', 'xanh-reu', 'kem', 1],
-  ['Sang trọng', 'phang', 'dai', 'da-marquina', 'den'], ['Công nghiệp', 'phang', 'mep', 'be-tong', 'den'], ['Vòm Địa Trung Hải', 'vom', 'num', 'trang-am', 'be', 1], ['Pastel', 'phang', 'khoet', 'xanh-bac', 'trang'],
+  ['Tối giản', 'phang', 'gola', 'ac-mel-ms-269-sh', 'ac-mel-ms-lq240'], ['Hiện đại vân gỗ', 'phang', 'vat', 'ac-440rl', 'ac-mel-ms-lq240'], ['Bắc Âu', 'khung', 'num', 'ac-mel-ms-9205-s', 'ac-388ev', 1], ['Nhật Bản', 'soi', 'lo', 'ac-388ev', 'ac-mel-ms-9205-s', 1],
+  ['Japandi', 'lam', 'khoet', 'mp-mel-mh202', 'ac-mel-ms-245-ap', 1], ['Tân cổ điển', 'phao', 'num', 'ac-101sh', 'ac-101sh', 1], ['Đông Dương', 'may', 'num', 'bt-mel-bt-07', 'ac-mel-ms-245-ap', 1], ['Đồng quê', 'khung', 'am', 'ac-mel-ms-216-zn', 'ac-mel-ms-245-ap', 1],
+  ['Sang trọng', 'phang', 'dai', 'ac-lam-lf-7403-hg', 'ac-mel-ms-230-sc05'], ['Công nghiệp', 'phang', 'mep', 'ac-mel-ms-lux458-mtl', 'ac-mel-ms-230-sc05'], ['Vòm Địa Trung Hải', 'vom', 'num', 'ac-mel-ms-9205-s', 'ac-mel-ms-220-1-mm', 1], ['Pastel', 'phang', 'khoet', 'gml-mel-ml-217', 'ac-101sh'],
 ];
 
 const NAMES = { 0: ['trái', 'phải'], 1: ['dưới', 'trên'], 2: ['sau', 'trước'] }, LONG = { 0: 'Ngang', 1: 'Cao', 2: 'Sâu' };
@@ -136,17 +136,41 @@ export function crafts(x) {
   function applySet([, style, pull, color, color2, son]) {
     const o = S.picked(), room = wideSet && x.roomOf(o), list = wideSet ? S.d.objects.filter(q => styled(q) && (x.roomOf(q) || null) === (room || null)) : [o];
     const pid = paintId();
+    const res = c => (x.resolveColor ? x.resolveColor(c) : c);
     for (const q of list) {
-      put(q, 'tu', 'style', style); put(q, 'tu', 'pull', pull); q.color = color; q.color2 = color2; const s = q.spec, base = C.product.get(q.product.id)?.product.spec || q.product.spec;
+      put(q, 'tu', 'style', style); put(q, 'tu', 'pull', pull);
+      const c1 = res(color), c2 = res(color2);
+      q.color = c1; q.color2 = c2;
+      const s = q.spec, base = C.product.get(q.product.id)?.product.spec || q.product.spec;
+      if (s.carcass) {
+        const cm2 = C.colorMeta?.[c2];
+        const nextC = x.resolveBoardForColor?.(cm2, s.carcass, '');
+        if (nextC) { s.carcass = nextC; s.edge = x.edgeForBoardColor(nextC, cm2, s.edge); }
+      }
       if (isGlass(s.front)) continue;
-      if (son && C.board.has(pid)) { s.front = pid; const ed = C.boardMeta?.[pid]?.default_edge; if (ed) s.front_edge = ed; }
-      else if (!son && s.front === pid) { s.front = base.front; s.front_edge = base.front_edge; }
+      if (son && C.board.has(pid)) {
+        s.front = pid;
+        const ed = C.boardMeta?.[pid]?.default_edge;
+        if (ed) s.front_edge = ed;
+      } else if (!son) {
+        if (s.front === pid) { s.front = base.front; s.front_edge = base.front_edge; }
+        const cm1 = C.colorMeta?.[c1];
+        let nextF = x.resolveBoardForColor?.(cm1, s.front, style);
+        if (!nextF && (s.front === pid || C.boardMeta?.[s.front]?.surface === 'son')) {
+          nextF = x.defaultCoatedBoard?.(cm1) || null;
+        }
+        if (nextF) { s.front = nextF; s.front_edge = x.edgeForBoardColor(nextF, cm1, s.front_edge); }
+      }
     }
     commit(); if (list.length > 1) toast(`Đã đổi phong cách ${list.length} tủ trong phòng`, true);
   }
-  const setPart = o => [chips('Áp dụng cho', [[false, 'Tủ này'], [true, 'Mọi tủ trong phòng']], wideSet, v => { wideSet = v; redraw(); return false; }),
-    h('div.ck-luoi.bo', { role: 'group', 'aria-label': 'Bộ phong cách' }, SETS.map(q => h('button' + (spec(o).style === q[1] && spec(o).pull === q[2] && o.color === q[3] ? '.on' : ''), { type: 'button', title: `${labelOf(C.styles, q[1])}, ${labelOf(C.pulls, q[2])}`, onclick: () => applySet(q) }, pic([...DOOR[q[1]](), ...PULL[q[2]]()], x.hex(q[3])), h('span', {}, q[0])))),
-    h('p.mute', {}, 'Đổi kiểu cánh, tay nắm và màu cùng lúc. Kiểu có phay mặt sẽ chuyển ván cánh sang MDF sơn.')];
+  const setPart = o => {
+    const res = c => (x.resolveColor ? x.resolveColor(c) : c);
+    const curCol = res(o.color);
+    return [chips('Áp dụng cho', [[false, 'Tủ này'], [true, 'Mọi tủ trong phòng']], wideSet, v => { wideSet = v; redraw(); return false; }),
+      h('div.ck-luoi.bo', { role: 'group', 'aria-label': 'Bộ phong cách' }, SETS.map(q => h('button' + (spec(o).style === q[1] && spec(o).pull === q[2] && curCol === res(q[3]) ? '.on' : ''), { type: 'button', title: `${labelOf(C.styles, q[1])}, ${labelOf(C.pulls, q[2])}`, onclick: () => applySet(q) }, pic([...DOOR[q[1]](), ...PULL[q[2]]()], x.hex(q[3])), h('span', {}, q[0])))),
+      h('p.mute', {}, 'Đổi kiểu cánh, tay nắm và màu cùng lúc. Kiểu có phay mặt sẽ chuyển ván cánh sang MDF sơn.')];
+  };
 
   // ---- Bo đầu tủ hở
   const tipOf = (o, k) => { const c = spec(o).cabins, b = c?.length ? c[k ? c.length - 1 : 0].tip : null; return b?.side === k + 1 ? b : null; };
@@ -227,11 +251,11 @@ export function crafts(x) {
     const list = editablePanels(o); if (!list.length) { toast('Đang dựng tủ, thử lại sau giây lát'); return; } closeCut();
     dlg = { id: o.id, key: list.some(p => p.key === key) ? key : (list.find(p => p.name === 'Hồi tủ' || p.name === 'Đợt') || list[0]).key, tab, sel: -1, back: document.activeElement };
     dlg.el = h('div.kh-nen', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Chỉnh sửa & khoét tấm ván' }); dlg.el.addEventListener('pointerdown', e => { if (e.target === dlg.el) closeCut(); });
-    dlg.key1 = e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeCut(); } else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.target.matches('input, select, textarea') && dlg.tab === 'khoet' && dlg.sel >= 0) { e.preventDefault(); drop(); } else if ((e.ctrlKey || e.metaKey) && !(e.target.matches('input') && e.target.value !== e.target.dataset.v) && /^[zy]$/i.test(e.key)) { e.preventDefault(); x.undo(e.key.toLowerCase() === 'y' || e.shiftKey); }
+    dlg.key1 = e => { if (x.isColorPopOpen?.()) return; e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeCut(); } else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.target.matches('input, select, textarea') && dlg.tab === 'khoet' && dlg.sel >= 0) { e.preventDefault(); drop(); } else if ((e.ctrlKey || e.metaKey) && !(e.target.matches('input') && e.target.value !== e.target.dataset.v) && /^[zy]$/i.test(e.key)) { e.preventDefault(); x.undo(e.key.toLowerCase() === 'y' || e.shiftKey); }
       else if (e.key === 'Tab') { const f = [...dlg.el.querySelectorAll('button:not(:disabled), input, select')], a = document.activeElement; if (!dlg.el.contains(a) || (e.shiftKey ? a === f[0] : a === f.at(-1))) { e.preventDefault(); (e.shiftKey ? f.at(-1) : f[0]).focus(); } } }; addEventListener('keydown', dlg.key1, true);
     document.body.append(dlg.el); S.part = { id: o.id, key: dlg.key }; render(); dlg.el.querySelector('select')?.focus(); x.paint();
   }
-  function closeCut() { if (!dlg) return; const b = dlg.back; removeEventListener('keydown', dlg.key1, true); dlg.el.remove(); dlg = null; b?.focus?.({ preventScroll: true }); }
+  function closeCut() { x.closeColorPop?.(); if (!dlg) return; const b = dlg.back; removeEventListener('keydown', dlg.key1, true); dlg.el.remove(); dlg = null; b?.focus?.({ preventScroll: true }); }
   const save = list => { write(dlgObj(), dlg.key, list); commit(); render(); };
   const drop = () => { const l = cutsOf(dlgObj(), dlg.key); l.splice(dlg.sel, 1); dlg.sel = Math.min(dlg.sel, l.length - 1); save(l); };
   const change = f => { const l = copy(cutsOf(dlgObj(), dlg.key)), c = l[dlg.sel]; if (!c || f(c) === false) return; save(l); };
@@ -285,7 +309,7 @@ export function crafts(x) {
   }
   function board(p, list) {
     const F = frame(p), svg = E('svg', { viewBox: `0 0 ${F.W} ${F.H}`, width: F.W, height: F.H, class: 'kh-tam', role: 'group', 'aria-label': `Hình tấm ${p.name}` }), form = p.form || {}, solid = form.o?.length ? form.o : p.ell?.[0] ? [[0, 0, 0], [p.size[0] * 10, 0, 0], [p.size[0] * 10, (p.size[1] - p.ell[1]) * 10, 0], [(p.size[0] - p.ell[0]) * 10, (p.size[1] - p.ell[1]) * 10, 0], [(p.size[0] - p.ell[0]) * 10, p.size[1] * 10, 0], [0, p.size[1] * 10, 0]] : rectPath(p.size.map(v => v * 10));
-    const fillHex = x.hex(p.color || (p.role === 'canh' ? dlgObj().color : dlgObj().color2));
+    const fillHex = x.hex(p.color || (p.role === 'canh' ? dlgObj().color : (dlgObj().color2 || C.defaultWhite || 'ac-101sh')));
     svg.append(E('rect', { x: F.pad[0], y: F.pad[1], width: F.sw * F.k, height: F.sh * F.k, class: 'kho' }), E('path', { d: [solid, ...(form.h || [])].map(q => svgPath(q, F.P, F.k / 10)).join(''), 'fill-rule': 'evenodd', class: 'van', fill: fillHex }));
     // Vẽ đường cam đậm và nhãn đồng bộ cả 4 cạnh khớp 1-1 với 4 nút dán cạnh.
     const [L10, W10] = [p.size[0] * 10, p.size[1] * 10];
@@ -339,15 +363,11 @@ export function crafts(x) {
       h('select', { onchange: e => onSet(e.target.value) },
         emptyLabel !== undefined && h('option', { value: '', selected: !val }, emptyLabel),
         list.map(([id, name]) => h('option', { value: id, selected: val === id }, name))));
-    const colorOpts = C.finishes.map(f => {
-      const m = C.colorMeta?.[f[0]];
-      return [f[0], m?.display || f[1]];
-    });
     const omittedKeys = Object.entries(panelEditsOf(o)).filter(([, v]) => v.omit).map(([k]) => k);
     return [
       h('h4', {}, 'Vật liệu & Màu sắc riêng'),
       selBox('Loại ván', C.boards, ed.board || '', v => mutatePanelEdit(o, p.key, q => { q.board = v; }), `Mặc định (${C.board.get(p.board) || p.board})`),
-      selBox('Mã màu ván', colorOpts, ed.color || '', v => mutatePanelEdit(o, p.key, q => { q.color = v; }), 'Theo màu tủ / ô'),
+      x.colorPicker('Mã màu ván', ed.color || '', v => mutatePanelEdit(o, p.key, q => { q.color = v; }), 'Theo màu tủ / ô'),
       h('div.kh-nep-hd', {},
         h('h4', {}, 'Dán cạnh 4 mép (đường cam)'),
         h('div.tk-row', {},
@@ -458,7 +478,7 @@ export function crafts(x) {
       ['sua', 'Sửa tấm'],
       ['khoet', 'Khoét / Bo CNC'],
       ['them', `Thêm tấm (${extraPanelsOf(o).length})`],
-    ].map(([t, label]) => h('button' + (dlg.tab === t ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(dlg.tab === t), onclick: () => { dlg.tab = t; render(); } }, label)));
+    ].map(([t, label]) => h('button' + (dlg.tab === t ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(dlg.tab === t), onclick: () => { x.closeColorPop?.(); dlg.tab = t; render(); } }, label)));
 
     const rightBody = dlg.tab === 'sua'
       ? editTabBody(o, p)
@@ -481,7 +501,7 @@ export function crafts(x) {
         h('button.link', { type: 'button', 'aria-label': 'Đóng', onclick: closeCut }, x.icon('x'))),
       h('div.kh-than', {},
         h('div.kh-ve', {},
-          h('select', { 'aria-label': 'Chọn tấm', 'data-f': 'kh-tam', onchange: e => { dlg.key = e.target.value; dlg.sel = -1; S.part = { id: o.id, key: dlg.key }; render(); x.paint(); } },
+          h('select', { 'aria-label': 'Chọn tấm', 'data-f': 'kh-tam', onchange: e => { x.closeColorPop?.(); dlg.key = e.target.value; dlg.sel = -1; S.part = { id: o.id, key: dlg.key }; render(); x.paint(); } },
             [...groups].map(([g, l]) => h('optgroup', { label: g }, l.map(q => {
               const mark = (cutsOf(o, q.key).length || edits[q.key]) ? ' •' : '';
               return h('option', { value: q.key, selected: q.key === p.key }, place(q) + mark);

@@ -113,9 +113,13 @@ pub fn set_payment(list: &mut [Payment], i: &str, field: &str, v: &str) -> Res {
     Ok(())
 }
 
-fn find_item<'a>(q: &'a mut Quote, id: &str) -> Res<&'a mut Item> {
+fn find_item_in<'a>(sections: &'a mut [Section], id: &str) -> Res<&'a mut Item> {
     let id: u32 = id.parse().map_err(|_| unknown(id))?;
-    q.sections.iter_mut().flat_map(|s| &mut s.items).find(|i| i.id == id).ok_or_else(|| "Hạng mục này đã bị xoá, hãy tải lại trang".into())
+    sections.iter_mut().flat_map(|s| &mut s.items).find(|i| i.id == id).ok_or_else(|| "Hạng mục này đã bị xoá, hãy tải lại trang".into())
+}
+
+fn find_item<'a>(q: &'a mut Quote, id: &str) -> Res<&'a mut Item> {
+    find_item_in(&mut q.sections, id)
 }
 
 fn find_section<'a>(q: &'a mut Quote, id: &str) -> Res<&'a mut Section> {
@@ -151,38 +155,58 @@ pub fn set_quote(q: &mut Quote, k: &str, v: &str) -> Res {
         ["pay", i, f] => set_payment(&mut q.payments, i, f, v)?,
         ["sec", id, "name"] => find_section(q, id)?.name = text(v, 200),
         ["item", id, f] => {
-            let suggested = |q: &Quote, i: &Item| calc::calc_item(i, &q.book).unit_price;
             // Chuyển từ "giá vốn + lãi" về "theo đơn giá": giữ con số đang hiện.
             if *f == "price_mode" && v == PriceMode::List.code() {
-                let i = find_item(q, id)?.clone();
+                let i = find_item_in(&mut q.sections, id)?;
                 if i.price_mode == PriceMode::Cost {
-                    let p = suggested(q, &i);
-                    find_item(q, id)?.unit_price = p;
+                    i.unit_price = calc::calc_item(i, &q.book).unit_price;
                 }
             }
             if *f == "color0" || *f == "color1" {
-                let book = q.book.clone();
+                let book = &q.book;
                 if !v.is_empty() && !book.has_color(v) {
                     return Err("Mã màu ván không có trong bảng giá".into());
                 }
                 let idx = usize::from(*f == "color1");
-                let i = find_item(q, id)?;
+                let i = find_item_in(&mut q.sections, id)?;
                 i.colors[idx] = v.to_string();
-                // Nếu mã màu hãng gắn sẵn loại ván/nẹp mặc định thì tự đổi theo để giá và bảng cắt luôn khớp.
+                // Tự đồng bộ loại ván/nẹp tương ứng bề mặt mã màu (kể cả mã Melamine không gắn ván cứng),
+                // nhưng không đè ván kính/mây hoặc ván sơn đang phay CNC.
                 if let Some(col) = book.color(v) {
-                    if !col.board.is_empty() && book.board(&col.board).is_some() {
-                        if idx == 0 {
-                            i.spec.front = col.board.clone();
-                            i.spec.front_edge = book.edge_for_board(&i.spec.front, v, &i.spec.front_edge);
-                        } else {
-                            i.spec.carcass = col.board.clone();
-                            i.spec.edge = book.edge_for_board(&i.spec.carcass, v, &i.spec.edge);
+                    if idx == 0 {
+                        let cur_b = book.board(&i.spec.front);
+                        let is_glass = cur_b.is_some_and(|b| b.is_glass_like());
+                        let keep_milled_paint = i.spec.style.milled()
+                            && cur_b.is_some_and(|b| b.surface_kind() == BoardSurface::Paint);
+                        if !i.spec.front.is_empty() && !is_glass {
+                            if let Some(next) = book.board_for_color(col, &i.spec.front) {
+                                let blocked = keep_milled_paint
+                                    && book.board(&next).is_some_and(|b| b.coated_cannot_mill());
+                                if !blocked {
+                                    i.spec.front = next;
+                                    i.spec.front_edge = book.edge_for_board(&i.spec.front, v, &i.spec.front_edge);
+                                }
+                            } else if !keep_milled_paint
+                                && !col.edge.is_empty()
+                                && cur_b.is_some_and(|b| book.board_uses_color(b, &col.id))
+                                && book.edge(&col.edge).is_some()
+                            {
+                                i.spec.front_edge = col.edge.clone();
+                            }
                         }
-                    } else if !col.edge.is_empty() && book.edge(&col.edge).is_some() {
-                        if idx == 0 {
-                            i.spec.front_edge = col.edge.clone();
-                        } else {
-                            i.spec.edge = col.edge.clone();
+                    } else {
+                        let cur_b = book.board(&i.spec.carcass);
+                        let is_glass = cur_b.is_some_and(|b| b.is_glass_like());
+                        if !i.spec.carcass.is_empty() && !is_glass {
+                            if let Some(next) = book.board_for_color(col, &i.spec.carcass) {
+                                i.spec.carcass = next;
+                                i.spec.edge = book.edge_for_board(&i.spec.carcass, v, &i.spec.edge);
+                            } else if !col.edge.is_empty()
+                                && cur_b.is_some_and(|b| book.board_uses_color(b, &col.id))
+                                && book.edge(&col.edge).is_some()
+                            {
+                                i.spec.edge = col.edge.clone();
+                            }
                         }
                     }
                 }
@@ -190,18 +214,14 @@ pub fn set_quote(q: &mut Quote, k: &str, v: &str) -> Res {
             }
             set_item(find_item(q, id)?, f, v)?
         }
-        ["spec", id, f] => {
-            let book = q.book.clone();
-            set_spec(&mut find_item(q, id)?.spec, &book, f, v)?
-        }
+        ["spec", id, f] => set_spec(&mut find_item_in(&mut q.sections, id)?.spec, &q.book, f, v)?,
         ["part", id, n, f] => {
-            let book = q.book.clone();
-            let parts = &mut find_item(q, id)?.spec.parts;
+            let parts = &mut find_item_in(&mut q.sections, id)?.spec.parts;
             let n = idx(n, parts.len())?;
             let p = &mut parts[n];
             match *f {
                 "name" => p.name = text(v, 120),
-                "board" => p.board = known_board(&book, v)?,
+                "board" => p.board = known_board(&q.book, v)?,
                 "l" => p.l = mm(v)?,
                 "w" => p.w = mm(v)?,
                 "qty" => p.qty = parse_int(v, 0, 500)?,
@@ -308,7 +328,7 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
         "slider" => s.slider = known_hw(book, v)?,
         "track" => s.track = known_hw(book, v)?,
         "arm" => s.arm = mm(v)?,
-        "plinth" => s.plinth = parse_int(v, 0, 500)?,
+        "plinth" => s.plinth = parse_int(v, 0, if s.shape == Shape::Wall { 1_600 } else { 500 })?,
         "upper_h" => s.upper_h = mm(v)?,
         "end_panels" => s.end_panels = parse_int(v, 0, 10)?,
         "top_rails" => s.top_rails = flag(v),
@@ -427,6 +447,17 @@ fn set_spec(s: &mut Spec, book: &PriceBook, f: &str, v: &str) -> Res {
 
 /// Giới hạn của cấu tạo do trang thiết kế gửi lên (giống giới hạn khi gõ từng ô).
 pub fn check_spec(s: &Spec) -> Res {
+    let id_ok = |v: &str| v.len() <= 80 && !v.chars().any(char::is_control);
+    let txt_ok = |v: &str, max: usize| v.len() <= max && !v.chars().any(|c| c != '\n' && c.is_control());
+    let top_ids_ok = [
+        &s.carcass, &s.front, &s.back, &s.edge, &s.front_edge,
+        &s.hinge, &s.slide, &s.handle, &s.leg, &s.slider, &s.track,
+    ]
+    .iter()
+    .all(|v| id_ok(v));
+    if !top_ids_ok {
+        return Err("Mã vật tư hoặc phụ kiện trong cấu tạo vượt giới hạn cho phép".into());
+    }
     let zone = |z: &Zone| {
         (0..=MAX_MM).contains(&z.h)
             && (0..=12).contains(&z.n)
@@ -434,18 +465,28 @@ pub fn check_spec(s: &Spec) -> Res {
             && (0..=30).contains(&z.shelves)
             && (0..=12).contains(&z.inner)
             && (0..=500).contains(&z.shelf_inset)
+            && id_ok(&z.front)
+            && id_ok(&z.front_color)
+            && id_ok(&z.box_color)
+            && id_ok(&z.slide)
+            && id_ok(&z.hinge)
             && z.shelf_ys.len() <= 30
             && z.shelf_ys.iter().all(|v| (0..=MAX_MM).contains(v))
             && z.drawer_hs.len() <= 12
             && z.drawer_hs.iter().all(|v| (0..=MAX_MM).contains(v))
             && z.extras.len() <= 20
-            && z.extras.iter().all(|e| (0..=1_000).contains(&e.qty))
+            && z.extras.iter().all(|e| (0..=1_000).contains(&e.qty) && id_ok(&e.hw))
     };
     let cabin = |c: &Cabin| (0..=MAX_MM).contains(&c.w) && (0..=MAX_MM).contains(&c.depth) && c.zones.len() <= 12 && c.up.len() <= 12 && c.zones.iter().chain(&c.up).all(zone);
     // Nét khoét và kiểu riêng từng cánh.
     let cut = |c: &Cut| {
         let mm = -MAX_MM..=MAX_MM;
-        c.on.len() <= 120 && c.at <= 3 && c.from.iter().all(|v| (-1..=1).contains(v)) && c.pos.iter().all(|v| mm.contains(v)) && [c.a, c.b, c.r].iter().all(|v| (0..=MAX_MM).contains(v))
+        c.on.len() <= 120
+            && !c.on.chars().any(char::is_control)
+            && c.at <= 3
+            && c.from.iter().all(|v| (-1..=1).contains(v))
+            && c.pos.iter().all(|v| mm.contains(v))
+            && [c.a, c.b, c.r].iter().all(|v| (0..=MAX_MM).contains(v))
     };
     let cuts = |v: &Vec<Cut>| v.len() <= 200 && v.iter().all(cut);
     let zones = || s.cabins.iter().flat_map(|c| c.zones.iter().chain(&c.up));
@@ -458,14 +499,21 @@ pub fn check_spec(s: &Spec) -> Res {
     let pe_ok = s.panel_edits.len() <= 200
         && s.panel_edits.iter().all(|(k, e)| {
             k.len() <= 160
-                && e.note.len() <= 200
+                && !k.chars().any(char::is_control)
+                && id_ok(&e.board)
+                && id_ok(&e.color)
+                && id_ok(&e.edge)
+                && txt_ok(&e.note, 200)
                 && e.pad.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
                 && e.shift.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
         });
     let ep_ok = s.extra_panels.len() <= 100
         && s.extra_panels.iter().all(|p| {
-            p.name.len() <= 120
-                && p.note.len() <= 200
+            txt_ok(&p.name, 120)
+                && txt_ok(&p.note, 200)
+                && id_ok(&p.board)
+                && id_ok(&p.color)
+                && id_ok(&p.edge)
                 && p.o.iter().all(|v| (-MAX_MM..=MAX_MM).contains(v))
                 && p.size.iter().all(|v| (1..=MAX_MM).contains(v))
                 && p.ax.iter().all(|v| *v <= 2)
@@ -473,14 +521,62 @@ pub fn check_spec(s: &Spec) -> Res {
     if !pe_ok || !ep_ok {
         return Err("Chỉnh sửa riêng từng tấm ván có con số vượt giới hạn cho phép".into());
     }
-    let ok = [
-        (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
-        (s.plinth, 500), (s.upper_h, MAX_MM), (s.end_panels, 10), (s.drawers_per_module - 1, 11),
-        (s.sliding, 12), (s.arm, MAX_MM), (s.recess, 300),
-    ].iter().all(|(v, max)| (0..=*max).contains(v));
-    let parts = s.parts.len() <= 200 && s.parts.iter().all(|p| (0..=MAX_MM).contains(&p.l) && (0..=MAX_MM).contains(&p.w) && (0..=500).contains(&p.qty) && (0..=2).contains(&p.edge_l) && (0..=2).contains(&p.edge_w));
-    let extras = s.extras.len() <= 100 && s.extras.iter().all(|e| (0..=1_000).contains(&e.qty));
+    let plinth_max = if s.shape == Shape::Wall { 1_600 } else { 500 };
+    let ok = (1..=12).contains(&s.drawers_per_module)
+        && [
+            (s.modules, 60), (s.drawer_modules, 60), (s.open_modules, 60), (s.inner_drawers, 60), (s.shelves, 30), (s.doors_per_module, 6),
+            (s.plinth, plinth_max), (s.upper_h, MAX_MM), (s.end_panels, 10),
+            (s.sliding, 12), (s.arm, MAX_MM), (s.recess, 300),
+        ].iter().all(|(v, max)| (0..=*max).contains(v));
+    let parts = s.parts.len() <= 200
+        && s.parts.iter().all(|p| {
+            p.name.chars().count() <= 120
+                && p.name.len() <= 360
+                && !p.name.chars().any(|c| c != '\n' && c.is_control())
+                && id_ok(&p.board)
+                && (0..=MAX_MM).contains(&p.l)
+                && (0..=MAX_MM).contains(&p.w)
+                && (0..=500).contains(&p.qty)
+                && (0..=2).contains(&p.edge_l)
+                && (0..=2).contains(&p.edge_w)
+        });
+    let extras = s.extras.len() <= 100 && s.extras.iter().all(|e| (0..=1_000).contains(&e.qty) && id_ok(&e.hw));
     if ok && parts && extras { Ok(()) } else { Err("Cấu tạo có con số vượt giới hạn cho phép".into()) }
+}
+
+/// Kiểm tra và làm sạch bản chụp `Product` gửi từ giao diện 3D (`PUT /thiet-ke/{id}`, `POST /thiet-ke/mau`),
+/// áp dụng đúng trần số học như `set_library` (`prod.*`) để chặn tràn `Decimal` và đơn giá âm.
+pub fn check_product_snapshot(p: &mut Product) -> Res {
+    let clean_line = |s: &mut String, max: usize| {
+        *s = s.trim().chars().filter(|c| !c.is_control()).take(max).collect();
+    };
+    clean_line(&mut p.id, 80);
+    clean_line(&mut p.name, 200);
+    clean_line(&mut p.group, 200);
+    p.desc = text(&p.desc, 2_000);
+    if !(0..=MAX_MONEY).contains(&p.price) || !(0..=MAX_MONEY).contains(&p.manual_cost) {
+        return Err("Đơn giá hoặc giá vốn sản phẩm mẫu vượt giới hạn cho phép".into());
+    }
+    let min_qty = p.min_qty.normalize();
+    if min_qty < Decimal::ZERO || min_qty > Decimal::from(100) || min_qty.scale() > 4 {
+        return Err("Khối lượng tối thiểu của sản phẩm mẫu vượt giới hạn cho phép".into());
+    }
+    p.min_qty = min_qty;
+    if let Some(pct) = p.profit_pct {
+        let pct = pct.normalize();
+        if pct < Decimal::ZERO || pct > Decimal::from(500) || pct.scale() > 4 {
+            return Err("Tỷ lệ lợi nhuận của sản phẩm mẫu vượt giới hạn cho phép".into());
+        }
+        p.profit_pct = Some(pct);
+    }
+    if !(0..=MAX_MM).contains(&p.w)
+        || !(0..=MAX_MM).contains(&p.d)
+        || !(0..=MAX_MM).contains(&p.h)
+        || !(0..=5_000).contains(&p.elev)
+    {
+        return Err("Kích thước hoặc cao độ treo của sản phẩm mẫu vượt giới hạn cho phép".into());
+    }
+    check_spec(&p.spec)
 }
 
 pub fn item_from(p: &Product, id: u32) -> Item {
@@ -899,12 +995,8 @@ pub fn act_quote(q: &mut Quote, lib: &mut Library, a: &str) -> Res<Option<u32>> 
         }
         ["autoprice", id] => set_item(find_item(q, id)?, "unit_price", "")?,
         ["mkdesc", id] => {
-            let (spec, colors) = {
-                let it = find_item(q, id)?;
-                (it.spec.clone(), it.colors.clone())
-            };
-            let d = describe_with_colors(&spec, &colors, &q.book);
-            find_item(q, id)?.desc = d;
+            let it = find_item_in(&mut q.sections, id)?;
+            it.desc = describe_with_colors(&it.spec, &it.colors, &q.book);
         }
         ["cabreset", id] => {
             let s = &mut find_item(q, id)?.spec;
@@ -1037,32 +1129,56 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
             }
         }
         ["color", id, f] => {
-            let book_snap = l.book.clone();
-            let c = l.book.colors.iter_mut().find(|c| c.id == *id).ok_or_else(gone)?;
+            let pos = l.book.colors.iter().position(|c| c.id == *id).ok_or_else(gone)?;
             match *f {
-                "sku" => c.sku = text(v, 60),
-                "name" => c.name = name()?,
-                "brand" => c.brand = text(v, 80),
-                "group" => c.group = name()?,
-                "hex" => c.hex = parse_hex(v)?,
+                "sku" => l.book.colors[pos].sku = text(v, 60),
+                "name" => l.book.colors[pos].name = name()?,
+                "brand" => l.book.colors[pos].brand = text(v, 80),
+                "surface" => {
+                    let allowed = ["", "melamine", "laminate", "acrylic", "veneer", "khac"];
+                    if !allowed.contains(&v) {
+                        return Err(format!("Bề mặt không hợp lệ: {v}"));
+                    }
+                    l.book.colors[pos].surface = v.into();
+                }
+                "subline" => l.book.colors[pos].subline = text(v, 80),
+                "group" => l.book.colors[pos].group = name()?,
+                "hex" => l.book.colors[pos].hex = parse_hex(v)?,
                 "pattern" => {
                     let allowed = ["", "go", "goth", "da", "tra", "maicat", "betong", "vai", "kl"];
                     if !allowed.contains(&v) {
                         return Err(format!("Kiểu vân không hợp lệ: {v}"));
                     }
-                    c.pattern = v.into();
+                    l.book.colors[pos].pattern = v.into();
+                }
+                "finish" => {
+                    let allowed = ["", "matte", "satin", "gloss", "supermatte", "textured", "metallic", "stone", "fabric", "pearl"];
+                    if !allowed.contains(&v) {
+                        return Err(format!("Hoàn thiện bề mặt không hợp lệ: {v}"));
+                    }
+                    l.book.colors[pos].finish = v.into();
                 }
                 "board" => {
-                    c.board = known_board(&book_snap, v)?;
-                    if !c.board.is_empty() && c.edge.is_empty() {
-                        c.edge = book_snap.edge_for_board(&c.board, "", "");
+                    let board = known_board(&l.book, v)?;
+                    let auto_edge = if !board.is_empty() && l.book.colors[pos].edge.is_empty() {
+                        Some(l.book.edge_for_board(&board, "", ""))
+                    } else {
+                        None
+                    };
+                    let c = &mut l.book.colors[pos];
+                    c.board = board;
+                    if let Some(edge) = auto_edge {
+                        c.edge = edge;
                     }
                 }
-                "edge" => c.edge = known_edge(&book_snap, v)?,
-                "price" => c.price = parse_money(v)?,
-                "edge_price" => c.edge_price = parse_money(v)?,
+                "edge" => {
+                    let edge = known_edge(&l.book, v)?;
+                    l.book.colors[pos].edge = edge;
+                }
+                "price" => l.book.colors[pos].price = parse_money(v)?,
+                "edge_price" => l.book.colors[pos].edge_price = parse_money(v)?,
                 "grain" => {
-                    c.grain = match v {
+                    l.book.colors[pos].grain = match v {
                         "" | "auto" => None,
                         "1" => Some(true),
                         "0" => Some(false),
@@ -1132,18 +1248,16 @@ pub fn set_library(l: &mut Library, k: &str, v: &str) -> Res {
             }
         }
         ["prodspec", id, f] => {
-            let book = l.book.clone();
             let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
-            set_spec(&mut p.spec, &book, f, v)?;
+            set_spec(&mut p.spec, &l.book, f, v)?;
         }
         ["prodpart", id, n, f] => {
-            let book = l.book.clone();
             let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
             let n = idx(n, p.spec.parts.len())?;
             let part = &mut p.spec.parts[n];
             match *f {
                 "name" => part.name = text(v, 120),
-                "board" => part.board = known_board(&book, v)?,
+                "board" => part.board = known_board(&l.book, v)?,
                 "l" => part.l = mm(v)?,
                 "w" => part.w = mm(v)?,
                 "qty" => part.qty = parse_int(v, 0, 500)?,
@@ -1174,17 +1288,35 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             });
         }
         ["add", "color"] => {
-            let id = fresh_id("mau", |id| l.book.color(id).is_some());
-            let board = l.book.boards.iter().find(|b| !b.by_area && b.thickness >= 15).map(|b| b.id.clone()).unwrap_or_default();
+            let id = fresh_id("mau", |id| l.book.colors.iter().any(|c| c.id == id));
+            let (board, surface) = l.book.boards
+                .iter()
+                .find(|b| !b.by_area && b.thickness >= 15)
+                .map(|b| {
+                    let surf = match b.surface_kind() {
+                        BoardSurface::Melamine => "melamine",
+                        BoardSurface::Laminate => "laminate",
+                        BoardSurface::Acrylic => "acrylic",
+                        BoardSurface::Veneer => "veneer",
+                        _ => "khac",
+                    };
+                    (b.id.clone(), surf)
+                })
+                .unwrap_or_else(|| (String::new(), "melamine"));
             let edge = l.book.edge_for_board(&board, "", "");
             l.book.colors.insert(0, BoardColor {
                 id,
                 sku: "MS mới".into(),
                 name: "Mã màu ván mới".into(),
                 brand: "An Cường".into(),
-                group: "Mã màu hãng".into(),
+                surface: surface.into(),
+                subline: String::new(),
+                group: "Vân gỗ".into(),
                 hex: "#d4bc96".into(),
                 pattern: "go".into(),
+                finish: "matte".into(),
+                tex: String::new(),
+                tex_aspect: 0,
                 board,
                 edge,
                 price: 0,
@@ -1220,12 +1352,23 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
                     return Err("Đang được gắn trong mục “Vật tư mặc định”; hãy đổi sang vật tư khác trước khi xoá".into());
                 }
                 if *kind == "board" || *kind == "edge" {
-                    let cols: Vec<String> = l.book.colors.iter()
-                        .filter(|c| (*kind == "board" && c.board == *id) || (*kind == "edge" && c.edge == *id))
-                        .map(BoardColor::short_label)
-                        .collect();
-                    if !cols.is_empty() {
-                        return Err(format!("Đang được dùng trong mã màu ván: {}", cols.join(", ")));
+                    let mut sample: Vec<String> = Vec::with_capacity(5);
+                    let mut total: usize = 0;
+                    for c in &l.book.colors {
+                        if (*kind == "board" && c.board == *id) || (*kind == "edge" && c.edge == *id) {
+                            if sample.len() < 5 {
+                                sample.push(c.short_label());
+                            }
+                            total += 1;
+                        }
+                    }
+                    if total > 0 {
+                        let list = if total > 5 {
+                            format!("{} và {} mã khác", sample.join(", "), total - 5)
+                        } else {
+                            sample.join(", ")
+                        };
+                        return Err(format!("Đang được dùng trong mã màu ván: {list}"));
                     }
                 }
             }
@@ -1271,18 +1414,16 @@ pub fn act_library(l: &mut Library, a: &str) -> Res {
             (p.spec.cabins, p.spec.ends) = (vec![], Default::default());
         }
         ["prodmkdesc", "all"] => {
-            let book = l.book.clone();
             for p in &mut l.products {
                 if p.cost_mode == CostMode::Spec {
-                    p.desc = describe(&p.spec, &book);
+                    p.desc = describe(&p.spec, &l.book);
                 }
             }
         }
         ["prodmkdesc", id] => {
-            let book = l.book.clone();
             let p = l.products.iter_mut().find(|p| p.id == *id).ok_or_else(gone)?;
             if p.cost_mode == CostMode::Spec {
-                p.desc = describe(&p.spec, &book);
+                p.desc = describe(&p.spec, &l.book);
             }
         }
         ["bulk", kind, v] => {

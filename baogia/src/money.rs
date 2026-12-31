@@ -52,7 +52,7 @@ pub fn to_vnd(v: Decimal) -> i64 {
 /// Làm tròn lên bội số của `step` đồng.
 pub fn ceil_to(v: Decimal, step: i64) -> i64 {
     let step = Decimal::from(step.max(1));
-    ((v / step).ceil() * step).to_i64().unwrap_or(i64::MAX)
+    (v / step).ceil().checked_mul(step).and_then(|d| d.to_i64()).unwrap_or(i64::MAX)
 }
 
 /// Đọc số người dùng gõ. `prefer_group`: "2.700" là hai nghìn bảy (tiền, mm)
@@ -108,7 +108,9 @@ pub fn parse_money(raw: &str) -> Result<i64, String> {
     let units = [("triệu", 1_000_000), ("tr", 1_000_000), ("nghìn", 1_000), ("ngàn", 1_000), ("k", 1_000), ("tỷ", 1_000_000_000), ("tỉ", 1_000_000_000)];
     let v = match units.iter().find_map(|(u, m)| s.strip_suffix(u).map(|rest| (rest, *m))) {
         Some((rest, _)) if rest.trim().is_empty() => return Err(format!("“{}” thiếu con số", raw.trim())),
-        Some((rest, m)) => parse_number(rest, false)? * Decimal::from(m),
+        Some((rest, m)) => parse_number(rest, false)?
+            .checked_mul(Decimal::from(m))
+            .ok_or_else(|| "Số tiền quá lớn (tối đa 10 tỷ mỗi ô)".to_string())?,
         None => parse_number(s, true)?,
     };
     if !v.fract().is_zero() {
@@ -229,7 +231,10 @@ mod tests {
         ] {
             assert_eq!(parse_money(s), Ok(v), "{s}");
         }
-        for s in ["3,2", "3.2", "1.20.000", "abc", "-5", "1.2000", "tr", "1..000", "99999999999"] {
+        for s in [
+            "3,2", "3.2", "1.20.000", "abc", "-5", "1.2000", "tr", "1..000", "99999999999",
+            "99999999999999999999 tỷ", "80000000000000000000 tỉ", "99999999999999999999 triệu",
+        ] {
             assert!(parse_money(s).is_err(), "{s} phải bị từ chối");
         }
     }

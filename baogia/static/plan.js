@@ -11,6 +11,34 @@ const BLUE = '#3f6f8f';
 /** Góc chữ dọc theo hướng `u`, luôn đọc xuôi. */
 const flat = u => { const a = Math.atan2(u[1], u[0]); return a > Math.PI / 2 + 0.01 || a <= -Math.PI / 2 + 0.01 ? a + Math.PI : a; };
 const FAINT = new Set(['den-tha', 'den-op', 'quat-tran', 'den-tuong', 'dieu-hoa', 'binh-nong-lanh', 'dam', 'rem', 'hut-mui', 'hut-mui-am', 'hut-mui-kinh-vat', 'hut-mui-kinh-cong']);
+const DEF_HEX = '#f5f4f0', DEF_FLOOR_HEX = '#e4dccf';
+const trimStr = v => (typeof v === 'string' ? v.trim() : '');
+const own = (o, k) => (o && typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+const aliasOf = (aliases, k) => {
+  if (!aliases || typeof k !== 'string' || !k) return undefined;
+  if (aliases instanceof Map) return trimStr(aliases.get(k)) || undefined;
+  if (typeof aliases === 'object') return trimStr(own(aliases, k)) || undefined;
+  return undefined;
+};
+const HEX_CSS_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const hexOf = v => {
+  if (Array.isArray(v)) return typeof v[2] === 'string' && HEX_CSS_RE.test(v[2].trim()) ? v[2].trim() : null;
+  if (v && typeof v === 'object') return typeof v.hex === 'string' && HEX_CSS_RE.test(v.hex.trim()) ? v.hex.trim() : null;
+  if (typeof v === 'string' && HEX_CSS_RE.test(v.trim())) return v.trim();
+  return null;
+};
+const getFinish = (f, k) => {
+  if (!f || typeof k !== 'string' || !k) return undefined;
+  if (f instanceof Map) return f.get(k);
+  if (Array.isArray(f)) return f.find(q => Array.isArray(q) && q[0] === k);
+  return undefined;
+};
+const firstFinish = f => {
+  if (!f) return undefined;
+  if (f instanceof Map) return f.values().next().value;
+  if (Array.isArray(f)) return f[0];
+  return undefined;
+};
 
 export class Plan {
   constructor(el, st) {
@@ -52,8 +80,9 @@ export class Plan {
     for (let k = 0; k <= Math.max(0, ...lv); k++) { const list = d.rooms.filter((_, i) => lv[i] === k);
     for (const r of list) { const o = outer(r); g.fillStyle = WALL; const q = poly(r); q.forEach((_, i) => { const j = (i + 1) % q.length; this.path(g, [q[i], q[j], o[j], o[i]]); g.fill(); g.strokeStyle = WALL; g.lineWidth = 0.6; g.stroke(); }); }
     for (const r of list) {
-      const f = mats.fl.get(r.floor) || [...mats.fl.values()][0];
-      this.path(g, poly(r)); g.fillStyle = PAPER; g.fill(); g.globalAlpha = 0.32; g.fillStyle = f[2]; g.fill(); g.globalAlpha = 1;
+      const fl = mats?.fl;
+      const f = (fl instanceof Map ? (fl.get(r.floor) || fl.values().next().value) : Array.isArray(fl) ? (fl.find(q => Array.isArray(q) && q[0] === r.floor) || fl[0]) : null);
+      this.path(g, poly(r)); g.fillStyle = PAPER; g.fill(); g.globalAlpha = 0.32; g.fillStyle = hexOf(f) || DEF_FLOOR_HEX; g.fill(); g.globalAlpha = 1;
       if (sel?.type === 'room' && sel.id === r.id) { g.globalAlpha = 0.12; g.fillStyle = OAK; g.fill(); g.globalAlpha = 1; }
       const t = tray(r); if (t) { this.path(g, t); g.strokeStyle = '#a2907b'; g.lineWidth = 1; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]); }
     } }
@@ -117,12 +146,51 @@ export class Plan {
       else if (o.kind === 'so') { line(P(a, t * 0.35), P(b, t * 0.35)); line(P(a, t * 0.65), P(b, t * 0.65)); }
     }));
   }
+  resolveColor(raw) {
+    const st = this.st || {}, mats = st.mats;
+    const f = mats?.f ?? st.finishes;
+    const aliases = st.colorAliases ?? st.aliases ?? mats?.aliases;
+    const defW = trimStr(typeof st.defaultWhite === 'function' ? st.defaultWhite() : st.defaultWhite) || trimStr(mats?.defaultWhite) || 'ac-101sh';
+    const k = typeof raw === 'string' ? raw.trim() : '';
+    // 1. Exact finish match (preserves customized legacy colors retained in DB)
+    const exact = getFinish(f, k);
+    const eh = hexOf(exact);
+    if (eh) return eh;
+    // 2. Explicit alias lookup on st / mats (supports Map or plain Object, prototype-safe)
+    const mapped = aliasOf(aliases, k);
+    if (mapped) {
+      const hh = hexOf(getFinish(f, mapped));
+      if (hh) return hh;
+    }
+    // 3. Context resolveColor(k) hook (supports tuple, { hex }, hex string, or canonical ID)
+    if (typeof st.resolveColor === 'function') {
+      const rc = st.resolveColor(k || defW);
+      const rh = hexOf(rc) || (typeof rc === 'string' ? hexOf(getFinish(f, rc.trim())) : null);
+      if (rh) return rh;
+    }
+    // 4. Materials.resolve(k) (handles built-in fallback aliases + defaultWhite chain)
+    if (typeof mats?.resolve === 'function') {
+      const mh = hexOf(mats.resolve(k || defW));
+      if (mh) return mh;
+    }
+    // 5. Fallback chain: defaultWhite -> alias(defaultWhite) -> 'ac-101sh' -> 'trang' -> first finish -> '#f5f4f0'
+    const dwMapped = aliasOf(aliases, defW);
+    for (const cand of [defW, dwMapped || '', 'ac-101sh', 'trang']) {
+      const h = hexOf(getFinish(f, cand));
+      if (h) return h;
+    }
+    return hexOf(firstFinish(f)) || DEF_HEX;
+  }
   color(key, o) {
-    const f = this.st.mats.f, c = k => (f.get(k) || f.get('trang'))[2];
-    if (key === 'canh' || key === 'chinh') return c(o.color);
-    if (key === 'thung' || key === 'hau') return c(o.color2 || 'trang');
+    if (typeof key === 'string') {
+      const at = key.indexOf('@');
+      if (at > 0) return this.resolveColor(key.slice(at + 1));
+    }
+    const defW = trimStr(typeof this.st?.defaultWhite === 'function' ? this.st.defaultWhite() : this.st?.defaultWhite) || trimStr(this.st?.mats?.defaultWhite) || 'ac-101sh';
+    if (key === 'canh' || key === 'chinh') return this.resolveColor(o?.color);
+    if (key === 'thung' || key === 'hau') return this.resolveColor(o?.color2 || defW);
     if (key === 'kinh' || key === 'kinhmau') return '#cfe3e2';
-    return KEYS[key] || '#cccccc';
+    return own(KEYS, key) || '#cccccc';
   }
   object(g, o, bad) {
     const { prims, from } = this.st.shape(o), high = o.kind === 'sp' ? o.z >= 1100 : FAINT.has(o.kind);
@@ -141,7 +209,8 @@ export class Plan {
         else if (p.t?.[0] === 1) { const [, m, n, deg] = p.t, t = rad(-deg / 100), c = Math.cos(t), s = Math.sin(t); [[p.o[0], p.o[2]], [p.o[0] + p.d[0], p.o[2]], [p.o[0] + p.d[0], p.o[2] + p.d[2]], [p.o[0], p.o[2] + p.d[2]]].forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo']((m + (a - m) * c - (b - n) * s) * kx - W / 2, (n + (a - m) * s + (b - n) * c) * kz - D / 2)); g.closePath(); }
         else if (p.k === 'y' || p.k === 'c' || p.k === 'e') g.ellipse(x + w / 2, z + dd / 2, w / 2, dd / 2, 0, 0, 7);
         else if (p.k === 'r') g.roundRect(x, z, w, dd, Math.min(p.r || 10, w / 2, dd / 2)); else g.rect(x, z, w, dd);
-        g.fillStyle = this.color(p.m, o); g.fill(); g.strokeStyle = 'rgba(43,38,33,.42)'; g.lineWidth = lw * 0.7; g.stroke();
+        const mk = p.c && (p.m === 'canh' || p.m === 'thung' || p.m === 'hau') ? `${p.m}@${p.c}` : p.m;
+        g.fillStyle = this.color(mk, o); g.fill(); g.strokeStyle = 'rgba(43,38,33,.42)'; g.lineWidth = lw * 0.7; g.stroke();
       }
     }
     g.globalAlpha = 1;

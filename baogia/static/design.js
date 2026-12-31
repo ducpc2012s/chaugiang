@@ -163,18 +163,19 @@ const shapes = new Map(), asking = new Map(), last = new Map(); let askT;
 function shape(o) {
   const spec = isProduct(o) ? specOf(o) : null, by = byParts(o);
   const key = JSON.stringify([o.kind, o.w, o.d, o.h, o.stone, by, spec]);
-  if (shapes.has(key)) { const r = { ...shapes.get(key), key, from: [o.w, o.d, o.h] }; last.set(o.id, r); return r; }
+  if (shapes.has(key)) { const r = { ...shapes.get(key), key, stale: false, from: [o.w, o.d, o.h] }; last.set(o.id, r); return r; }
   asking.set(key, { key, kind: o.kind, w: o.w, d: o.d, h: o.h, stone: !!o.stone, by_spec: by, spec });
   clearTimeout(askT); askT = setTimeout(askShapes, 60);
-  // Trong lúc chờ, kéo giãn tạm hình cũ.
-  return last.get(o.id) || { prims: null, key, from: [o.w, o.d, o.h] };
+  // Trong lúc chờ, kéo giãn tạm hình cũ nhưng giữ nguyên key của prims cũ để View3D dựng lại khi hình mới về.
+  const prev = last.get(o.id);
+  return prev ? { ...prev, stale: true } : { prims: null, key, stale: true, from: [o.w, o.d, o.h] };
 }
 async function askShapes() {
   const list = [...asking.values()]; asking.clear(); if (!list.length) return;
   try { for (let i = 0; i < list.length; i += 400) { const got = await (await api('/thiet-ke/hinh', asJson('POST', list.slice(i, i + 400)))).json(); for (const [k, v] of Object.entries(got)) shapes.set(k, v); } }
   catch (e) { toast('Không dựng được hình: ' + e.message); return; }
   if (shapes.size > 3000) for (const k of [...shapes.keys()].slice(0, 1500)) shapes.delete(k);
-  paint(); craft?.refresh(); if (S.picked() && byParts(S.picked()) && !grabbing && !panBox.contains(document.activeElement)) panel();
+  paint(); craft?.refresh(); if (S.picked() && byParts(S.picked()) && !grabbing && !(panBox.contains(document.activeElement) && typing(document.activeElement))) panel();
 }
 
 // ------------------------------------------------------------- Tủ chia khoang, ghép góc
@@ -183,7 +184,7 @@ const boxed = o => !!o && byParts(o) && specOf(o)?.shape === 'thung', cabinet = 
 const J = joiner({ spec: specOf, can: boxed, plain: o => specOf({ ...o, spec: null }) });
 let grabbing = false;
 function layOf(o) {
-  if (!cabinet(o)) return null; const s = specOf(o), shObj = shape(o), sh = shObj.lay, fresh = shapes.has(shObj.key);
+  if (!cabinet(o)) return null; const s = specOf(o), shObj = shape(o), sh = shObj.lay, fresh = !shObj.stale && shapes.has(shObj.key);
   let lay;
   if ((grabbing || !fresh) && s.cabins?.length) {
     const clad = sh?.clad || [0, 0], wb = Math.max(100, o.w - clad[0] - clad[1]);
@@ -240,13 +241,202 @@ function joinUp(again) {
   if (fresh.length) toast(`Đã ghép góc ${fresh.map(o => nameOf(o)).join(' với ')}. ${cut.length ? cut.map(o => `${nameOf(o)} cắt còn ${fmt(o.w)} mm cho vừa chỗ.`).join(' ') : 'Cánh và ngăn kéo tránh nhau, có nẹp bù.'}`, true);
 }
 
-// ------------------------------------------------------------- Lưu, hoàn tác
+// ------------------------------------------------------------- Lưu, hoàn tác & Danh mục mã màu hãng
 let base = '', undo = [], redo = [], saveT, dirty = false, saving = null, stuck = false, rev = 0, libraryRev = 0, reloading = false, lastLibCheck = 0;
-function applyCatalog(D) {
+const NON_ASCII = /[^\x00-\x7f]/;
+const fold = s => {
+  const str = String(s || '');
+  if (!str) return '';
+  return NON_ASCII.test(str)
+    ? str.normalize('NFD').replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
+    : str.toLowerCase();
+};
+const fmtNum = n => String(Math.trunc(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const patKeywords = pat => {
+  if (pat === 'go' || pat === 'goth') return 'van go';
+  if (!pat) return 'don sac mau tron';
+  if (pat === 'da') return 'van da';
+  if (pat === 'tra') return 'van da travertine';
+  if (pat === 'vai') return 'van vai';
+  if (pat === 'kl') return 'kim loai';
+  if (pat === 'betong') return 'be tong trang tri';
+  if (pat === 'maicat') return 'terrazzo trang tri';
+  return 'trang tri';
+};
+const matchesMultiTokens = (hay, tokens) => {
+  const words = hay.split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens.every(tk => {
+    if (/\d/.test(tk)) return hay.includes(tk);
+    if (tk.length <= 2) return words.includes(tk);
+    return words.some(w => w === tk || w.startsWith(tk));
+  });
+};
+const VENDOR_BRANDS = ['An Cường', 'Minh Long', 'Mộc Phát', 'Ba Thanh'];
+const VENDOR_SET = new Set(VENDOR_BRANDS);
+const DEF_SURFACES = [['melamine', 'Melamine'], ['laminate', 'Laminate'], ['acrylic', 'Acrylic'], ['veneer', 'Veneer'], ['khac', 'Khác']];
+const SURF_BADGE = { melamine: 'MEL', laminate: 'LAM', acrylic: 'ACR', veneer: 'VEN', khac: 'KHÁC' };
+const TEX_RE = /^[0-9a-f]{16}$/;
+const HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
+const BUILTIN_ID_RE = /^(ac-|gml-|mp-|bt-)/;
+const RECENT_COLORS_KEY = 'tk-recent-colors';
+const CP_BATCH = 60;
+const CP_PATTERNS = [
+  ['all', 'Tất cả'],
+  ['go', 'Vân gỗ'],
+  ['tr', 'Đơn sắc'],
+  ['da', 'Vân đá'],
+  ['vai', 'Vân vải'],
+  ['kl', 'Kim loại'],
+  ['khac', 'Trang trí'],
+];
+
+function readRecentColors() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_COLORS_KEY) || '[]');
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x) : [];
+  } catch { return []; }
+}
+function pushRecentColor(code) {
+  const id = resolveColor(code);
+  if (!id) return;
+  try {
+    const seen = new Set([id]);
+    const rest = [];
+    for (const x of readRecentColors()) {
+      const r = resolveColor(x);
+      if (r && !seen.has(r)) { seen.add(r); rest.push(r); }
+    }
+    const next = [id, ...rest].slice(0, 6);
+    localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(next));
+  } catch { /* bỏ qua */ }
+}
+async function fetchColors(revalidate = false, url = '/api/colors') {
+  const r = await api(url, revalidate ? { cache: 'no-cache' } : undefined);
+  return r.json();
+}
+const defWood = () => C.defaultColor || 'ac-388ev';
+const defWhite = () => C.defaultWhite || 'ac-101sh';
+/** Ánh xạ mã màu theo thứ tự: mã thật trong bảng giá trước, rồi mới tới alias mã cũ. */
+function resolveColor(code) {
+  if (!code) return '';
+  if (C.hexes?.has(code)) return code;
+  const alias = C.colorAliases && Object.hasOwn(C.colorAliases, code) ? C.colorAliases[code] : '';
+  if (alias && C.hexes?.has(alias)) return alias;
+  return code;
+}
+function findFinish(code) {
+  if (!code) return null;
+  const direct = C.hexes?.get(code);
+  if (direct) return direct;
+  const alias = C.colorAliases && Object.hasOwn(C.colorAliases, code) ? C.colorAliases[code] : '';
+  return (alias && C.hexes?.get(alias)) || null;
+}
+function colorHex(code, fallback = '#f3f1ec') {
+  const h0 = findFinish(code)?.[2];
+  return h0 && HEX_RE.test(h0) ? h0 : fallback;
+}
+function colorLabel(code) {
+  return findFinish(code)?.[1] || '';
+}
+function hydrateColors(D, apiColors) {
+  const fCache = new Map();
+  const fc = s => {
+    if (!s) return '';
+    let v = fCache.get(s);
+    if (v === undefined) { v = fold(s); fCache.set(s, v); }
+    return v;
+  };
+  const brands = apiColors?.brands?.length ? apiColors.brands : [...VENDOR_BRANDS, 'Xưởng'];
+  const surfaces = apiColors?.surfaces?.length ? apiColors.surfaces : DEF_SURFACES;
+  const patterns = apiColors?.patterns?.length ? apiColors.patterns : [['go', 'Vân gỗ'], ['', 'Đơn sắc'], ['da', 'Vân đá'], ['betong', 'Bê tông'], ['vai', 'Vân vải'], ['kl', 'Kim loại']];
+  const aliases = apiColors?.aliases || D.colorAliases || {};
+  const defaultColor = apiColors?.defaultColor || D.defaultColor || 'ac-388ev';
+  const defaultWhite = apiColors?.defaultWhite || D.defaultWhite || 'ac-101sh';
+  const finishes = [];
+  const hexes = new Map();
+  const colorMeta = Object.create(null);
+  let hasWorkshop = false, hasPriced = false;
+
+  if (apiColors && Array.isArray(apiColors.colors) && apiColors.colors.length) {
+    const bFold = brands.map(fc);
+    const sFold = surfaces.map(([c, l]) => `${fc(c)} ${fc(l)}`);
+    for (const r of apiColors.colors) {
+      const id = String(r[0] || '');
+      if (!id) continue;
+      const sku = String(r[1] || '');
+      const name = String(r[2] || '');
+      const bi = Number(r[3]) || 0;
+      const si = Number(r[4]) || 0;
+      const brand = brands[bi] || 'Xưởng';
+      const surfPair = surfaces[si] || ['khac', 'Khác'];
+      const surf = surfPair[0] || 'khac';
+      const surfLabel = surfPair[1] || 'Khác';
+      const pat = String(r[5] || '');
+      const hex = HEX_RE.test(r[6]) ? r[6] : '#e6dfd4';
+      const fin = String(r[7] || '');
+      const tex = TEX_RE.test(r[8]) ? r[8] : '';
+      const asp = tex ? (Number(r[9]) || 0) : 0;
+      const board = String(r[10] || '');
+      const edge = String(r[11] || '');
+      const price = Number(r[12]) || 0;
+      const edge_price = Number(r[13]) || 0;
+      const grainNum = Number(r[14]);
+      const grain = grainNum === 1 ? true : grainNum === 0 ? false : null;
+      const grp = String(r[15] || '');
+      const sub = String(r[16] || '');
+      const label = sku ? `${sku} · ${name}` : name;
+      const display = brand && sku ? `${brand} ${sku} · ${name}` : brand ? `${brand} · ${name}` : label;
+      const workshop = bi >= 4 || !VENDOR_SET.has(brand) || !(BUILTIN_ID_RE.test(id) || id === 'ml-202sh');
+      if (workshop) hasWorkshop = true;
+      if (price > 0 || edge_price > 0) hasPriced = true;
+      const search = `${bFold[bi] || ''} ${fc(sku)} ${fc(name)} ${id.toLowerCase()} ${sFold[si] || ''} ${fc(sub)} ${fc(pat)} ${patKeywords(pat)}${workshop ? ' xuong' : ''}`.replace(/\s+/g, ' ').trim();
+      const tup = [id, label, hex, pat, grp, surf, fin, tex, asp];
+      finishes.push(tup);
+      hexes.set(id, tup);
+      colorMeta[id] = { sku, brand, name, display, board, edge, price, edge_price, grain, surface: surf, surfLabel, subline: sub, finish: fin, tex, tex_aspect: asp, pattern: pat, group: grp, brandIdx: bi, surfIdx: si, workshop, search };
+    }
+  } else {
+    const rawMeta = D.colorMeta || {};
+    for (const f of D.finishes || []) {
+      const id = String(f[0] || '');
+      if (!id) continue;
+      const label = String(f[1] || '');
+      const hex = HEX_RE.test(f[2]) ? f[2] : '#e6dfd4';
+      const pat = String(f[3] || '');
+      const grp = String(f[4] || '');
+      const surf = String(f[5] || 'khac') || 'khac';
+      const fin = String(f[6] || '');
+      const tex = TEX_RE.test(f[7]) ? f[7] : '';
+      const asp = tex ? (Number(f[8]) || 0) : 0;
+      const m = Object.hasOwn(rawMeta, id) ? rawMeta[id] : {};
+      const brand = String(m.brand || '');
+      const sku = String(m.sku || '');
+      const display = String(m.display || label);
+      const price = Number(m.price) || 0;
+      const edge_price = Number(m.edge_price) || 0;
+      const workshop = !brand || !VENDOR_SET.has(brand) || !(BUILTIN_ID_RE.test(id) || id === 'ml-202sh');
+      if (workshop) hasWorkshop = true;
+      if (price > 0 || edge_price > 0) hasPriced = true;
+      const surfLabel = (surfaces.find(x => x[0] === surf) || ['khac', 'Khác'])[1];
+      const search = `${fc(brand)} ${fc(sku)} ${fc(label)} ${id.toLowerCase()} ${fc(surf)} ${fc(surfLabel)} ${fc(pat)} ${patKeywords(pat)}${workshop ? ' xuong' : ''}`.replace(/\s+/g, ' ').trim();
+      const tup = [id, label, hex, pat, grp, surf, fin, tex, asp];
+      finishes.push(tup);
+      hexes.set(id, tup);
+      colorMeta[id] = { sku, brand, name: label, display, board: m.board || '', edge: m.edge || '', price, edge_price, grain: m.grain ?? null, surface: surf, surfLabel, subline: '', finish: fin, tex, tex_aspect: asp, pattern: pat, group: grp, brandIdx: VENDOR_BRANDS.indexOf(brand), surfIdx: surfaces.findIndex(x => x[0] === surf), workshop, search };
+    }
+  }
+  return { finishes, hexes, colorMeta, colorAliases: aliases, defaultColor, defaultWhite, colorBrands: brands, colorSurfaces: surfaces, colorPatterns: patterns, hasWorkshopColors: hasWorkshop, hasPricedColors: hasPriced };
+}
+function applyCatalog(D, apiColors = null) {
+  const col = hydrateColors(D, apiColors);
   Object.assign(C, {
     products: D.products, decors: D.decor, combos: D.combos || [], stylePresets: D.stylePresets || [],
-    finishes: D.finishes, colorMeta: D.colorMeta || {}, floors: D.floors,
-    boards: D.boards, boardMeta: D.boardMeta || {}, grains: new Set(D.grains), edges: D.edges || [], edgeMeta: D.edgeMeta || {},
+    finishes: col.finishes, colorMeta: col.colorMeta, floors: D.floors,
+    colorAliases: col.colorAliases, defaultColor: col.defaultColor, defaultWhite: col.defaultWhite,
+    colorBrands: col.colorBrands, colorSurfaces: col.colorSurfaces, colorPatterns: col.colorPatterns,
+    hasWorkshopColors: col.hasWorkshopColors, hasPricedColors: col.hasPricedColors,
+    boards: D.boards, boardMeta: Object.assign(Object.create(null), D.boardMeta || {}), grains: new Set(D.grains), edges: D.edges || [], edgeMeta: Object.assign(Object.create(null), D.edgeMeta || {}),
+    colorsUrl: D.colorsUrl || C.colorsUrl || '/api/colors',
     endFinishes: D.endFinishes || [['auto', 'Tự động theo mặt bằng'], ['trong', 'Hồi trong (dừng trên chân)'], ['san', 'Hồi chạm sàn (kín chân)'], ['op', 'Ốp hồi đồng màu cánh (ván đôi)']],
     hinges: D.hinges, slides: D.slides, handles: D.handles, legs: D.legs || [], sliders: D.sliders, tracks: D.tracks,
     extras: D.extras || [], bindings: D.bindings || {}, stoneProducts: D.stoneProducts || [], finishProducts: D.finishProducts || [],
@@ -255,54 +445,206 @@ function applyCatalog(D) {
     ai: D.ai || { configured: false, model: 'image-v3', resolution: '2K', output_format: 'webp', models: [] },
     product: new Map(D.products.map(p => [p.product.id, p])), decor: new Map(D.decor.map(p => [p.item.kind, p])),
     combo: new Map((D.combos || []).map(c => [c.combo.id, c])), stylePreset: new Map((D.stylePresets || []).map(p => [p.id, p])),
-    board: new Map(D.boards), hexes: new Map(D.finishes.map(f => [f[0], f])),
+    board: new Map(D.boards), hexes: col.hexes,
     hwMap: new Map([...D.hinges, ...D.slides, ...D.handles, ...(D.legs || []), ...(D.extras || []).map(e => [e[0], e[1]])]),
   });
+  if (!findFinish(lastColor.color)) lastColor.color = C.defaultColor || C.finishes[0]?.[0] || 'ac-388ev';
+  if (!findFinish(lastColor.color2)) lastColor.color2 = C.defaultWhite || C.finishes[0]?.[0] || 'ac-101sh';
   libraryRev = D.library_rev || 0;
-  S.mats = new Materials(D.finishes, D.floors);
+  const oldMats = S.mats;
+  S.mats = new Materials(C.finishes, C.floors, {
+    aliases: C.colorAliases,
+    defaultWhite: C.defaultWhite || 'ac-101sh',
+    defaultWood: C.defaultColor || 'ac-388ev',
+    onUpdate: () => v3?.draw?.(),
+  });
+  S.aliases = C.colorAliases;
+  S.defaultColor = C.defaultColor;
+  S.defaultWhite = C.defaultWhite;
+  S.resolveColor = resolveColor;
+  S.colorHex = colorHex;
+  if (oldMats && oldMats !== S.mats) {
+    // Dựng lại các mesh 3D gắn với S.mats mới TRƯỚC khi giải phóng oldMats.
+    if (v3) {
+      if (v3.rooms instanceof Map) for (const b of v3.rooms.values()) b.key = '';
+      if (v3.items instanceof Map) for (const it of v3.items.values()) it.key = '';
+      v3.sync();
+    }
+    oldMats.disposeAll?.();
+  }
+}
+const COATED_SURFACES = new Set(['melamine', 'laminate', 'acrylic', 'veneer']);
+/** Chọn ván phủ mặc định phù hợp với bề mặt + vân của mã màu `cm` (melamine -> mdf17v/mdf17t, laminate -> lam18, acrylic -> acr18, veneer -> ven18). */
+function defaultCoatedBoard(cm) {
+  const want = String(cm?.surface || '').trim().toLowerCase();
+  if (!COATED_SURFACES.has(want)) return null;
+  const wood = cm.grain !== null && cm.grain !== undefined ? !!cm.grain : isWood(cm.pattern);
+  const pref = want === 'melamine' ? (wood ? 'mdf17v' : 'mdf17t')
+    : want === 'laminate' ? 'lam18'
+    : want === 'acrylic' ? 'acr18'
+    : want === 'veneer' ? 'ven18' : '';
+  if (pref && C.board?.has(pref) && C.boardMeta?.[pref] && !C.boardMeta[pref].by_area && C.boardMeta[pref].surface === want) {
+    return pref;
+  }
+  const match = (C.boards || []).find(([id]) => {
+    const m = C.boardMeta?.[id];
+    return m && !m.by_area && m.thickness >= 15 && m.surface === want && m.grain === wood;
+  }) || (C.boards || []).find(([id]) => {
+    const m = C.boardMeta?.[id];
+    return m && !m.by_area && m.thickness >= 15 && m.surface === want;
+  });
+  return match ? match[0] : null;
+}
+/** Chọn loại ván tương ứng khi đổi mã màu `cm` trên ván hiện tại `curBoard` (khớp `PriceBook::board_for_color`). */
+function resolveBoardForColor(cm, curBoard, style = '') {
+  if (!cm || !curBoard) return null;
+  const curMeta = C.boardMeta?.[curBoard];
+  if (curMeta?.glass || curMeta?.by_area || /kính/i.test(C.board?.get(curBoard) || '')) return null;
+  const keepMilledPaint = !!(style && C.milled?.includes(style) && curMeta?.surface === 'son');
+  let next = null;
+  if (cm.board && C.board?.has(cm.board)) {
+    next = cm.board;
+  } else {
+    const want = String(cm.surface || '').trim().toLowerCase();
+    const curSurf = curMeta?.surface || '';
+    if (COATED_SURFACES.has(want) && COATED_SURFACES.has(curSurf) && curSurf !== want) {
+      next = defaultCoatedBoard(cm);
+    }
+  }
+  if (!next) return null;
+  if (keepMilledPaint && C.boardMeta?.[next]?.coated) return null;
+  return next;
+}
+function edgeForBoardColor(boardId, cm, curEdge) {
+  const bSurf = C.boardMeta?.[boardId]?.surface || '';
+  const cSurf = String(cm?.surface || '').trim().toLowerCase();
+  const surfOk = !COATED_SURFACES.has(cSurf) || bSurf === cSurf;
+  if (cm?.edge && (cm.board === boardId || (!cm.board && surfOk)) && C.edges?.some(e => e[0] === cm.edge)) return cm.edge;
+  const def = C.boardMeta?.[boardId]?.default_edge || '';
+  if (def && C.edges?.some(e => e[0] === def)) return def;
+  return curEdge;
+}
+/** Đồng bộ loại ván & nẹp vào `o.spec` khi `o.color`/`o.color2` yêu cầu đổi bề mặt (khớp `design::item_of`). */
+function syncSpecForColors(o) {
+  if (!o || !isProduct(o) || !byParts(o)) return o;
+  const s = specOf(o);
+  if (!s) return o;
+  const resolveSlot = (colId, curBoard, curEdge, style) => {
+    if (!colId || !curBoard) return [null, null];
+    const cm = C.colorMeta?.[resolveColor(colId)];
+    if (!cm) return [null, null];
+    const nb = resolveBoardForColor(cm, curBoard, style);
+    if (nb) return [nb, edgeForBoardColor(nb, cm, curEdge)];
+    const bMeta = C.boardMeta?.[curBoard];
+    const cSurf = String(cm.surface || '').trim().toLowerCase();
+    const surfOk = !COATED_SURFACES.has(cSurf) || (bMeta?.surface || '') === cSurf;
+    const milledPaint = !!(style && C.milled?.includes(style) && bMeta?.surface === 'son');
+    if (cm.edge && !isGlassBoard(curBoard) && !milledPaint && (cm.board === curBoard || (!cm.board && surfOk)) && C.edges?.some(e => e[0] === cm.edge)) {
+      return [null, cm.edge];
+    }
+    return [null, null];
+  };
+  const [nextFront, nextFrontEdge] = resolveSlot(o.color, s.front, s.front_edge, s.style || '');
+  const [nextCarcass, nextEdge] = resolveSlot(o.color2, s.carcass, s.edge, '');
+  const chF = (nextFront && nextFront !== s.front) || (nextFrontEdge && nextFrontEdge !== s.front_edge);
+  const chC = (nextCarcass && nextCarcass !== s.carcass) || (nextEdge && nextEdge !== s.edge);
+  if (chF || chC) {
+    const q = (o.spec ||= copy(s));
+    if (nextFront) q.front = nextFront;
+    if (nextFrontEdge) q.front_edge = nextFrontEdge;
+    if (nextCarcass) q.carcass = nextCarcass;
+    if (nextEdge) q.edge = nextEdge;
+  }
+  return o;
 }
 const TWO_TONE_WALL = new Set(['tv-da', 'dau-giuong', 'giat-cap', 'ngan-cnc', 'be-tong', 'vach-tho']);
 function defColors(p) {
-  if (!p) return ['soi', 'trang'];
+  if (!p) return [defWood(), defWhite()];
   const id = p.id || '', s = p.spec || {};
   if (s.shape === 'vach') {
     const map = {
-      'tv-da': ['oc-cho', 'da-trang'],
-      'lam-inox': ['oc-cho', 'trang'],
-      'ron-am': ['soi', 'den'],
-      'dau-giuong': ['oc-cho', 'vai-lanh'],
-      'phao-chi': ['kem', 'trang'],
-      'bo-cong': ['tan-bi', 'kem'],
-      'kinh-nhom': ['oc-cho', 'den'],
-      'giat-cap': ['oc-cho', 'kem'],
-      'ngan-cnc': ['oc-cho', 'kem'],
-      'be-tong': ['soi', 'be-tong'],
-      'cua-an': ['soi', 'den'],
-      'vach-tho': ['oc-cho', 'oc-cho'],
+      'tv-da': ['ac-440rl', 'mp-mel-0136'],
+      'lam-inox': ['ac-440rl', 'ac-101sh'],
+      'ron-am': ['ac-388ev', 'ac-mel-ms-230-sc05'],
+      'dau-giuong': ['ac-440rl', 'mp-mel-pf425-stp3-egger'],
+      'phao-chi': ['ac-mel-ms-245-ap', 'ac-101sh'],
+      'bo-cong': ['mp-mel-mh202', 'ac-mel-ms-245-ap'],
+      'kinh-nhom': ['ac-440rl', 'ac-mel-ms-230-sc05'],
+      'giat-cap': ['ac-440rl', 'ac-mel-ms-245-ap'],
+      'ngan-cnc': ['ac-440rl', 'ac-mel-ms-245-ap'],
+      'be-tong': ['ac-388ev', 'ac-mel-ms-lux458-mtl'],
+      'cua-an': ['ac-388ev', 'ac-mel-ms-230-sc05'],
+      'vach-tho': ['ac-ven-m03-vnt82', 'ac-440rl'],
     };
-    return map[s.wall_style] || ['soi', 'trang'];
+    return map[s.wall_style] || [defWood(), defWhite()];
   }
-  if (s.shape === 'bantho') return ['oc-cho', 'oc-cho'];
-  return [/bep|lavabo/.test(id) ? 'xanh-reu' : 'soi', 'trang'];
+  if (s.shape === 'bantho') return ['ac-ven-m03-vnt82', 'ac-440rl'];
+  return [/bep|lavabo/.test(id) ? 'ac-mel-ms-216-zn' : defWood(), defWhite()];
 }
 function renderCardThumb(t, c) {
   if (c.combo) return t.makeCombo(c.preview);
   const z = c.product ? [c.product.w, c.product.d, c.product.h] : c.item.size;
-  const [c1, c2] = c.product ? defColors(c.product) : [c.item.color, 'trang'];
+  const [c1, c2] = c.product ? defColors(c.product) : [c.item.color, defWhite()];
   return t.make(c.prims, { kind: c.product ? 'sp' : c.item.kind, w: z[0], d: z[1], h: z[2], color: c1, color2: c2, stone: c.product?.spec.top_rails, corner: c.product?.spec.shape === 'goc' });
+}
+function activeColorIds() {
+  const ids = new Set([C.defaultColor, C.defaultWhite].filter(Boolean));
+  for (const o of S.d?.objects || []) {
+    if (o.color) ids.add(o.color);
+    if (o.color2) ids.add(o.color2);
+    const s = specOf(o);
+    for (const c of s?.cabins || []) {
+      for (const z of [...(c.zones || []), ...(c.up || [])]) {
+        if (z.front_color) ids.add(z.front_color);
+        if (z.box_color) ids.add(z.box_color);
+      }
+    }
+    for (const pe of Object.values(s?.panel_edits || {})) if (pe?.color) ids.add(pe.color);
+    for (const ep of s?.extra_panels || []) if (ep?.color) ids.add(ep.color);
+  }
+  for (const r of hosts(S.d || { rooms: [], walls: [] })) {
+    for (const op of r.openings || []) if (op.color) ids.add(op.color);
+  }
+  return [...ids];
+}
+function cardColorIds(cards) {
+  const ids = new Set([C.defaultColor, C.defaultWhite].filter(Boolean));
+  for (const c of cards) {
+    if (c.combo) {
+      for (const pc of c.preview || []) { if (pc.color) ids.add(pc.color); if (pc.color2) ids.add(pc.color2); }
+    } else if (c.product) {
+      const [c1, c2] = defColors(c.product); if (c1) ids.add(c1); if (c2) ids.add(c2);
+    } else if (c.item?.color) {
+      ids.add(c.item.color);
+    }
+  }
+  return [...ids];
+}
+async function ensureSceneTextures() {
+  await S.mats?.preload?.(activeColorIds())?.catch?.(() => {});
+  await S.mats?.whenReady?.()?.catch?.(() => {});
 }
 async function reloadCatalog(quiet = false) {
   if (reloading || dirty || saving) return;
   reloading = true; lastLibCheck = Date.now();
   try {
-    const D = await (await api(`/thiet-ke/${id}/du-lieu`)).json();
+    let colorsData = await fetchColors(true, C.colorsUrl || '/api/colors').catch(() => null);
+    if (quiet && colorsData?.rev && colorsData.rev === libraryRev) return;
+    const useSlim = !!(colorsData && Array.isArray(colorsData.colors) && colorsData.colors.length);
+    const D = await (await api(`/thiet-ke/${id}/du-lieu${useSlim ? '?slim=1' : ''}`)).json();
     if (quiet && D.library_rev === libraryRev) return;
-    applyCatalog(D);
+    if (colorsData && D.library_rev && colorsData.rev !== D.library_rev) {
+      colorsData = await fetchColors(true, D.colorsUrl || '/api/colors').catch(() => colorsData);
+    }
+    closeColorPop();
+    applyCatalog(D, colorsData);
     if (!dirty) S.info = D.info;
     shapes.clear();
     if (v3) {
       const missing = [...C.combos, ...C.products].filter(c => !thumbs.has(cardKey(c)));
       if (missing.length) {
+        await S.mats?.preload?.(cardColorIds(missing))?.catch?.(() => {});
+        await S.mats?.whenReady?.()?.catch?.(() => {});
         const t = new Thumbs(S.mats);
         try { for (const c of missing) { const u = renderCardThumb(t, c); if (u) thumbs.set(cardKey(c), u); } } finally { t.free(); }
       }
@@ -327,12 +669,13 @@ async function save() {
   if (saving) { await saving; if (dirty) return save(); return; }
   if (!dirty || stuck) return;
   dirty = false;
+  let needReload = false;
   saving = (async () => {
     try {
       const r = await (await api(`/thiet-ke/${id}`, asJson('PUT', { rev, design: S.d }))).json();
       rev = r.rev; S.info = r.info; craft?.refresh();
       saved('Đã lưu ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })); panel(); paint();
-      if (r.library_rev && r.library_rev !== libraryRev) reloadCatalog();
+      if (r.library_rev && r.library_rev !== libraryRev) needReload = true;
     } catch (e) {
       dirty = true;
       if (e.status === 409) { stuck = true; saved('Chưa lưu được'); banner(e.message); }
@@ -341,7 +684,9 @@ async function save() {
       return;
     }
   })();
-  await saving; saving = null; if (dirty && !stuck) { clearTimeout(saveT); saveT = setTimeout(save, saveT ? 1500 : 450); }
+  await saving; saving = null;
+  if (needReload && !dirty && !stuck) reloadCatalog();
+  if (dirty && !stuck) { clearTimeout(saveT); saveT = setTimeout(save, saveT ? 1500 : 450); }
 }
 /** Chờ lưu xong rồi mới rời trang. */
 async function flush() { for (let i = 0; i < 6 && (dirty || saving); i++) { await save(); } if (dirty) throw new Error('Bản vẽ chưa lưu được nên chưa chuyển trang.'); }
@@ -490,15 +835,32 @@ const styleable = o => isProduct(o) && byParts(o) && ['thung', 'goc', 'tamphang'
 function applyStyleToObject(q, preset) {
   if (!preset || !styleable(q)) return false;
   const s = specOf(q), pid = q.product?.id || '';
+  const syncWallSlot = (colId, bk, ek, st = '') => {
+    const cur = specOf(q)[bk];
+    if (!cur || isGlassBoard(cur) || !COATED_SURFACES.has(C.boardMeta?.[cur]?.surface || '')) return;
+    const cm = C.colorMeta?.[resolveColor(colId)];
+    const nb = resolveBoardForColor(cm, cur, st);
+    if (nb) {
+      const qs = (q.spec ||= copy(specOf(q)));
+      qs[bk] = nb;
+      qs[ek] = edgeForBoardColor(nb, cm, qs[ek]);
+    }
+  };
   if (s.shape === 'tamphang') {
     if (isGlassBoard(s.front)) return false;
-    q.color = preset.color; return true;
+    q.color = preset.color;
+    syncWallSlot(q.color, 'front', 'front_edge', s.style || '');
+    return true;
   }
   if (s.shape === 'vach') {
     if (s.wall_style === 'vach-tho') return false;
     q.color = preset.color;
     if (preset.id === 'tancodien' && s.wall_style === 'phao-chi') q.color = preset.upperColor;
-    if (['giat-cap', 'ngan-cnc'].includes(s.wall_style)) q.color2 = preset.color2;
+    syncWallSlot(q.color, 'front', 'front_edge', s.style || '');
+    if (['giat-cap', 'ngan-cnc'].includes(s.wall_style)) {
+      q.color2 = preset.color2;
+      syncWallSlot(q.color2, 'carcass', 'edge', '');
+    }
     return true;
   }
   const qs = (q.spec ||= copy(s));
@@ -515,13 +877,24 @@ function applyStyleToObject(q, preset) {
   let nextFront = isUpper ? preset.upperFrontBoard : preset.frontBoard;
   let nextEdge = isUpper ? preset.upperFrontEdge : preset.frontEdge;
   if (preset.id === 'luxury' && !useGlass) { nextFront = preset.carcassBoard; nextEdge = preset.carcassEdge; }
+  const targetStyle = isAccent ? preset.accentStyle : preset.style;
+  const candFront = nextFront || qs.front;
+  if (!keepGlass && candFront && !isGlassBoard(candFront) && C.milled?.includes(targetStyle) && C.boardMeta?.[candFront]?.coated) {
+    const paintId = (C.bindings?.paint_board && C.board.has(C.bindings.paint_board)) ? C.bindings.paint_board
+      : C.board.has('son18') ? 'son18'
+      : (C.boards || []).find(([id]) => { const m = C.boardMeta?.[id]; return m && !m.by_area && m.surface === 'son'; })?.[0];
+    if (paintId) {
+      nextFront = paintId;
+      nextEdge = C.boardMeta?.[paintId]?.default_edge || nextEdge;
+    }
+  }
   if (!keepGlass) {
     if (nextFront && C.board.has(nextFront)) qs.front = nextFront;
     if (nextEdge && C.edges.some(e => e[0] === nextEdge)) qs.front_edge = nextEdge;
   }
   q.color = isUpper ? preset.upperColor : preset.color;
   const glassNow = isGlassBoard(qs.front);
-  qs.style = glassNow ? 'phang' : (isAccent ? preset.accentStyle : preset.style);
+  qs.style = glassNow ? 'phang' : targetStyle;
   qs.pull = isUpper ? preset.upperPull : isTall ? preset.tallPull : preset.pull;
   if (qs.cabins?.length) {
     for (const c of qs.cabins) for (const z of [...(c.zones || []), ...(c.up || [])]) {
@@ -596,7 +969,7 @@ async function keepAsCombo(list, defaultName) {
     pieces: list.map(q => ({
       kind: q.kind, product: isProduct(q) ? q.product.id : '', name: q.name || '',
       dx: q.x, dy: q.y, z: q.z, rot: q.rot, w: q.w, d: q.d, h: q.h,
-      color: q.color || 'soi', color2: q.color2 || '', spec: q.spec ? copy(q.spec) : null, stone: !!q.stone,
+      color: q.color || defWood(), color2: q.color2 || '', spec: q.spec ? copy(q.spec) : null, stone: !!q.stone,
     })),
   };
   try {
@@ -604,7 +977,12 @@ async function keepAsCombo(list, defaultName) {
     const i = C.combos.findIndex(x => x.combo.id === c.combo.id);
     if (i < 0) C.combos.push(c); else C.combos[i] = c;
     C.combo.set(c.combo.id, c);
-    if (v3) { const t = new Thumbs(S.mats); try { const u = renderCardThumb(t, c); if (u) thumbs.set(cardKey(c), u); } finally { t.free(); } }
+    if (v3) {
+      await S.mats?.preload?.(cardColorIds([c]))?.catch?.(() => {});
+      await S.mats?.whenReady?.()?.catch?.(() => {});
+      const t = new Thumbs(S.mats);
+      try { const u = renderCardThumb(t, c); if (u) thumbs.set(cardKey(c), u); } finally { t.free(); }
+    }
     library(); toast(`Đã lưu bộ “${name}” vào tab Combo bộ tủ`, true);
   } catch (e) { toast(e.message); }
 }
@@ -626,7 +1004,8 @@ function makeObject(card) {
     const p = card.product, sp = p.spec || {};
     const customDef = sp.shape === 'vach' || sp.shape === 'bantho';
     const [c1, c2] = customDef ? defColors(p) : [lastColor.color, lastColor.color2];
-    return { id: 0, kind: 'sp', name: '', group: '', x: 0, y: 0, z: p.elev, rot: 0, w: p.w, d: p.d, h: p.h, color: c1, color2: c2, product: copy(p), spec: null, stone: p.cost_mode === 'boctach' && p.spec.top_rails, stone_id: '', skip: false };
+    const o = { id: 0, kind: 'sp', name: '', group: '', x: 0, y: 0, z: p.elev, rot: 0, w: p.w, d: p.d, h: p.h, color: c1, color2: c2, product: copy(p), spec: null, stone: p.cost_mode === 'boctach' && p.spec.top_rails, stone_id: '', skip: false };
+    return syncSpecForColors(o);
   }
   const e = card.item; return { id: 0, kind: e.kind, name: '', group: '', x: 0, y: 0, z: e.z, rot: 0, w: e.size[0], d: e.size[1], h: e.size[2], color: e.color, color2: '', product: null, spec: null, stone: false, stone_id: '', skip: false };
 }
@@ -638,8 +1017,8 @@ function makeComboObjects(card) {
     if (pc.kind === 'sp') {
       const pCard = C.product.get(pc.product); if (!pCard) continue;
       o = makeObject(pCard);
-      Object.assign(o, { id: newId(), name: pc.name || '', w: pc.w, d: pc.d, h: pc.h, z: pc.z, color: pc.color || lastColor.color, color2: pc.color2 || lastColor.color2, stone: !!pc.stone });
-      if (pc.spec) o.spec = copy(pc.spec);
+      Object.assign(o, { id: newId(), name: pc.name || '', w: pc.w, d: pc.d, h: pc.h, z: pc.z, color: pc.color || lastColor.color, color2: pc.color2 || lastColor.color2, stone: !!pc.stone, spec: pc.spec ? copy(pc.spec) : null });
+      if (!pc.spec) syncSpecForColors(o);
       if (pre) applyStyleToObject(o, pre);
     } else {
       const dCard = C.decor.get(pc.kind); if (!dCard) continue;
@@ -685,7 +1064,7 @@ function rotatePlacing() {
   if (P.lastPos) placeComboAt(P, P.lastPos[0], P.lastPos[1], P.lastPos[2]);
   paint();
 }
-const lastColor = { color: 'soi', color2: 'trang' };
+const lastColor = { color: 'ac-388ev', color2: 'ac-101sh' };
 const round2 = v => Math.round(v * 100) / 100;
 const sameFacing = (a, b) => { const dr = ((a.rot - b.rot) % 360 + 360) % 360; return Math.min(dr, 360 - dr) < 15; };
 const COUNTER_FIT = new Set(['bep-tu', 'chau', 'chau-don', 'lavabo', 'lavabo-tron', 'lavabo-am', 'lavabo-doi']);
@@ -1279,26 +1658,39 @@ function walk() {
   if (flat()) setView('3d'); S.sel = null; v3.startWalk(r); walkPad.hidden = false; panel(); toolbar(); v3.sync();
 }
 const fileName = () => (S.d.name || 'thiet-ke').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'thiet-ke';
-function photo() { if (flat()) setView('both'); requestAnimationFrame(() => requestAnimationFrame(() => { v3.sync(); const a = h('a', { href: v3.shot(), download: `${fileName()}-3d.png` }); a.click(); toast('Đã lưu ảnh 3D vào thư mục tải xuống', true); })); }
-function openRenderAI() {
+async function photo() {
+  if (!v3) { toast('Máy này chưa bật được đồ hoạ 3D (WebGL).'); return; }
+  if (flat()) {
+    setView('both');
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+  v3.sync();
+  await ensureSceneTextures();
+  v3.sync();
+  const a = h('a', { href: v3.shot(), download: `${fileName()}-3d.png` });
+  a.click();
+  toast('Đã lưu ảnh 3D vào thư mục tải xuống', true);
+}
+async function openRenderAI() {
   if (!v3) { toast('Máy này chưa bật được đồ hoạ 3D (WebGL) nên chưa chụp được góc 3D.'); return; }
   if (flat()) {
     setView('both');
-    requestAnimationFrame(() => requestAnimationFrame(() => { v3.sync(); renderAI?.open(); }));
-  } else {
-    v3.sync();
-    renderAI?.open();
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   }
+  v3.sync();
+  await ensureSceneTextures();
+  v3.sync();
+  renderAI?.open();
 }
 /** In các tờ do `build` dựng, sau khi mọi hình khối đã về từ lõi. */
 async function printPages(build) {
-  for (let i = 0; i < 80 && S.d.objects.some(o => shape(o).key && !shapes.has(shape(o).key)); i++) await new Promise(f => setTimeout(f, 60));
+  for (let i = 0; i < 80 && S.d.objects.some(o => shape(o).stale); i++) await new Promise(f => setTimeout(f, 60));
   const list = build(); if (!list.length) { toast('Chưa có tường hay tủ nào để in mặt đứng'); return; }
   sheet.replaceChildren(...list); const old = document.title; document.title = `${S.d.name || 'Thiết kế'} · Mặt đứng`; print(); document.title = old;
 }
 async function printSheet() {
   try { await flush(); } catch (e) { toast(e.message); return; }
-  if (v3) { v3.sync(); }
+  if (v3) { v3.sync(); await ensureSceneTextures(); v3.sync(); }
   const imgs = [plan.shot(), v3 && v3.shot(1800, 1050)].filter(Boolean).map(src => h('img', { src, alt: '' }));
   await Promise.all(imgs.map(i => i.decode().catch(() => { })));
   const c = S.d.customer;
@@ -1330,7 +1722,6 @@ function card(c) {
   if (!c.door) el.dataset.thumb = cardKey(c);
   dragCard(el, c); return el;
 }
-const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
 const doorCards = Object.keys(DOORS).map(door => ({ door }));
 function comboTabBody() {
   const presets = C.stylePresets || [];
@@ -1413,7 +1804,8 @@ function survey() {
 let panT, wide = false, objTab = 'chung', cpPop = null;
 function closeColorPop(restoreFocus = false) {
   if (!cpPop) return;
-  const { el, down, key, rez, btn } = cpPop;
+  const { el, down, key, rez, btn, cleanup } = cpPop;
+  cleanup?.();
   removeEventListener('pointerdown', down, true);
   removeEventListener('keydown', key, true);
   removeEventListener('resize', rez);
@@ -1424,93 +1816,331 @@ function closeColorPop(restoreFocus = false) {
     if (restoreFocus) btn.focus({ preventScroll: true });
   }
 }
-function openColorPop(btn, label, list, cur, set) {
-  if (cpPop?.btn === btn) { closeColorPop(true); return; }
+function makeSwatch(f, cls = 'tk-cp-chip') {
+  const code = f?.[0] || '', name = f?.[1] || '', rawHex = f?.[2] || '#f5f4f0', pat = f?.[3] || '', surf = f?.[5] || '', fin = f?.[6] || '', tex = f?.[7] || '';
+  const sw = h('span.' + cls, { color: HEX_RE.test(rawHex) ? rawHex : '#f5f4f0' });
+  if (tex && TEX_RE.test(tex)) {
+    sw.append(h('img', { src: `/static/tex/${tex}.webp`, loading: 'lazy', decoding: 'async', alt: '' }));
+  } else if (!tex && !pat) {
+    if (surf === 'acrylic' || fin === 'gloss') sw.classList.add('surf-acrylic');
+    else if (fin === 'supermatte') sw.classList.add('surf-supermatte');
+    else if (fin === 'metallic' || fin === 'pearl') sw.classList.add('surf-metal');
+  } else if (!tex && pat && pat.length > 1) {
+    const pic = chip([code, name, rawHex, pat]);
+    if (pic) sw.style.backgroundImage = `url(${pic})`;
+  }
+  return sw;
+}
+function matchesPattern3D(pat, want) {
+  if (want === 'all') return true;
+  if (want === 'go') return pat === 'go' || pat === 'goth';
+  if (want === 'tr') return !pat;
+  if (want === 'da') return pat === 'da' || pat === 'tra';
+  if (want === 'vai') return pat === 'vai';
+  if (want === 'kl') return pat === 'kl';
+  return pat !== '' && !['go', 'goth', 'da', 'tra', 'vai', 'kl'].includes(pat);
+}
+function openColorPop(btn, label, list, cur, set, opts = {}) {
+  if (btn && cpPop?.btn === btn) { closeColorPop(true); return; }
+  let anchorRect = opts.rect || null;
+  if (btn?.closest?.('.tk-menu')) {
+    anchorRect = btn.getBoundingClientRect();
+    menu.close();
+    btn = null;
+  }
   closeColorPop();
-  let q = '', cat = '';
-  const groups = [...new Set(list.map(f => f[4] || '').filter(Boolean))];
+
+  const curId = cur ? resolveColor(cur) : '';
+  let q = '', brand = '', surf = '', pat = 'all', onlyPriced = false;
+  let filtered = [], rendered = 0, io = null, moreEl = null, moreBtn = null, sentinelEl = null, ioRaf = 0, ioTimer = null, sentinelVisible = false, ioPauseUntil = 0;
+
+  const hasWorkshop = list.some(f => C.colorMeta?.[f[0]]?.workshop);
+  const hasPriced = list.some(f => { const m = C.colorMeta?.[f[0]]; return m && (m.price > 0 || m.edge_price > 0); });
+  const surfaces = C.colorSurfaces?.length ? C.colorSurfaces : DEF_SURFACES;
+
   const popEl = h('div.tk-cp-pop', { role: 'dialog', 'aria-label': label });
-  const search = h('input', { type: 'search', placeholder: 'Tìm mã màu, hãng (vd: 388, sồi, trắng)…', 'aria-label': 'Tìm màu', autocomplete: 'off' });
-  const catsBox = h('div.tk-cp-cats');
+  const countEl = h('span.tk-cp-count', {}, `${fmtNum(list.length)} mã`);
+  const search = h('input.tk-cp-search', {
+    type: 'search',
+    placeholder: 'Tìm mã màu, tên, hãng (vd: 388, sồi, acrylic)…',
+    'aria-label': 'Tìm màu',
+    autocomplete: 'off',
+  });
+  const brandBox = h('div.tk-cp-pills', { role: 'group', 'aria-label': 'Hãng ván' });
+  const surfBox = h('div.tk-cp-pills', { role: 'group', 'aria-label': 'Bề mặt' });
+  const patBox = h('div.tk-cp-pills', { role: 'group', 'aria-label': 'Kiểu vân' });
   const gridBox = h('div.tk-cp-grid');
-  const drawCats = () => {
-    catsBox.hidden = groups.length < 2;
-    if (groups.length < 2) return;
-    catsBox.replaceChildren(
-      h('button.tk-cp-cat' + (!cat ? '.on' : ''), { type: 'button', onclick: () => { cat = ''; drawCats(); drawGrid(); } }, 'Tất cả'),
-      ...groups.map(g => h('button.tk-cp-cat' + (cat === g ? '.on' : ''), { type: 'button', onclick: () => { cat = cat === g ? '' : g; drawCats(); drawGrid(); } }, g))
+
+  const cancelPendingIO = () => {
+    if (ioRaf) { cancelAnimationFrame(ioRaf); ioRaf = 0; }
+    if (ioTimer) { clearTimeout(ioTimer); ioTimer = null; }
+  };
+  const disconnectIO = () => {
+    cancelPendingIO();
+    sentinelVisible = false;
+    if (io) { io.disconnect(); io = null; }
+  };
+  const scheduleIO = () => {
+    if (ioRaf || ioTimer) return;
+    let frames = 0;
+    const tick = () => {
+      ioRaf = 0;
+      if (!sentinelVisible) return;
+      if (++frames < 3) { ioRaf = requestAnimationFrame(tick); return; }
+      const delay = Math.max(220, ioPauseUntil - performance.now());
+      ioTimer = setTimeout(() => {
+        ioTimer = null;
+        if (!sentinelVisible || rendered >= filtered.length) return;
+        if (!sentinelEl?.isConnected || !gridBox?.isConnected) { sentinelVisible = false; return; }
+        const rr = gridBox.getBoundingClientRect();
+        const sr = sentinelEl.getBoundingClientRect();
+        if (rr.height <= 0 || sr.top > rr.bottom + 12) { sentinelVisible = false; return; }
+        renderMore();
+      }, delay);
+    };
+    ioRaf = requestAnimationFrame(tick);
+  };
+  const choose = code => {
+    if (code) pushRecentColor(code);
+    closeColorPop(true);
+    set(code);
+    if (!opts.noCommit) { renderPanel(); commit(); }
+  };
+
+  const makeItemBtn = (f, compact = false) => {
+    const code = f[0], name = f[1], surfCode = f[5] || '';
+    const cm = C.colorMeta?.[code];
+    const active = code === curId;
+    const sw = makeSwatch(f, 'tk-cp-chip');
+    const badge = !compact && surfCode && SURF_BADGE[surfCode]
+      ? h(`i.tk-cp-surf.surf-${surfCode}`, { title: cm?.surfLabel || surfCode }, SURF_BADGE[surfCode])
+      : null;
+    const subParts = [
+      cm?.brand,
+      !compact && cm?.subline && cm.subline.toLowerCase() !== (cm.surfLabel || '').toLowerCase() ? cm.subline : '',
+      cm?.price ? `${fmt(cm.price)} đ` : '',
+    ].filter(Boolean);
+    return h('button.tk-cp-item' + (active ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(active),
+      title: cm ? `${cm.display}${cm.price ? ` · ${fmt(cm.price)} đ` : ''}` : name,
+      onclick: () => choose(code),
+    }, sw, h('span', {},
+      h('span.tk-cp-item-top', {}, h('b', {}, name), badge),
+      subParts.length > 0 && h('small', {}, subParts.join(' · '))
+    ));
+  };
+
+  const renderMore = () => {
+    const end = Math.min(filtered.length, rendered + CP_BATCH);
+    const frag = document.createDocumentFragment();
+    for (let i = rendered; i < end; i++) frag.append(makeItemBtn(filtered[i], false));
+    rendered = end;
+    if (moreEl && moreEl.parentNode === gridBox) gridBox.insertBefore(frag, moreEl);
+    else gridBox.append(frag);
+
+    const rem = filtered.length - rendered;
+    if (rem > 0) {
+      const btnLabel = `Xem thêm (còn ${fmtNum(rem)} mã)`;
+      if (!moreEl || moreEl.parentNode !== gridBox) {
+        const pauseIO = (reschedule = false) => {
+          cancelPendingIO();
+          ioPauseUntil = performance.now() + 300;
+          if (reschedule && sentinelVisible) scheduleIO();
+        };
+        moreBtn = h('button.tk-cp-more-btn', {
+          type: 'button',
+          onpointerenter: () => pauseIO(true),
+          onpointerdown: () => pauseIO(),
+          onfocus: () => pauseIO(),
+          onclick: () => { pauseIO(); sentinelVisible = false; renderMore(); },
+        }, btnLabel);
+        moreEl = h('div.tk-cp-more', {}, moreBtn);
+        sentinelEl = h('div.tk-cp-sentinel', { 'aria-hidden': 'true' });
+        gridBox.append(moreEl, sentinelEl);
+        if (typeof IntersectionObserver !== 'undefined') {
+          io = new IntersectionObserver(entries => {
+            const last = entries[entries.length - 1];
+            sentinelVisible = !!last && last.isIntersecting;
+            if (!sentinelVisible) { cancelPendingIO(); return; }
+            scheduleIO();
+          }, { root: gridBox, rootMargin: '0px' });
+          io.observe(sentinelEl);
+        }
+      } else if (moreBtn) {
+        moreBtn.textContent = btnLabel;
+      }
+    } else {
+      disconnectIO();
+      if (moreEl) { moreEl.remove(); moreEl = null; moreBtn = null; }
+      if (sentinelEl) { sentinelEl.remove(); sentinelEl = null; }
+    }
+  };
+
+  const drawFilters = () => {
+    const pill = (text, on, fn, extra = '') => h(`button.tk-cp-cat${extra}${on ? '.on' : ''}`, {
+      type: 'button', 'aria-pressed': String(on), onclick: fn,
+    }, text);
+
+    const bItems = [
+      pill('Tất cả', !brand, () => { brand = ''; drawFilters(); drawGrid(); }),
+      ...VENDOR_BRANDS.map(b => pill(b, brand === b, () => { brand = brand === b ? '' : b; drawFilters(); drawGrid(); })),
+    ];
+    if (hasWorkshop) {
+      bItems.push(pill('Xưởng', brand === '__xuong__', () => { brand = brand === '__xuong__' ? '' : '__xuong__'; drawFilters(); drawGrid(); }));
+    }
+    if (hasPriced) {
+      bItems.push(pill('Có giá riêng', onlyPriced, () => { onlyPriced = !onlyPriced; drawFilters(); drawGrid(); }, '.tk-cp-tog'));
+    }
+    brandBox.replaceChildren(...bItems);
+
+    surfBox.replaceChildren(
+      pill('Tất cả', !surf, () => { surf = ''; drawFilters(); drawGrid(); }),
+      ...surfaces.map(([sc, sl]) => pill(sl, surf === sc, () => { surf = surf === sc ? '' : sc; drawFilters(); drawGrid(); }))
+    );
+
+    patBox.replaceChildren(
+      ...CP_PATTERNS.map(([pc, pl]) => pill(pl, pat === pc, () => { pat = (pat === pc && pc !== 'all') ? 'all' : pc; drawFilters(); drawGrid(); }))
     );
   };
+
   const drawGrid = () => {
-    const f = fold(q.trim());
-    const hit = list.filter(item => {
-      if (cat && (item[4] || '') !== cat) return false;
-      if (!f) return true;
-      const cm = C.colorMeta?.[item[0]];
-      const txt = `${item[0]} ${item[1]} ${item[4] || ''} ${cm?.display || ''} ${cm?.brand || ''} ${cm?.sku || ''}`;
-      return fold(txt).includes(f);
+    disconnectIO();
+    const subset = list.filter(f => {
+      const cm = C.colorMeta?.[f[0]];
+      if (brand === '__xuong__') { if (!cm?.workshop) return false; }
+      else if (brand && cm?.brand !== brand) return false;
+      if (surf) {
+        const s = f[5] || cm?.surface || 'khac';
+        if (surf === 'khac') {
+          if (['melamine', 'laminate', 'acrylic', 'veneer'].includes(s)) return false;
+        } else if (s !== surf) {
+          return false;
+        }
+      }
+      if (!matchesPattern3D(f[3] || '', pat)) return false;
+      if (onlyPriced && !(cm && (cm.price > 0 || cm.edge_price > 0))) return false;
+      return true;
     });
-    if (!hit.length) {
-      gridBox.replaceChildren(h('div.tk-cp-empty', {}, 'Không tìm thấy mã màu khớp.'));
+
+    const qNorm = fold(q.trim()).replace(/\s+/g, ' ');
+    if (!qNorm) {
+      filtered = subset;
+    } else {
+      const tokens = qNorm.split(' ');
+      const hayOf = f => {
+        const cm = C.colorMeta?.[f[0]];
+        return cm?.search || fold(`${f[0]} ${f[1]} ${f[3] || ''} ${patKeywords(f[3] || '')}`).replace(/\s+/g, ' ');
+      };
+      let hits = subset.filter(f => hayOf(f).includes(qNorm));
+      if (!hits.length && tokens.length > 1) {
+        hits = subset.filter(f => matchesMultiTokens(hayOf(f), tokens));
+      }
+      filtered = hits;
+    }
+
+    countEl.textContent = `${fmtNum(filtered.length)} mã`;
+    rendered = 0;
+    moreEl = null;
+    moreBtn = null;
+    sentinelEl = null;
+    ioPauseUntil = 0;
+    gridBox.replaceChildren();
+    gridBox.scrollTop = 0;
+
+    if (opts.emptyLabel) {
+      const clearSw = h('span.tk-cp-chip', { color: opts.emptyHex || '#e6dfd4' });
+      gridBox.append(h('button.tk-cp-clear' + (!curId ? '.on' : ''), {
+        type: 'button', 'aria-pressed': String(!curId), onclick: () => choose(''),
+      }, clearSw, h('span', {}, opts.emptyLabel)));
+    }
+
+    const unfiltered = !qNorm && !brand && !surf && pat === 'all' && !onlyPriced;
+    if (unfiltered) {
+      const seen = new Set();
+      const recentList = [];
+      for (const id of readRecentColors()) {
+        const f = findFinish(id);
+        if (f && !seen.has(f[0])) { seen.add(f[0]); recentList.push(f); }
+      }
+      if (recentList.length) {
+        gridBox.append(h('div.tk-cp-recent', {},
+          h('span.tk-cp-recent-hd', {}, 'Gần đây'),
+          h('div.tk-cp-recent-row', {}, recentList.map(f => makeItemBtn(f, true)))
+        ));
+      }
+    }
+
+    if (!filtered.length) {
+      gridBox.append(h('div.tk-cp-empty', {}, 'Không tìm thấy mã màu khớp.'));
       return;
     }
-    gridBox.replaceChildren(...hit.map(([code, name, hex, kind]) => {
-      const cm = C.colorMeta?.[code], pic = kind && kind.length > 1 && chip([code, name, hex, kind]);
-      const sw = h('span.tk-cp-chip', { color: hex });
-      if (pic) sw.style.backgroundImage = `url(${pic})`;
-      const skuInName = cm?.sku && name.includes(cm.sku);
-      const sub = [cm?.brand, skuInName ? '' : cm?.sku, cm?.price ? `${fmt(cm.price)} đ` : ''].filter(Boolean).join(' · ');
-      return h('button.tk-cp-item' + (code === cur ? '.on' : ''), {
-        type: 'button', 'aria-pressed': String(code === cur),
-        title: cm ? `${cm.display}${cm.price ? ` · ${fmt(cm.price)} đ` : ''}` : name,
-        onclick: () => { set(code); commit(); closeColorPop(true); }
-      }, sw, h('span', {}, h('b', {}, name), sub && h('small', {}, sub)));
-    }));
+    renderMore();
   };
+
   search.addEventListener('input', e => { q = e.target.value; drawGrid(); });
   popEl.append(
     h('div.tk-cp-pop-hd', {},
-      h('div.tk-cp-pop-top', {}, h('b', {}, label), h('button.link.tk-x', { type: 'button', 'aria-label': 'Đóng', onclick: () => closeColorPop(true) }, icon('x'))),
+      h('div.tk-cp-pop-top', {},
+        h('span.tk-cp-pop-title', {}, h('b', {}, label), countEl),
+        h('button.link.tk-x', { type: 'button', 'aria-label': 'Đóng', onclick: () => closeColorPop(true) }, icon('x'))
+      ),
       search,
-      catsBox
+      brandBox,
+      surfBox,
+      patBox
     ),
     gridBox
   );
-  drawCats(); drawGrid();
+  drawFilters();
+  drawGrid();
   document.body.append(popEl);
+
   const place = () => {
-    const r = btn.getBoundingClientRect(), pw = popEl.offsetWidth || 368, ph = Math.min(500, popEl.offsetHeight || 420);
+    const r = btn?.isConnected ? btn.getBoundingClientRect() : (anchorRect || { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 });
+    const pw = popEl.offsetWidth || 496, ph = Math.min(620, popEl.offsetHeight || 520);
     let left = r.left - pw - 10;
-    if (left < 12) left = Math.min(innerWidth - pw - 12, Math.max(12, r.left));
-    let top = Math.min(r.top - 12, innerHeight - ph - 12);
-    top = Math.max(12, top);
+    if (left < 12) left = r.right + 10;
+    left = clamp(left, 12, Math.max(12, innerWidth - pw - 12));
+    const top = clamp(r.top - 12, 12, Math.max(12, innerHeight - ph - 12));
     popEl.style.left = left + 'px';
     popEl.style.top = top + 'px';
   };
   place();
-  btn.setAttribute('aria-expanded', 'true');
-  const down = e => { if (!popEl.contains(e.target) && !btn.contains(e.target)) closeColorPop(); };
-  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeColorPop(true); } };
+  btn?.setAttribute?.('aria-expanded', 'true');
+  const down = e => {
+    if (!popEl.contains(e.target) && !(btn?.isConnected && btn.contains(e.target))) {
+      closeColorPop();
+      if (e.target?.classList?.contains('kh-nen')) e.stopPropagation();
+    }
+  };
+  const key = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeColorPop(true); }
+  };
   const rez = () => place();
   addEventListener('pointerdown', down, true);
   addEventListener('keydown', key, true);
   addEventListener('resize', rez);
-  cpPop = { el: popEl, down, key, rez, btn };
-  setTimeout(() => search.focus(), 10);
+  cpPop = { el: popEl, down, key, rez, btn, cleanup: disconnectIO };
+  setTimeout(() => search.focus({ preventScroll: true }), 10);
 }
-function colorPicker(label, list, cur, set) {
-  const now = list.find(f => f[0] === cur) || list[0];
+function colorPicker(label, list, cur, set, opts = {}) {
+  const isEmpty = !cur && !!opts.emptyLabel;
+  const now = isEmpty ? null : (findFinish(cur) || (opts.emptyLabel ? null : list[0]));
   const cm = now && C.colorMeta?.[now[0]];
-  const sw = h('span.tk-cp-chip', { color: now ? now[2] : '#f5f4f0' });
-  const pic = now?.[3] && now[3].length > 1 && chip(now);
-  if (pic) sw.style.backgroundImage = `url(${pic})`;
-  const sub = [cm?.brand, cm?.sku, cm?.price ? `${fmt(cm.price)} đ` : (now?.[4] || '')].filter(Boolean).join(' · ');
+  const sw = now
+    ? makeSwatch(now, 'tk-cp-chip')
+    : h('span.tk-cp-chip', { color: opts.emptyHex || '#e6dfd4' });
+  const titleText = now ? now[1] : (opts.emptyLabel || 'Chọn màu');
+  const subParts = now
+    ? [cm?.brand, cm?.surfLabel, cm?.price ? `${fmt(cm.price)} đ` : ''].filter(Boolean)
+    : (opts.emptyLabel ? ['Bấm để chọn mã màu riêng'] : []);
   return h('div.tk-cp', {},
     h('span', {}, label),
     h('button.tk-cp-btn', {
       type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-      onclick: e => openColorPop(e.currentTarget, label, list, cur, set)
-    }, sw, h('span.tk-cp-meta', {}, h('b', {}, now ? now[1] : 'Chọn màu'), sub && h('small', {}, sub)), h('span.tk-cp-chev', { 'aria-hidden': 'true' }, '▾'))
+      'data-f': opts.focusKey || ('cp-' + label),
+      onclick: e => openColorPop(e.currentTarget, label, list, cur, set, opts),
+    }, sw, h('span.tk-cp-meta', {}, h('b', {}, titleText), subParts.length > 0 && h('small', {}, subParts.join(' · '))), h('span.tk-cp-chev', { 'aria-hidden': 'true' }, '▾'))
   );
 }
 
@@ -1800,15 +2430,23 @@ function parts(o, p) {
     else if (v !== 'cheo' && q.hinge === dh && C.hinges.some(x => x[0] === ch)) q.hinge = ch;
   });
   const pickColor = (slot, v) => {
-    if (slot === 0) { o.color = v; lastColor.color = v; } else { o.color2 = v; lastColor.color2 = v; }
-    const cm = C.colorMeta?.[v];
-    if (cm?.board && C.board.has(cm.board)) {
+    const rid = resolveColor(v);
+    if (slot === 0) { o.color = rid; lastColor.color = rid; } else { o.color2 = rid; lastColor.color2 = rid; }
+    const cm = C.colorMeta?.[rid];
+    if (!cm) return;
+    const bk = slot === 0 ? 'front' : 'carcass', ek = slot === 0 ? 'front_edge' : 'edge';
+    const curBoard = s[bk];
+    const nextBoard = resolveBoardForColor(cm, curBoard, slot === 0 ? s.style : '');
+    if (nextBoard) {
       const q = (o.spec ||= copy(s));
-      const bk = slot === 0 ? 'front' : 'carcass', ek = slot === 0 ? 'front_edge' : 'edge';
-      q[bk] = cm.board;
-      const ed = cm.edge || C.boardMeta?.[cm.board]?.default_edge || '';
-      if (ed && C.edges.some(e => e[0] === ed)) q[ek] = ed;
-      toast(`Đã chọn ${cm.display}${cm.price ? ` (${fmt(cm.price)} đ)` : ''}`, true);
+      q[bk] = nextBoard;
+      q[ek] = edgeForBoardColor(nextBoard, cm, q[ek]);
+      if (cm.board || nextBoard !== curBoard) {
+        toast(`Đã chọn ${cm.display}${cm.price ? ` (${fmt(cm.price)} đ)` : ''}`, true);
+      }
+    } else if (cm.edge && curBoard && !C.boardMeta?.[curBoard]?.glass && !(slot === 0 && C.milled?.includes(s.style) && C.boardMeta?.[curBoard]?.surface === 'son') && (cm.board === curBoard || (!cm.board && (!COATED_SURFACES.has(String(cm.surface || '').trim().toLowerCase()) || C.boardMeta?.[curBoard]?.surface === String(cm.surface || '').trim().toLowerCase()))) && C.edges.some(e => e[0] === cm.edge)) {
+      const q = (o.spec ||= copy(s));
+      q[ek] = cm.edge;
     }
   };
   const frontLbl = box ? 'Màu cánh / mặt ngoài' : altar ? 'Màu gỗ bàn thờ / tủ thờ' : wall ? 'Màu gỗ / mặt chính' : 'Màu mặt ngoài';
@@ -1824,6 +2462,7 @@ function parts(o, p) {
       const [c1, c2] = defColors({ id: o.product?.id, spec: { shape: 'vach', wall_style: v } });
       if (TWO_TONE_WALL.has(v)) o.color2 = c2;
       if (!o.color) o.color = c1;
+      syncSpecForColors(o);
     })),
     count('Số ô / nhịp / tầng đợt', s.modules, 10, set('modules'), 'tự chia'),
     ['dau-giuong', 'phao-chi', 'ngan-cnc'].includes(ws) && mm(
@@ -1855,8 +2494,8 @@ function parts(o, p) {
   ];
   return {
     by, box, s, notes: mismatch(o, s, by),
-    front: by && s.front ? () => swatches(frontLbl, C.finishes, o.color, v => pickColor(0, v)) : null,
-    body: (box || twoTone) ? () => swatches(bodyLbl, C.finishes, o.color2, v => pickColor(1, v)) : null,
+    openFront: by && s.front ? rect => openColorPop(null, frontLbl, C.finishes, o.color, v => pickColor(0, v), { rect }) : null,
+    openBody: (box || twoTone) ? rect => openColorPop(null, bodyLbl, C.finishes, o.color2, v => pickColor(1, v), { rect }) : null,
     frontPicker: by && s.front ? () => colorPicker(frontLbl, C.finishes, o.color, v => pickColor(0, v)) : null,
     bodyPicker: (box || twoTone) ? () => colorPicker(bodyLbl, C.finishes, o.color2, v => pickColor(1, v)) : null,
     ends: box && !corner ? endsUI(o, s) : null,
@@ -1887,7 +2526,7 @@ function parts(o, p) {
       box && C.legs?.length > 0 && select('Chân tủ', C.legs, s.leg || '', set('leg'), 'Không'),
       extrasUI(o, s),
     ] : null,
-    reset: o.spec ? () => { o.spec = null; S.bay = null; commit([o.id]); } : null,
+    reset: o.spec ? () => { o.spec = null; syncSpecForColors(o); S.bay = null; commit([o.id]); } : null,
   };
 }
 function bomDrawer(bom) {
@@ -2273,7 +2912,6 @@ function bayTools(o, lay, sel, edit) {
   const inW = Math.max(0, b.w - (lua ? t : 2 * t)), effD = c.depth > 0 ? c.depth : o.d;
   const presets = lua ? SLIDE_PRESETS : PRESETS.filter(p => !p[2] || tall).filter(p => p[0] !== '3 ngăn kéo' || !tall);
   const kinds = lua ? SLIDE_KINDS : hoodCode ? [['canh', 'Cánh mở'], ['nang', 'Cánh nâng']] : KINDS;
-  const finOpts = C.finishes.map(f => [f[0], C.colorMeta?.[f[0]]?.display || f[1]]);
   const zExtras = z.extras || [];
   const hasAdv = !!(z.front_color || z.box_color || z.pull_pos || (z.shelf_ys || []).length || z.shelf_inset > 0 || (z.drawer_hs || []).length || z.slide || z.hinge || zExtras.length);
   const isMid = sel.i > 0 && sel.i < n - 1;
@@ -2332,8 +2970,8 @@ function bayTools(o, lay, sel, edit) {
       !special && slots.length > 1 && h('div.tk-2', {}, mm('Chiều cao ô', q.h, v => { const r = own(o); if (!r) return false; const l = list(r), most = lay.tiers[sel.t] - (slots.length - 1) * MIN_ZONE; if (v > most) { toast(`Cao nhất ${fmt(most)} mm`); return false; } l[sel.z].h = v; if (l.every(x => x.h)) l[sel.z + 1 < l.length ? sel.z + 1 : sel.z - 1].h = 0; }, { min: MIN_ZONE, k: 'caoo' }), z.h > 0 ? h('button', { onclick: () => set('h', 0) }, 'Để tự chia') : h('p.mute', {}, 'Đang tự chia')),
       h('details.tk-zone-adv', { 'data-k': 'oz', open: hasAdv },
         h('summary', {}, 'Tuỳ chỉnh sâu ô này (Màu · Tay nắm · Đợt · Phụ kiện)'),
-        !lua && !['ho', 'tb'].includes(z.kind) && s.front && select('Màu cánh riêng ô này', finOpts, z.front_color || '', v => modZone(qz => { qz.front_color = v; }), 'Giống màu cánh cả tủ'),
-        select('Màu thùng / đợt ô này', finOpts, z.box_color || '', v => modZone(qz => { qz.box_color = v; }), 'Giống màu thùng cả tủ'),
+        !lua && !['ho', 'tb'].includes(z.kind) && s.front && colorPicker('Màu cánh riêng ô này', C.finishes, z.front_color || '', v => modZone(qz => { qz.front_color = v; }), { emptyLabel: 'Giống màu cánh cả tủ', emptyHex: colorHex(o.color, '#c8a06c'), focusKey: 'bay-front-color' }),
+        colorPicker('Màu thùng / đợt ô này', C.finishes, z.box_color || '', v => modZone(qz => { qz.box_color = v; }), { emptyLabel: 'Giống màu thùng cả tủ', emptyHex: colorHex(o.color2, '#f5f4f0'), focusKey: 'bay-box-color' }),
         !lua && !['ho', 'tb', 'gia'].includes(z.kind) && s.front && C.pullPositions?.length > 0 && select('Vị trí đặt tay nắm ô này', C.pullPositions, z.pull_pos || '', v => modZone(qz => { if (v) qz.pull_pos = v; else delete qz.pull_pos; }), 'Theo cả tủ'),
         !special && z.shelves > 0 && [
           h('label.f', {}, h('span', {}, 'Cao độ từng đợt từ đáy ô (mm · có thể kéo trực tiếp trên hình)'),
@@ -2393,7 +3031,13 @@ function splitOff(o, lay, i) {
 async function keepAsProduct(o) {
   const name = (await hoi('Tên mẫu trong thư viện:', { ok: 'Lưu mẫu', value: o.name || nameOf(o) + ' (riêng)' }))?.trim(); if (!name) return;
   try { const c = await (await api('/thiet-ke/mau', asJson('POST', { ...o, name }))).json(), i = C.products.findIndex(p => p.product.id === c.product.id); if (i < 0) C.products.push(c); else C.products[i] = c; C.product.set(c.product.id, c);
-    if (v3) { const t = new Thumbs(S.mats), z = c.product; try { thumbs.set(cardKey(c), t.make(c.prims, { kind: 'sp', w: z.w, d: z.d, h: z.h, color: o.color || 'soi', color2: o.color2 || 'trang', stone: o.stone })); } finally { t.free(); } }
+    if (v3) {
+      const c1 = o.color || defWood(), c2 = o.color2 || defWhite();
+      await S.mats?.preload?.([c1, c2])?.catch?.(() => {});
+      await S.mats?.whenReady?.()?.catch?.(() => {});
+      const t = new Thumbs(S.mats), z = c.product;
+      try { thumbs.set(cardKey(c), t.make(c.prims, { kind: 'sp', w: z.w, d: z.d, h: z.h, color: c1, color2: c2, stone: o.stone })); } finally { t.free(); }
+    }
     library(); toast(`Đã lưu “${name}” vào thư viện, nhóm ${c.product.group}`, true);
   } catch (e) { toast(e.message); }
 }
@@ -2403,10 +3047,11 @@ function mismatch(o, s, by) {
   const checkOne = (slotName, colorCode, boardKey, edgeKey) => {
     const bid = s[boardKey];
     if (!bid || C.boardMeta?.[bid]?.glass || /kính/i.test(C.board.get(bid) || '')) return;
-    const cm = C.colorMeta?.[colorCode];
+    const rid = resolveColor(colorCode);
+    const cm = C.colorMeta?.[rid];
     // Mã màu hãng đã gắn đích danh giá hoặc chiều vân riêng thì tôn trọng mã màu.
     if (cm && (cm.board === bid || cm.grain !== null)) return;
-    const kind = C.finishes.find(f => f[0] === colorCode)?.[3];
+    const kind = C.hexes?.get(rid)?.[3];
     const wood = isWood(kind);
     if (kind && !wood) return;
     const grain = C.grains.has(bid);
@@ -2460,8 +3105,8 @@ function doorParts(r, o) {
     leaves: sets.length ? () => labelled('Số cánh', chips('Số cánh', sets.map(n => [n, n ? String(n) : 'Tự chọn']), cur, v => { o.leaves = v; })) : null,
     size: () => [h('div.tk-3', {}, mm('Rộng', o.w, v => { o.w = Math.min(v, len); o.at = clamp(o.at, 0, len - o.w); }, { min: 100 }), mm('Cao', o.h, v => { o.h = v; }, { min: 100 }), mm('Cách sàn', o.sill, v => { o.sill = v; }, { min: 0 })), chips('Bề rộng hay dùng', SIZES[o.kind].filter(v => v <= len).map(v => [v, fmt(v)]), o.w, width)],
     place: () => [h('div.tk-2', {}, mm('Tới góc đầu tường', o.at, v => { o.at = clamp(v, 0, len - o.w); }, { min: 0 }), mm('Tới góc cuối tường', len - o.at - o.w, v => { o.at = clamp(len - o.w - v, 0, len - o.w); }, { min: 0 })), chips('Vị trí trên tường', [[Math.round(spanLo), split ? 'Sát vách đầu' : 'Sát đầu'], [Math.round(clamp(spanMid, 0, Math.max(0, len - o.w))), split ? 'Giữa đoạn' : 'Giữa tường'], [Math.round(clamp(spanHi - o.w, 0, Math.max(0, len - o.w))), split ? 'Sát vách cuối' : 'Sát cuối']], o.at, v => { o.at = v; })],
-    color: o.kind === 'trong' ? null : () => swatches(o.kind === 'di' ? 'Màu cánh' : 'Màu khung', [['', 'Mặc định', o.kind === 'di' ? '#c8a06c' : '#3a3a3c'], ...C.finishes], o.color || '', v => { o.color = v; }),
-    colorPicker: o.kind === 'trong' ? null : () => colorPicker(o.kind === 'di' ? 'Màu cánh' : 'Màu khung', [['', 'Mặc định', o.kind === 'di' ? '#c8a06c' : '#3a3a3c'], ...C.finishes], o.color || '', v => { o.color = v; }),
+    openColor: o.kind === 'trong' ? null : rect => openColorPop(null, o.kind === 'di' ? 'Màu cánh' : 'Màu khung', C.finishes, o.color || '', v => { o.color = v; }, { rect, emptyLabel: 'Mặc định', emptyHex: o.kind === 'di' ? '#c8a06c' : '#3a3a3c' }),
+    colorPicker: o.kind === 'trong' ? null : () => colorPicker(o.kind === 'di' ? 'Màu cánh' : 'Màu khung', C.finishes, o.color || '', v => { o.color = v; }, { emptyLabel: 'Mặc định', emptyHex: o.kind === 'di' ? '#c8a06c' : '#3a3a3c', focusKey: 'door-color' }),
   };
 }
 /** Thêm một cửa cùng loại ngay bên cạnh trên cùng bức tường. */
@@ -2614,8 +3259,32 @@ function menuBody(at) {
 }
 const warnsOf = i => (S.info?.warnings || []).filter(w => w.ids.includes(i)).map(w => w.text);
 const warnBox = l => l.map(t => h('p.tk-warn', {}, t));
+function makeDot(f, fallbackHex = '#e6dfd4') {
+  const hex = f?.[2] && HEX_RE.test(f[2]) ? f[2] : fallbackHex;
+  const d = dot(hex);
+  const tex = f?.[7] || '';
+  if (tex && TEX_RE.test(tex)) {
+    d.append(h('img', { src: `/static/tex/${tex}.webp`, loading: 'lazy', decoding: 'async', alt: '' }));
+  } else if (f?.[3] && f[3].length > 1) {
+    const pic = chip(f);
+    if (pic) d.style.backgroundImage = `url(${pic})`;
+  }
+  return d;
+}
+function colorMenuItem(ic, label, valNode, onOpen) {
+  const b = h('button.mi', {
+    type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog',
+    onclick: () => { const rect = b.getBoundingClientRect(); menu.close(); onOpen(rect); },
+  }, ic || h('i'), h('span', {}, label), valNode);
+  b.addEventListener('pointerenter', e => {
+    if (e.pointerType === 'mouse') menu.later(() => {
+      if (!menu.cur?.sub?.el.contains(document.activeElement) || !document.activeElement.matches('input, select')) menu.closeSub();
+    }, 220);
+  });
+  return b;
+}
 function doorMenu(r, o) {
-  const P = doorParts(r, o), w = walls(r)[o.wall], len = Math.round(w.len), fin = o.color && C.finishes.find(f => f[0] === o.color);
+  const P = doorParts(r, o), w = walls(r)[o.wall], len = Math.round(w.len), fin = o.color && findFinish(o.color);
   const [sLo, sHi, sMid] = wallMidFor(r, w, o.at + o.w / 2, o.w);
   const split = sLo > 2 || sHi < len - 2;
   return [menu.head(DOORS[o.kind].name, `${fmt(o.w)} × ${fmt(o.h)} mm`), warnBox(warnsOf(o.id)),
@@ -2625,10 +3294,10 @@ function doorMenu(r, o) {
       ['wide', split ? 'Vào giữa đoạn tường' : 'Vào giữa tường', () => { o.at = Math.round(clamp(sMid, 0, Math.max(0, len - o.w))); commit(); }, { short: split ? 'Giữa đoạn' : 'Giữa tường', stay: true }],
       ['trash', 'Xoá', () => remove(), { danger: true, key: 'Delete' }]),
     block(P.kind(), P.way && [h('h5', {}, 'Hướng mở'), P.way()], P.leaves?.(), P.size()), menu.sep(),
-    P.color && menu.sub('mau', icon('color'), o.kind === 'di' ? 'Màu cánh' : 'Màu khung', h('span.mi-val', {}, h('small', {}, fin ? fin[1] : 'Mặc định'), dot(fin ? fin[2] : o.kind === 'di' ? '#c8a06c' : '#3a3a3c')), () => block(P.color())),
+    P.openColor && colorMenuItem(icon('color'), o.kind === 'di' ? 'Màu cánh' : 'Màu khung', h('span.mi-val', {}, h('small', {}, fin ? fin[1] : 'Mặc định'), makeDot(fin, o.kind === 'di' ? '#c8a06c' : '#3a3a3c')), rect => P.openColor(rect)),
     menu.sub('vitri', icon('dims'), 'Vị trí trên tường', `cách góc ${fmt(o.at)}`, () => block(P.place())), allProps()];
 }
-const colorVal = code => { const f = C.finishes.find(q => q[0] === code), pic = f?.[3] && chip(f), d = f && dot(f[2]); if (pic) d.style.backgroundImage = `url(${pic})`; return f ? h('span.mi-val', {}, h('small', {}, f[1]), d) : ''; };
+const colorVal = code => { const f = findFinish(code); return f ? h('span.mi-val', {}, h('small', {}, f[1]), makeDot(f)) : ''; };
 function objectMenu(o) {
   const p = isProduct(o) ? (C.product.get(o.product.id)?.product || o.product) : null, row = S.info?.objects[o.id], [gl, gr] = gaps(S.d, o), L = cabinet(o) && layOf(o)?.lay, sel = L && S.bayOf(o), P = p && parts(o, p), corner = p && cornerPart(o), near = L && merging(o), list = sameKind(o), peers = S.groupPeers(o), inCombo = peers.length > 1;
   if (sel) fixBay(L, sel);
@@ -2659,12 +3328,12 @@ function objectMenu(o) {
     byParts(o) && !o.skip && menu.item(icon('print'), 'Bản vẽ sản xuất, lỗ khoan', () => goTo(`/thiet-ke/${id}/ban-ve?vat=${o.id}`)),
     L && menu.item(icon('part'), 'Kéo chia khoang trên mặt đứng', () => { objTab = 'khoang'; wide = innerWidth > 900; toggle('pan', true); }),
     corner && menu.sub('goc', icon('corner'), 'Góc giao', corner.good ? 'đã ghép' : 'cần xem', () => block(corner.body()), { bad: !corner.good }),
-    P?.front && menu.sub('mau', icon('color'), 'Màu cánh', colorVal(o.color), () => block(P.front())),
-    P?.body && menu.sub('thung', icon('box'), 'Màu thùng', colorVal(o.color2), () => block(P.body())),
+    P?.openFront && colorMenuItem(icon('color'), 'Màu cánh', colorVal(o.color), rect => P.openFront(rect)),
+    P?.openBody && colorMenuItem(icon('box'), 'Màu thùng', colorVal(o.color2), rect => P.openBody(rect)),
     P?.ends && menu.sub('hoi', icon('side'), 'Hồi kết thúc', P.ends.sum.replace(/^Hồi kết thúc:\s*/, ''), () => block(P.ends.body()), { wide: true }),
     P?.build && menu.sub('chia', icon('gear'), P.title.startsWith('Phào') ? 'Phào chân, đèn LED' : 'Cấu tạo', '', () => block(P.build())),
     P?.mats && menu.sub('vattu', icon('part'), 'Vật liệu, phụ kiện', '', () => block(P.mats())),
-    !p && !POINTS.has(o.kind) && menu.sub('mau', icon('color'), 'Màu', colorVal(o.color), () => block(swatches('Màu', C.finishes, o.color, v => { o.color = v; }))),
+    !p && !POINTS.has(o.kind) && colorMenuItem(icon('color'), 'Màu', colorVal(o.color), rect => openColorPop(null, 'Màu', C.finishes, o.color, v => { o.color = v; }, { rect })),
     menu.sub('vitri', icon('dims'), 'Vị trí, tên', '', place),
     (list.length > 0 || P?.box) && menu.sub('thay', icon('swap'), p ? 'Đổi mẫu, lưu mẫu' : 'Đổi sang mẫu khác', '', () => [list.map(c => pickRow(c, () => { menu.close(); swapFor(o, c); })), P?.box && [list.length > 0 && menu.sep(), menu.item(icon('save'), 'Lưu tủ này thành mẫu', () => keepAsProduct(o)), P.reset && menu.item(icon('reset'), 'Trả cấu tạo về mẫu', P.reset)]]),
     near && menu.item(icon('wide'), 'Gộp với tủ kề', () => merge(o, near), { note: nameOf(near.q) }),
@@ -2680,7 +3349,7 @@ function sameKind(o) {
 /** Thay mẫu tại chỗ: số đo đã sửa tay được giữ, số đo theo mẫu cũ đổi theo mẫu mới; lưng vẫn tựa tường. */
 function swapFor(o, c) {
   const from = isProduct(o) ? o.product : C.decor.get(o.kind).item, to = c.product || c.item, dims = q => (q.size ? { w: q.size[0], d: q.size[1], h: q.size[2], z: q.z } : { w: q.w, d: q.d, h: q.h, z: q.elev }), a = dims(from), b = dims(to), keepW = c.product && a.d === b.d && a.h === b.h;
-  if (c.product) { o.product = copy(c.product); o.spec = null; o.stone = c.product.cost_mode === 'boctach' && c.product.spec.top_rails; S.bay = S.part = null; } else { if (o.color === from.color) o.color = to.color; o.kind = to.kind; }
+  if (c.product) { o.product = copy(c.product); o.spec = null; syncSpecForColors(o); o.stone = c.product.cost_mode === 'boctach' && c.product.spec.top_rails; S.bay = S.part = null; } else { if (o.color === from.color) o.color = to.color; o.kind = to.kind; }
   if (o.w === a.w && !keepW) resize(o, 'r', b.w); if (o.d === a.d) resize(o, 'f', b.d); if (o.h === a.h) o.h = b.h; if (o.z === a.z) o.z = b.z; commit([o.id]);
 }
 const addTiles = (r, i, s) => block(h('h5', {}, 'Thêm cửa vào tường này'), h('div.tk-tiles', { role: 'group', 'aria-label': 'Thêm cửa' }, Object.entries(DOORS).map(([k, v]) => h('button', { type: 'button', 'aria-label': `Thêm ${v.name}`, title: `Thêm ${v.name}`, onclick: () => { menu.close(); addDoor(k, r, i, s); } }, icon(k), h('span', {}, v.name.replace(' / ban công', ''))))));
@@ -2771,7 +3440,7 @@ function drawPill() {
 
 // ------------------------------------------------------------- Phím tắt
 addEventListener('keydown', e => {
-  if (craft?.isOpen || renderAI?.isOpen) return;
+  if (cpPop || craft?.isOpen || renderAI?.isOpen) return;
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Enter' && e.target.matches('.tk-pan input, .tk-name')) e.target.blur(); return; }
   const o = S.picked(), k = e.key.toLowerCase(), cmd = e.ctrlKey || e.metaKey, arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
   if (e.key === 'Escape') { if (S.placing) cancelPlacing(); else if (plan.tool) setTool(null); else if (v3?.walk) v3.stopWalk(); else if (v3?.openMode) setOpenMode(false); else S.pick(null); }
@@ -2807,16 +3476,34 @@ addEventListener('keydown', e => {
 
 // ------------------------------------------------------------- Khởi động
 (async () => {
-  let D;
-  try { D = await (await api(`/thiet-ke/${id}/du-lieu`)).json(); } catch (e) { root.replaceChildren(h('p.empty', {}, 'Không mở được bản vẽ: ' + e.message)); return; }
-  applyCatalog(D);
+  let D, colorsData;
+  try {
+    [D, colorsData] = await Promise.all([
+      api(`/thiet-ke/${id}/du-lieu?slim=1`).then(r => r.json()),
+      fetchColors(false).catch(() => null),
+    ]);
+    if (colorsData && D.library_rev && colorsData.rev !== D.library_rev) {
+      colorsData = await fetchColors(true, D.colorsUrl || '/api/colors').catch(() => colorsData);
+    }
+    if (!colorsData || !Array.isArray(colorsData.colors) || !colorsData.colors.length) {
+      D = await api(`/thiet-ke/${id}/du-lieu`).then(r => r.json());
+    }
+  } catch (e) { root.replaceChildren(h('p.empty', {}, 'Không mở được bản vẽ: ' + e.message)); return; }
+  applyCatalog(D, colorsData);
   S.d = D.design; S.info = D.info; rev = D.rev; base = JSON.stringify(S.d);
   try { view = localStorage.getItem('tk-view') || (innerWidth < 900 ? '2d' : 'both'); } catch { /* bỏ qua */ }
   if (innerWidth < 900 && view === 'both') view = '2d';
   walkPad.append(...[['↑', .35, 0, 0], ['↺', 0, 0, .3], ['↻', 0, 0, -.3], ['↓', -.35, 0, 0]].map(([t, f, s, a]) => h('button', { 'aria-label': { '↑': 'Tiến', '↓': 'Lùi', '↺': 'Quay trái', '↻': 'Quay phải' }[t], onclick: () => { if (a) { v3.walk.yaw += a; v3.look(); } else v3.step(f, s); } }, t)), h('button.primary', { onclick: () => v3.stopWalk() }, 'Thoát'));
   P2.append(aid2); P3.append(walkPad, aid3);
-  craft = crafts({ h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own, spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o), hex: c => C.hexes.get(c)?.[2] || '#f3f1ec', panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
-    handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); } });
+  craft = crafts({
+    h, S, C, icon, menu, block, chips, mm, count, check, toast, commit, own,
+    spec: specOf, byParts, cabinet, name: nameOf, lay: o => layOf(o)?.lay || null, bay: o => S.bayOf(o),
+    hex: c => colorHex(c, '#f3f1ec'), resolveColor, resolveBoardForColor, defaultCoatedBoard, edgeForBoardColor,
+    colorPicker: (label, cur, set, emptyLabel) => colorPicker(label, C.finishes, cur, set, { emptyLabel, noCommit: true, focusKey: 'pe-color' }),
+    closeColorPop, isColorPopOpen: () => !!cpPop,
+    panel, paint, roomOf: o => roomFor(S.d, o), undo: again => (again ? back(redo, undo) : back(undo, redo)),
+    handles: o => { const s = specOf(o); return select('Mẫu tay nắm thanh', C.handles, s.handle, v => { if (!o.spec) o.spec = copy(s); o.spec.handle = v; }, 'Không'); },
+  });
   renderAI = createRenderAI({
     h, icon, api, toast,
     getDesignId: () => id,
@@ -2830,9 +3517,29 @@ addEventListener('keydown', e => {
     getAiMeta: () => C.ai,
     fileName,
   });
-  md = elevations({ h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts, lay: o => layOf(o)?.lay || null, bayBox, bayAct, editBayWidth, shelfYsOf, focusRoomId: () => S.focus?.roomId || null, hex: c => C.hexes.get(c)?.[2] || '#d8d2c8', finish: c => C.hexes.get(c)?.[1], board: c => C.board.get(c), hardware: c => C.hwMap.get(c), company: () => C.company, print: printPages,
-    setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; objTab = 'khoang'; panel(); paint(); }, openPanel: () => toggle('pan', true), showMenu,
-    opening: o => { const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0); return { kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''), leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1), leaf: C.hexes.get(q.color || 'soi')?.[2], frame: q.kind === 'di' ? '#f1ede5' : C.hexes.get(q.color)?.[2] || '#55555a', hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s] }; } });
+  md = elevations({
+    h, icon, btn, S, menu, under, points: POINTS, name: nameOf, spec: specOf, byParts,
+    lay: o => layOf(o)?.lay || null, bayBox, bayAct, editBayWidth, shelfYsOf,
+    focusRoomId: () => S.focus?.roomId || null,
+    get aliases() { return C.colorAliases || {}; },
+    get defaultWhite() { return C.defaultWhite || 'ac-101sh'; },
+    resolveColor,
+    hex: c => colorHex(Array.isArray(c) ? c[0] : c, '#d8d2c8'),
+    finish: c => colorLabel(Array.isArray(c) ? c[0] : c),
+    board: c => C.board.get(c), hardware: c => C.hwMap.get(c), company: () => C.company, print: printPages,
+    setBay: (oid, i, t, z) => { S.bay = { id: oid, i, t, z }; objTab = 'khoang'; panel(); paint(); },
+    openPanel: () => toggle('pan', true), showMenu,
+    opening: o => {
+      const [r, q] = S.opening(o.id), w = walls(r)[q.wall], s = q.at + (q.flip ? q.w : 0);
+      return {
+        kind: q.kind, name: DOORS[q.kind].name.replace(' / ban công', ''),
+        leaves: q.kind === 'trong' ? 1 : q.leaves || (q.kind === 'lua' ? Math.max(2, Math.round(q.w / 1100)) : q.kind === 'so' ? Math.max(1, Math.round(q.w / 750)) : 1),
+        leaf: colorHex(q.color || defWood(), '#c8a06c'),
+        frame: q.kind === 'di' ? '#f1ede5' : (q.color ? colorHex(q.color, '#55555a') : '#55555a'),
+        hinge: [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s],
+      };
+    },
+  });
   views.append(P2, P3, md.box); stage.append(views, focusBadge, hintBar, pill); stage.dataset.view = view; root.replaceChildren(bar, libBox, stage, panBox, sheet); document.body.classList.add('tk-page');
   if (!small()) {
     const wantPan = recall('tk-pan') === '1';
@@ -2861,15 +3568,20 @@ addEventListener('keydown', e => {
   toolbar(); library(); renderPanel(); plan.size(); if (view === 'md') md.follow(); if (v3) { v3.size(); v3.sync(); v3.fit(); }
   root.dataset.ready = '1';
   if (v3) {
-    const t = new Thumbs(S.mats), todo = [...(C.combos || []), ...C.products, ...C.decors];
-    const next = () => {
-      const end = performance.now() + 14;
-      while (todo.length && performance.now() < end) {
-        const c = todo.shift();
-        try { const u = renderCardThumb(t, c); if (u) { thumbs.set(cardKey(c), u); const im = libBox.querySelector(`[data-thumb="${CSS.escape(cardKey(c))}"] img`); if (im) im.src = u; } } catch (e) { console.warn(cardKey(c), e); }
-      }
-      if (todo.length) setTimeout(next, 8); else { t.free(); root.dataset.thumbs = '1'; }
-    };
-    setTimeout(next, 60);
+    const todo = [...(C.combos || []), ...C.products, ...C.decors];
+    setTimeout(async () => {
+      await S.mats?.preload?.(cardColorIds(todo))?.catch?.(() => {});
+      await S.mats?.whenReady?.()?.catch?.(() => {});
+      const t = new Thumbs(S.mats);
+      const next = () => {
+        const end = performance.now() + 14;
+        while (todo.length && performance.now() < end) {
+          const c = todo.shift();
+          try { const u = renderCardThumb(t, c); if (u) { thumbs.set(cardKey(c), u); const im = libBox.querySelector(`[data-thumb="${CSS.escape(cardKey(c))}"] img`); if (im) im.src = u; } } catch (e) { console.warn(cardKey(c), e); }
+        }
+        if (todo.length) setTimeout(next, 8); else { t.free(); root.dataset.thumbs = '1'; }
+      };
+      next();
+    }, 60);
   }
 })();

@@ -49,25 +49,12 @@ CREATE TABLE IF NOT EXISTS designs(
   rev INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, body TEXT NOT NULL);
 ";
 /// Tăng khi thư viện sản phẩm mẫu có thêm mẫu mới cần bổ sung vào dữ liệu cũ.
-const LIBRARY_VERSION: i64 = 12;
+pub const LIBRARY_VERSION: i64 = 13;
 const COLS: &str = "id, number, revision, status, date, customer, project, total, before_vat, margin, json_extract(body,'$.design')";
 
 /// Bỏ dấu tiếng Việt để "chi hoa" tìm được "Chị Hoà".
 pub fn fold(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .map(|c| match c {
-            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
-            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
-            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
-            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
-            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
-            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
-            'đ' => 'd',
-            c => c,
-        })
-        .collect()
+    crate::catalog::fold_vi(s)
 }
 
 pub fn today() -> NaiveDate {
@@ -98,10 +85,12 @@ impl Store {
         self.db.execute_batch(SCHEMA)?;
         let from = self.get::<i64>("library_version")?.unwrap_or(1);
         if from < LIBRARY_VERSION {
+            let tx = self.db.unchecked_transaction()?;
             let mut l = self.library()?;
             seed::upgrade(&mut l, from);
             self.save_library(&l)?;
             self.put("library_version", &LIBRARY_VERSION)?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -393,12 +382,17 @@ impl Store {
             Ok(src)
         })();
         let result = checked.context("Tệp không phải bản sao lưu hợp lệ của phần mềm").and_then(|src| {
+            let prev_rev = self.library_rev().unwrap_or(1);
             let dir = self.dir.join("sao-luu");
             std::fs::create_dir_all(&dir)?;
             let keep = dir.join(format!("truoc-phuc-hoi-{}.db", Local::now().format("%Y%m%d-%H%M%S")));
             self.backup_to(&keep)?;
             rusqlite::backup::Backup::new(&src, &mut self.db)?.run_to_completion(200, std::time::Duration::ZERO, None)?;
             self.upgrade()?;
+            let cur_rev = self.library_rev().unwrap_or(1);
+            if cur_rev <= prev_rev {
+                self.put("library_rev", &(prev_rev + 1))?;
+            }
             Ok(keep)
         });
         let _ = std::fs::remove_file(&tmp);

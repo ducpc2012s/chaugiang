@@ -206,7 +206,7 @@ fn different_colours_are_cut_from_different_sheets() {
     let front = |p: &baogia::production::Production| p.boards.iter().filter(|b| b.board.id == "mdf17v").map(|b| (b.title(), b.sheets(), b.area_mm2)).collect::<Vec<_>>();
     let two = front(&plan(&d));
     assert_eq!(two.len(), 2, "{two:?}");
-    assert!(two.iter().any(|b| b.0.ends_with("vân sồi sáng")) && two.iter().any(|b| b.0.ends_with("vân óc chó")));
+    assert!(two.iter().any(|b| b.0.contains("MS 388 EV")) && two.iter().any(|b| b.0.contains("MS 440 NWG")), "{two:?}");
     d.objects[1].color = "soi".into();
     let one = front(&plan(&d));
     assert_eq!(one.len(), 1);

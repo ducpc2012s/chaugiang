@@ -4,8 +4,15 @@
 const $ = (s, r = document) => r.querySelector(s);
 let queue = Promise.resolve(), pending = 0, toastTimer, matKetNoi = false;
 // Ô đang gõ dở và ô đã sửa nhưng chưa lưu xong: không để kết quả cũ ghi đè.
-const typing = new WeakSet(), waiting = new Map();
+const typing = new WeakSet(), waiting = new Map(), dirtyControls = new Set();
 const keep = el => (el === document.activeElement && typing.has(el)) || waiting.has(el.dataset.k);
+const hasDirty = el => {
+  for (const c of dirtyControls) {
+    if (!c.isConnected) dirtyControls.delete(c);
+    else if (el.contains(c)) return true;
+  }
+  return false;
+};
 
 function toast(msg, good) {
   const t = $('#toast');
@@ -34,20 +41,35 @@ function hoi(msg, { ok = 'Đồng ý', value } = {}) {
 function morph(a, b) {
   if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || (a.id || '') !== (b.id || '')) { a.replaceWith(b); return; }
   if (a.nodeType !== 1) { if (a.data !== b.data) a.data = b.data; return; }
+  if (a.nodeName !== 'INPUT' && a.nodeName !== 'TEXTAREA' && a.nodeName !== 'SELECT' && !hasDirty(a) && a.isEqualNode(b)) return;
   const keepOpen = a.nodeName === 'DETAILS';
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !(keepOpen && name === 'open')) a.removeAttribute(name);
   for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
   if (a.nodeName === 'INPUT') {
     if (keep(a)) return;
     if (a.type === 'checkbox') a.checked = b.checked; else a.value = b.value;
+    dirtyControls.delete(a);
     return;
   }
-  if (a.nodeName === 'TEXTAREA') { const v = keep(a) ? a.value : b.value; a.defaultValue = b.defaultValue; a.value = v; return; }
+  if (a.nodeName === 'TEXTAREA') {
+    const kept = keep(a);
+    const v = kept ? a.value : b.value;
+    a.defaultValue = b.defaultValue;
+    a.value = v;
+    if (!kept) dirtyControls.delete(a);
+    return;
+  }
   const val = b.nodeName === 'SELECT' ? b.value : null;
-  const byId = new Map([...a.children].filter(c => c.id).map(c => [c.id, c]));
+  let byId = null;
+  for (let c = a.firstElementChild; c; c = c.nextElementSibling) {
+    if (c.id) {
+      if (!byId) byId = new Map();
+      byId.set(c.id, c);
+    }
+  }
   let cur = a.firstChild;
   for (const nb of [...b.childNodes]) {
-    const match = nb.id && byId.get(nb.id);
+    const match = nb.id && byId?.get(nb.id);
     if (match) {
       if (match !== cur) a.insertBefore(match, cur); else cur = cur.nextSibling;
       morph(match, nb);
@@ -56,7 +78,10 @@ function morph(a, b) {
     } else a.insertBefore(nb, cur);
   }
   while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
-  if (val !== null && a.value !== val && !keep(a)) a.value = val;
+  if (val !== null && !keep(a)) {
+    if (a.value !== val) a.value = val;
+    dirtyControls.delete(a);
+  }
 }
 
 let bomTab = 'gia';
@@ -91,42 +116,63 @@ function selUrl(id) {
 async function call(url, opt, el, done) {
   let r;
   const settled = () => { const k = el?.dataset.k, n = waiting.get(k); if (n > 1) waiting.set(k, n - 1); else waiting.delete(k); };
-  try { r = await fetch(url, opt); matKetNoi = false; } catch { matKetNoi = true; toast('Mất kết nối với phần mềm. Kiểm tra cửa sổ Báo giá còn mở không; thay đổi vừa rồi chưa được lưu.'); settled(); return; }
+  const flashBad = () => {
+    if (!el || !el.isConnected || !el.dataset.k) return;
+    const vis = el.type === 'hidden' ? el.nextElementSibling : el;
+    if (!vis) return;
+    vis.classList.add('bad');
+    clearTimeout(vis._badT);
+    vis._badT = setTimeout(() => vis.classList.remove('bad'), 2500);
+  };
+  try { r = await fetch(url, opt); matKetNoi = false; } catch {
+    matKetNoi = true;
+    toast('Mất kết nối với phần mềm. Kiểm tra cửa sổ Báo giá còn mở không; thay đổi vừa rồi chưa được lưu.');
+    settled();
+    flashBad();
+    return false;
+  }
   const text = await r.text();
   settled();
-  if (r.redirected && r.url.endsWith('/dang-nhap')) { location = '/dang-nhap'; return; }
+  if (r.redirected && r.url.endsWith('/dang-nhap')) { location = '/dang-nhap'; return false; }
   if (!r.ok) {
     toast(text || 'Có lỗi xảy ra.');
     if (el && el.isConnected && el.dataset.k) {
       if (el.nodeName === 'SELECT') { const d = $('option[selected]', el); if (d) el.value = d.value; }
       else if (el.type === 'checkbox') el.checked = el.defaultChecked;
-      else { el.value = el.defaultValue; }
-      el.classList.add('bad'); setTimeout(() => el.classList.remove('bad'), 2500);
+      else if (el.type !== 'hidden') { el.value = el.defaultValue; }
+      flashBad();
     }
-    return;
+    return false;
   }
   const to = r.headers.get('x-goto');
-  if (to) { location = to; return; }
+  if (to) { location = to; return true; }
   const sel = r.headers.get('x-sel');
   if (sel) selUrl(sel);
   show(text);
   if (sel) ($('#sua' + sel) || $('#i' + sel))?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   if (opt) $('#saved').textContent = 'Đã lưu ' + new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   if (done) toast(done, true);
+  return true;
 }
 
 // Xếp hàng để các thay đổi được ghi đúng thứ tự người dùng gõ.
 function run(job) {
   pending++; document.body.classList.add('busy');
-  queue = queue.then(job).catch(e => toast(String(e))).finally(() => { if (!--pending) document.body.classList.remove('busy'); });
+  queue = queue.then(job).catch(e => { toast(String(e)); return false; }).finally(() => { if (!--pending) document.body.classList.remove('busy'); });
   return queue;
 }
 const send = (op, k, v, el, done) => run(() => call(location.href, { method: 'POST', body: new URLSearchParams({ op, k, v: v ?? '' }), keepalive: true }, el, done));
 
-document.addEventListener('input', e => { if (e.target.dataset.k) typing.add(e.target); if (e.target.nodeName === 'TEXTAREA') fit(e.target); });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.nodeName === 'INPUT' || t.nodeName === 'TEXTAREA' || t.nodeName === 'SELECT') dirtyControls.add(t);
+  if (t.dataset.k) typing.add(t);
+  if (t.nodeName === 'TEXTAREA') fit(t);
+});
 
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.nodeName === 'INPUT' || t.nodeName === 'TEXTAREA' || t.nodeName === 'SELECT') dirtyControls.add(t);
   if (t.dataset.k) {
     typing.delete(t);
     const k = t.dataset.k;
@@ -143,15 +189,42 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('click', e => {
+  const cpBtn = e.target.closest('button[data-cp-open]');
+  if (cpBtn) {
+    if (cpBtn.disabled || cpBtn.matches(':disabled') || cpBtn.closest('fieldset:disabled')) return;
+    openColorDialog(cpBtn);
+    return;
+  }
   const b = e.target.closest('button, a, [data-sel]');
   document.querySelectorAll('details.menu[open]').forEach(d => { if (!d.contains(e.target) || (b && b.dataset.act)) d.open = false; });
   if (!b) return;
   if (b.dataset.bomTab) {
     bomTab = b.dataset.bomTab;
     syncBomSheet();
+  } else if (b.dataset.act === 'add:color') {
+    const u = new URL(location.href);
+    u.search = '?nhom=mau-van';
+    run(async () => {
+      const ok = await call(u.href, {
+        method: 'POST',
+        body: new URLSearchParams({ op: 'act', k: 'add:color', v: '' }),
+        keepalive: true,
+      }, null, b.dataset.done);
+      if (ok) {
+        markColorCatalogStale();
+        history.replaceState(null, '', u.href);
+        const first = $('table.xl.edit.mau tbody tr input.sku-in');
+        if (first) {
+          first.focus();
+          first.select();
+          first.closest('tr')?.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    });
   } else if (b.dataset.act) {
     const act = () => {
       const from = b.dataset.from ? document.getElementById(b.dataset.from) : null;
+      if (/^(refresh|sync-drafts:|bulk:color:|del:color:)/.test(b.dataset.act)) markColorCatalogStale();
       send('act', b.dataset.act + (from ? from.value : ''), '', null, b.dataset.done);
       if (from) from.value = '';
     };
@@ -248,6 +321,7 @@ function excelMove(t, dir) {
 document.addEventListener('keydown', e => {
   const t = e.target;
   if (e.key === 'Escape') {
+    if (document.querySelector('dialog[open]')) return;
     const openMenus = [...document.querySelectorAll('details.menu[open]')];
     if (openMenus.length) { openMenus.forEach(d => { d.open = false; }); return; }
     if (t.matches?.('table.xl input, table.xl select, table.xl textarea')) { t.blur(); return; }
@@ -711,4 +785,529 @@ if ($('.top') || $('#cap-nhat') || $('#upd-slot')) capNhat();
 
   if (boardPanes.length) selectPiece($('tr.vt-cut-row', boardPanes[0])?.dataset.code || '', false);
 })();
+
+// ------------------------------------------------------------- Hộp thoại chọn mã màu hãng dùng chung (Báo giá BOM)
+let openColorDialog = () => {};
+let markColorCatalogStale = () => {};
+(function initColorDialog() {
+  const BATCH = 60;
+  const RECENT_KEY = 'tk-recent-colors';
+  const NON_ASCII = /[^\x00-\x7f]/;
+  const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+  const TEX_RE = /^[0-9a-f]{16}$/;
+  const BUILTIN_ID_RE = /^(ac-|gml-|mp-|bt-)/;
+  const SURF_BADGE = { melamine: 'MEL', laminate: 'LAM', acrylic: 'ACR', veneer: 'VEN', khac: 'KHÁC' };
+  const PAT_CHIPS = [
+    ['all', 'Tất cả'],
+    ['go', 'Vân gỗ'],
+    ['tr', 'Đơn sắc'],
+    ['da', 'Vân đá'],
+    ['vai', 'Vân vải'],
+    ['kl', 'Kim loại'],
+    ['khac', 'Trang trí'],
+  ];
+
+  const fmtNum = n => String(Math.trunc(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const foldVi = s => {
+    const str = String(s || '');
+    if (!str) return '';
+    return NON_ASCII.test(str)
+      ? str.normalize('NFD').replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
+      : str.toLowerCase();
+  };
+  const patKeywords = pat => {
+    if (pat === 'go' || pat === 'goth') return 'van go';
+    if (!pat) return 'don sac mau tron';
+    if (pat === 'da') return 'van da';
+    if (pat === 'tra') return 'van da travertine';
+    if (pat === 'vai') return 'van vai';
+    if (pat === 'kl') return 'kim loai';
+    if (pat === 'betong') return 'be tong trang tri';
+    if (pat === 'maicat') return 'terrazzo trang tri';
+    return 'trang tri';
+  };
+  const matchesMultiTokens = (hay, tokens) => {
+    const words = hay.split(/[^a-z0-9]+/).filter(Boolean);
+    return tokens.every(tk => {
+      if (/\d/.test(tk)) return hay.includes(tk);
+      if (tk.length <= 2) return words.includes(tk);
+      return words.some(w => w === tk || w.startsWith(tk));
+    });
+  };
+
+  function readRecent() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x) : [];
+    } catch { return []; }
+  }
+  function pushRecent(id) {
+    const cid = resolveId(id);
+    if (!cid) return;
+    try {
+      const seen = new Set([cid]);
+      const rest = [];
+      for (const x of readRecent()) {
+        const r = resolveId(x);
+        if (r && !seen.has(r)) { seen.add(r); rest.push(r); }
+      }
+      const next = [cid, ...rest].slice(0, 6);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch { /* bỏ qua */ }
+  }
+
+  let cpCache = null, cpStale = true, cpInflight = null;
+  let dlg = null, titleEl = null, countEl = null, searchEl = null, clearBtn = null;
+  let brandRow = null, surfRow = null, patRow = null, bodyEl = null, gridEl = null, recentEl = null;
+  let activeKey = '', currentId = '', state = { q: '', brand: '', surf: '', pat: 'all', priced: false };
+  let filtered = [], rendered = 0, io = null, moreEl = null, moreBtn = null, sentinelEl = null, ioRaf = 0, ioTimer = null, sentinelVisible = false, ioPauseUntil = 0;
+
+  markColorCatalogStale = () => { cpStale = true; };
+  window.addEventListener('focus', () => { if (cpCache) cpStale = true; });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && cpCache) cpStale = true; });
+  window.addEventListener('pageshow', e => { if (e.persisted) cpStale = true; });
+
+  function buildColorIndex(data) {
+    const brands = Array.isArray(data.brands) ? data.brands : ['An Cường', 'Minh Long', 'Mộc Phát', 'Ba Thanh', 'Xưởng'];
+    const surfaces = Array.isArray(data.surfaces) ? data.surfaces : [['melamine', 'Melamine'], ['laminate', 'Laminate'], ['acrylic', 'Acrylic'], ['veneer', 'Veneer'], ['khac', 'Khác']];
+    const aliases = data.aliases || {};
+    const fCache = new Map();
+    const fc = s => {
+      if (!s) return '';
+      let v = fCache.get(s);
+      if (v === undefined) { v = foldVi(s); fCache.set(s, v); }
+      return v;
+    };
+    const bFold = brands.map(fc);
+    const sFold = surfaces.map(([c, l]) => `${fc(c)} ${fc(l)}`);
+    const byId = new Map();
+    const items = [];
+    let hasWorkshop = false, hasPriced = false;
+    for (const t of data.colors || []) {
+      const id = String(t[0] || '');
+      if (!id) continue;
+      const sku = String(t[1] || '');
+      const name = String(t[2] || '');
+      const bi = Number(t[3]) || 0;
+      const si = Number(t[4]) || 0;
+      const brand = brands[bi] || 'Xưởng';
+      const surfPair = surfaces[si] || ['khac', 'Khác'];
+      const surfCode = surfPair[0] || 'khac';
+      const surfLabel = surfPair[1] || 'Khác';
+      const pat = String(t[5] || '');
+      const hex = HEX_RE.test(t[6]) ? t[6] : '#e6dfd4';
+      const finish = String(t[7] || '');
+      const tex = TEX_RE.test(t[8]) ? t[8] : '';
+      const price = Number(t[12]) || 0;
+      const edgePrice = Number(t[13]) || 0;
+      const group = String(t[15] || '');
+      const subline = String(t[16] || '');
+      const workshop = bi >= 4 || !(BUILTIN_ID_RE.test(id) || id === 'ml-202sh');
+      const hasPrice = price > 0 || edgePrice > 0;
+      if (workshop) hasWorkshop = true;
+      if (hasPrice) hasPriced = true;
+      const label = sku ? `${sku} · ${name}` : name;
+      const hay = `${bFold[bi] || ''} ${fc(sku)} ${fc(name)} ${id.toLowerCase()} ${sFold[si] || ''} ${fc(subline)} ${fc(pat)} ${patKeywords(pat)}${workshop ? ' xuong' : ''}`.replace(/\s+/g, ' ').trim();
+      const item = { id, sku, name, label, brandIdx: bi, brand, surfCode, surfLabel, pat, hex, finish, tex, price, edgePrice, group, subline, workshop, hasPrice, hay };
+      items.push(item);
+      byId.set(id, item);
+    }
+    return { rev: data.rev || 0, brands, surfaces, aliases, items, byId, hasWorkshop, hasPriced };
+  }
+
+  async function loadColors() {
+    if (cpCache && !cpStale) return cpCache;
+    if (cpInflight) return cpInflight;
+    cpInflight = (async () => {
+      const r = await fetch('/api/colors', { cache: 'no-cache' });
+      if (r.redirected && r.url.endsWith('/dang-nhap')) { location = '/dang-nhap'; return null; }
+      if (!r.ok) throw new Error(await r.text() || 'Không tải được bảng màu.');
+      const data = await r.json();
+      cpStale = false;
+      if (!cpCache || cpCache.rev !== data.rev) cpCache = buildColorIndex(data);
+      return cpCache;
+    })().finally(() => { cpInflight = null; });
+    return cpInflight;
+  }
+
+  function resolveId(raw) {
+    if (!raw || !cpCache) return raw || '';
+    if (cpCache.byId.has(raw)) return raw;
+    const al = Object.hasOwn(cpCache.aliases, raw) ? cpCache.aliases[raw] : '';
+    return (al && cpCache.byId.has(al)) ? al : raw;
+  }
+
+  function matchesPat(pat, want) {
+    if (want === 'all') return true;
+    if (want === 'go') return pat === 'go' || pat === 'goth';
+    if (want === 'tr') return !pat;
+    if (want === 'da') return pat === 'da' || pat === 'tra';
+    if (want === 'vai') return pat === 'vai';
+    if (want === 'kl') return pat === 'kl';
+    return pat !== '' && !['go', 'goth', 'da', 'tra', 'vai', 'kl'].includes(pat);
+  }
+
+  function mk(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function makeCard(it, compact = false) {
+    const active = it.id === currentId;
+    const btn = mk('button', (compact ? 'cp-rec-item' : 'cp-item') + (active ? ' on' : ''));
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(active));
+    btn.title = `${it.brand} ${it.label}${it.price > 0 ? ` · ${fmtNum(it.price)} đ` : ''}`;
+    btn.addEventListener('click', () => chooseColor(it.id));
+
+    const sw = mk('span', 'cp-chip');
+    sw.style.backgroundColor = it.hex;
+    if (it.tex) {
+      const im = document.createElement('img');
+      im.src = `/static/tex/${it.tex}.webp`;
+      im.loading = 'lazy';
+      im.decoding = 'async';
+      im.width = 36;
+      im.height = 36;
+      im.alt = '';
+      sw.append(im);
+    } else if (!it.pat) {
+      if (it.finish === 'gloss' || it.surfCode === 'acrylic') sw.classList.add('sheen-gloss');
+      else if (it.finish === 'supermatte') sw.classList.add('sheen-supermatte');
+      else if (it.finish === 'metallic') sw.classList.add('sheen-metal');
+      else if (it.finish === 'pearl') sw.classList.add('sheen-pearl');
+    }
+
+    const meta = mk('span', 'cp-item-meta');
+    const top = mk('span', 'cp-item-top');
+    top.append(mk('b', '', it.label));
+    if (!compact) {
+      const badge = mk('span', `sbadge surf-${it.surfCode}`, SURF_BADGE[it.surfCode] || 'KHÁC');
+      badge.title = it.surfLabel;
+      top.append(badge);
+    }
+    meta.append(top);
+    const subParts = [it.brand];
+    if (!compact && it.subline && it.subline.toLowerCase() !== it.surfLabel.toLowerCase()) subParts.push(it.subline);
+    if (it.price > 0) subParts.push(`${fmtNum(it.price)} đ`);
+    meta.append(mk('small', '', subParts.join(' · ')));
+
+    btn.append(sw, meta);
+    return btn;
+  }
+
+  function cancelPendingIO() {
+    if (ioRaf) { cancelAnimationFrame(ioRaf); ioRaf = 0; }
+    if (ioTimer) { clearTimeout(ioTimer); ioTimer = null; }
+  }
+
+  function disconnectIO() {
+    cancelPendingIO();
+    sentinelVisible = false;
+    if (io) { io.disconnect(); io = null; }
+  }
+
+  function scheduleIO() {
+    if (ioRaf || ioTimer) return;
+    let frames = 0;
+    const tick = () => {
+      ioRaf = 0;
+      if (!sentinelVisible) return;
+      if (++frames < 3) { ioRaf = requestAnimationFrame(tick); return; }
+      const delay = Math.max(220, ioPauseUntil - performance.now());
+      ioTimer = setTimeout(() => {
+        ioTimer = null;
+        if (!sentinelVisible || rendered >= filtered.length) return;
+        if (!sentinelEl?.isConnected || !bodyEl?.isConnected) { sentinelVisible = false; return; }
+        const rr = bodyEl.getBoundingClientRect();
+        const sr = sentinelEl.getBoundingClientRect();
+        if (rr.height <= 0 || sr.top > rr.bottom + 12) { sentinelVisible = false; return; }
+        renderNextBatch();
+      }, delay);
+    };
+    ioRaf = requestAnimationFrame(tick);
+  }
+
+  function renderNextBatch() {
+    if (!gridEl) return;
+    const end = Math.min(filtered.length, rendered + BATCH);
+    const frag = document.createDocumentFragment();
+    for (let i = rendered; i < end; i++) frag.append(makeCard(filtered[i], false));
+    rendered = end;
+    if (moreEl && moreEl.parentNode === gridEl) gridEl.insertBefore(frag, moreEl);
+    else gridEl.append(frag);
+
+    const rem = filtered.length - rendered;
+    if (rem > 0) {
+      const btnLabel = `Xem thêm (còn ${fmtNum(rem)} mã)`;
+      if (!moreEl || moreEl.parentNode !== gridEl) {
+        moreEl = mk('div', 'cp-more');
+        moreBtn = mk('button', 'cp-more-btn', btnLabel);
+        moreBtn.type = 'button';
+        const pauseIO = (reschedule = false) => {
+          cancelPendingIO();
+          ioPauseUntil = performance.now() + 300;
+          if (reschedule && sentinelVisible) scheduleIO();
+        };
+        moreBtn.addEventListener('pointerenter', () => pauseIO(true));
+        moreBtn.addEventListener('pointerdown', () => pauseIO());
+        moreBtn.addEventListener('focus', () => pauseIO());
+        moreBtn.addEventListener('click', () => {
+          pauseIO();
+          sentinelVisible = false;
+          renderNextBatch();
+        });
+        moreEl.append(moreBtn);
+        sentinelEl = mk('div', 'cp-sentinel');
+        sentinelEl.setAttribute('aria-hidden', 'true');
+        gridEl.append(moreEl, sentinelEl);
+        if (typeof IntersectionObserver !== 'undefined') {
+          io = new IntersectionObserver(entries => {
+            const last = entries[entries.length - 1];
+            sentinelVisible = !!last && last.isIntersecting;
+            if (!sentinelVisible) { cancelPendingIO(); return; }
+            scheduleIO();
+          }, { root: bodyEl, rootMargin: '0px' });
+          io.observe(sentinelEl);
+        }
+      } else if (moreBtn) {
+        moreBtn.textContent = btnLabel;
+      }
+    } else {
+      disconnectIO();
+      if (moreEl) { moreEl.remove(); moreEl = null; moreBtn = null; }
+      if (sentinelEl) { sentinelEl.remove(); sentinelEl = null; }
+    }
+  }
+
+  function renderPills() {
+    if (!cpCache) return;
+    const mkPill = (label, active, onclick, pressed = false) => {
+      const b = mk('button', 'cp-pill' + (active ? ' on' : ''), label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(active));
+      if (pressed) b.classList.add('cp-pill-tog');
+      b.addEventListener('click', onclick);
+      return b;
+    };
+
+    const brandBtns = [
+      mkPill('Tất cả', !state.brand, () => { state.brand = ''; renderPills(); renderList(); }),
+      ...['An Cường', 'Minh Long', 'Mộc Phát', 'Ba Thanh'].map(name =>
+        mkPill(name, state.brand === name, () => { state.brand = state.brand === name ? '' : name; renderPills(); renderList(); })
+      ),
+    ];
+    if (cpCache.hasWorkshop) {
+      brandBtns.push(mkPill('Xưởng', state.brand === '__xuong__', () => { state.brand = state.brand === '__xuong__' ? '' : '__xuong__'; renderPills(); renderList(); }));
+    }
+    if (cpCache.hasPriced) {
+      brandBtns.push(mkPill('Có giá riêng', state.priced, () => { state.priced = !state.priced; renderPills(); renderList(); }, true));
+    }
+    brandRow.replaceChildren(...brandBtns);
+
+    surfRow.replaceChildren(
+      mkPill('Tất cả', !state.surf, () => { state.surf = ''; renderPills(); renderList(); }),
+      ...cpCache.surfaces.map(([code, label]) =>
+        mkPill(label, state.surf === code, () => { state.surf = state.surf === code ? '' : code; renderPills(); renderList(); })
+      )
+    );
+
+    patRow.replaceChildren(
+      ...PAT_CHIPS.map(([code, label]) =>
+        mkPill(label, state.pat === code, () => { state.pat = (state.pat === code && code !== 'all') ? 'all' : code; renderPills(); renderList(); })
+      )
+    );
+  }
+
+  function renderList() {
+    if (!cpCache) return;
+    disconnectIO();
+    const subset = cpCache.items.filter(it => {
+      if (state.brand === '__xuong__') { if (!it.workshop) return false; }
+      else if (state.brand && it.brand !== state.brand) return false;
+      if (state.surf && it.surfCode !== state.surf) return false;
+      if (!matchesPat(it.pat, state.pat)) return false;
+      if (state.priced && !it.hasPrice) return false;
+      return true;
+    });
+
+    const qNorm = foldVi(state.q.trim()).replace(/\s+/g, ' ');
+    if (!qNorm) {
+      filtered = subset;
+    } else {
+      const tokens = qNorm.split(' ');
+      let hits = subset.filter(it => it.hay.includes(qNorm));
+      if (!hits.length && tokens.length > 1) {
+        hits = subset.filter(it => matchesMultiTokens(it.hay, tokens));
+      }
+      filtered = hits;
+    }
+
+    countEl.textContent = `${fmtNum(filtered.length)} mã`;
+    clearBtn.classList.toggle('on', !currentId);
+    clearBtn.setAttribute('aria-pressed', String(!currentId));
+
+    const unfiltered = !qNorm && !state.brand && !state.surf && state.pat === 'all' && !state.priced;
+    const recentItems = [];
+    if (unfiltered) {
+      const seen = new Set();
+      for (const id of readRecent()) {
+        const cid = resolveId(id);
+        if (!cid || seen.has(cid)) continue;
+        const it = cpCache.byId.get(cid);
+        if (it) { seen.add(cid); recentItems.push(it); }
+      }
+    }
+    if (recentItems.length) {
+      recentEl.hidden = false;
+      const strip = mk('div', 'cp-recent-row');
+      recentItems.forEach(it => strip.append(makeCard(it, true)));
+      recentEl.replaceChildren(mk('span', 'cp-recent-lbl', 'Gần đây'), strip);
+    } else {
+      recentEl.hidden = true;
+      recentEl.replaceChildren();
+    }
+
+    rendered = 0;
+    moreEl = null;
+    moreBtn = null;
+    sentinelEl = null;
+    ioPauseUntil = 0;
+    gridEl.replaceChildren();
+    bodyEl.scrollTop = 0;
+    if (!filtered.length) {
+      gridEl.append(mk('div', 'cp-empty', 'Không tìm thấy mã màu khớp.'));
+      return;
+    }
+    renderNextBatch();
+  }
+
+  async function chooseColor(chosenId) {
+    const k = activeKey;
+    dlg?.close();
+    const input = document.getElementById(k);
+    if (!input || !input.dataset.k) return;
+    if (input.value === chosenId) return;
+    waiting.set(k, (waiting.get(k) || 0) + 1);
+    const ok = await send('set', k, chosenId, input);
+    if (ok && chosenId) pushRecent(chosenId);
+  }
+
+  function ensureDialog() {
+    if (dlg) return dlg;
+    dlg = mk('dialog', 'cp-dlg');
+    dlg.id = 'cp-dlg';
+    dlg.setAttribute('closedby', 'any');
+    dlg.setAttribute('aria-labelledby', 'cp-dlg-title');
+
+    const hd = mk('header', 'cp-hd');
+    const titleWrap = mk('div', 'cp-hd-l');
+    titleEl = mk('h2', '', 'Chọn mã màu ván');
+    titleEl.id = 'cp-dlg-title';
+    countEl = mk('span', 'cp-cnt', '');
+    titleWrap.append(titleEl, countEl);
+    const closeBtn = mk('button', 'icon-btn sm cp-x', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Đóng');
+    closeBtn.addEventListener('click', () => dlg.close());
+    hd.append(titleWrap, closeBtn);
+
+    const ctrl = mk('div', 'cp-controls');
+    const topRow = mk('div', 'cp-search-row');
+    searchEl = document.createElement('input');
+    searchEl.type = 'search';
+    searchEl.className = 'cp-find';
+    searchEl.placeholder = 'Tìm mã màu, tên, hãng (vd: 388, PARC 01, sồi, trắng)…';
+    searchEl.setAttribute('aria-label', 'Tìm mã màu');
+    searchEl.autocomplete = 'off';
+    searchEl.addEventListener('input', e => { state.q = e.target.value; renderList(); });
+
+    clearBtn = mk('button', 'cp-clear', 'Theo ván mặc định');
+    clearBtn.type = 'button';
+    clearBtn.addEventListener('click', () => chooseColor(''));
+    topRow.append(searchEl, clearBtn);
+
+    brandRow = mk('div', 'cp-pills');
+    brandRow.setAttribute('role', 'group');
+    brandRow.setAttribute('aria-label', 'Hãng ván');
+    surfRow = mk('div', 'cp-pills');
+    surfRow.setAttribute('role', 'group');
+    surfRow.setAttribute('aria-label', 'Bề mặt');
+    patRow = mk('div', 'cp-pills');
+    patRow.setAttribute('role', 'group');
+    patRow.setAttribute('aria-label', 'Kiểu vân');
+    ctrl.append(topRow, brandRow, surfRow, patRow);
+
+    bodyEl = mk('div', 'cp-body');
+    recentEl = mk('div', 'cp-recent');
+    recentEl.hidden = true;
+    gridEl = mk('div', 'cp-grid');
+    bodyEl.append(recentEl, gridEl);
+
+    dlg.append(hd, ctrl, bodyEl);
+    // Đóng riêng hộp thoại màu bằng Esc mà không đóng #bom-sheet phía dưới.
+    dlg.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); dlg.close(); }
+    });
+    // Fallback light-dismiss cho trình duyệt chưa hỗ trợ `closedby="any"` (Modern Web Guidance)
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dlg.addEventListener('click', e => {
+        if (e.target !== dlg) return;
+        const r = dlg.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+      });
+    }
+    dlg.addEventListener('close', () => {
+      disconnectIO();
+      if (activeKey) {
+        const btn = document.querySelector(`button[data-cp-open="${CSS.escape(activeKey)}"]`);
+        btn?.focus({ preventScroll: true });
+      }
+    });
+    document.body.append(dlg);
+    return dlg;
+  }
+
+  openColorDialog = async btn => {
+    const k = btn.dataset.cpOpen;
+    if (!k) return;
+    ensureDialog();
+    activeKey = k;
+    const input = document.getElementById(k);
+    const rawCur = input ? input.value : '';
+    titleEl.textContent = btn.dataset.cpLabel || 'Chọn mã màu ván';
+    state = { q: '', brand: '', surf: '', pat: 'all', priced: false };
+    searchEl.value = '';
+    currentId = resolveId(rawCur);
+
+    if (cpCache) {
+      renderPills();
+      renderList();
+    } else {
+      countEl.textContent = '';
+      recentEl.hidden = true;
+      gridEl.replaceChildren(mk('div', 'cp-empty', 'Đang tải bảng màu…'));
+    }
+    if (!dlg.open) dlg.showModal();
+    searchEl.focus({ preventScroll: true });
+
+    if (!cpCache || cpStale) {
+      try {
+        const loaded = await loadColors();
+        if (loaded && dlg.open && activeKey === k) {
+          currentId = resolveId(rawCur);
+          renderPills();
+          renderList();
+        }
+      } catch (err) {
+        toast(err?.message || 'Không tải được bảng màu.');
+        if (!cpCache && dlg.open) gridEl.replaceChildren(mk('div', 'cp-empty', 'Không tải được bảng màu.'));
+      }
+    }
+  };
+})();
+
 

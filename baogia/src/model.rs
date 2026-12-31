@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// Khai báo enum kèm mã lưu trữ và nhãn tiếng Việt, dùng chung cho ô chọn.
 #[macro_export]
@@ -302,6 +303,14 @@ impl Board {
     }
 }
 
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 /// Mã màu ván hãng (VD: An Cường MS 388 EV, Minh Long...) quản lý trực tiếp trong Bảng giá.
 /// Có thể gắn loại ván/nẹp mặc định và giá nhập riêng (đ/tấm hoặc đ/m²).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -309,24 +318,46 @@ impl Board {
 pub struct BoardColor {
     pub id: String,
     /// Mã hiệu của hãng (VD: "MS 388 EV", "MS 101 SH"). Rỗng = màu chuẩn xưởng.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sku: String,
     /// Tên màu hiển thị.
     pub name: String,
-    /// Hãng / bộ sưu tập (VD: "An Cường", "Minh Long", "Ba Thanh").
+    /// Hãng / bộ sưu tập (VD: "An Cường", "Minh Long", "Mộc Phát", "Ba Thanh").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub brand: String,
-    /// Nhóm hiển thị trên bảng màu ("Vân gỗ", "Màu trơn", "Đá, bê tông", "Vải, kim loại").
+    /// Bề mặt vật liệu ("melamine", "laminate", "acrylic", "veneer", "khac").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub surface: String,
+    /// Dòng phụ / bộ sưu tập bề mặt (VD: "Melamine", "Laminate Kingdom", "High Gloss Acrylic", "SGP").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subline: String,
+    /// Nhóm hiển thị trên bảng màu ("Vân gỗ", "Màu trơn", "Đá, bê tông", "Vải, kim loại", "Hiệu ứng khác").
     pub group: String,
     /// Màu nền HEX để hiển thị 3D.
     pub hex: String,
     /// Kiểu vân 3D ("", "go", "goth", "da", "tra", "maicat", "betong", "vai", "kl").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pattern: String,
+    /// Hoàn thiện bề mặt PBR ("matte", "satin", "gloss", "supermatte", "textured", "metallic", "stone", "fabric", "pearl").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub finish: String,
+    /// Mã băm 16 ký tự hex trỏ tới ảnh WebP trong `textures.pack`; rỗng = màu trơn không dùng ảnh.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tex: String,
+    /// Tỷ lệ ảnh map nhúng: `0` = không ảnh, `1` = 1:1 (256×256), `2` = 1:2 đứng (256×512).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub tex_aspect: u8,
     /// Loại ván mặc định khi chọn mã màu này; rỗng = dùng chung cho mọi loại ván.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub board: String,
     /// Loại nẹp mặc định; rỗng = theo nẹp mặc định của loại ván.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edge: String,
     /// Giá nhập riêng của mã màu này (đ/tấm hoặc đ/m²); 0 = dùng giá của loại ván gốc.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub price: i64,
     /// Giá nhập riêng của nẹp đồng màu (đ/m); 0 = dùng giá nẹp gốc.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub edge_price: i64,
     /// Có vân định hướng khi cắt; `None` = suy theo kiểu vân hoặc loại ván.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,9 +371,14 @@ impl Default for BoardColor {
             sku: String::new(),
             name: String::new(),
             brand: String::new(),
+            surface: String::new(),
+            subline: String::new(),
             group: "Màu trơn".into(),
             hex: "#f3f1ec".into(),
             pattern: String::new(),
+            finish: String::new(),
+            tex: String::new(),
+            tex_aspect: 0,
             board: String::new(),
             edge: String::new(),
             price: 0,
@@ -641,14 +677,34 @@ impl PriceBook {
     pub fn hw(&self, id: &str) -> Option<&Hardware> {
         self.hardware.iter().find(|b| b.id == id)
     }
+    /// Chuẩn hoá mã màu: ưu tiên khớp trực tiếp trong `self.colors` (bảo toàn màu cũ đã sửa giá riêng),
+    /// sau đó mới tra ánh xạ 47 mã cũ sang mã hãng hiện có trong `self.colors`.
+    pub fn resolve_color_id<'a>(&'a self, id: &'a str) -> &'a str {
+        if id.is_empty() {
+            return "";
+        }
+        if self.colors.iter().any(|c| c.id == id) {
+            return id;
+        }
+        if let Some(target) = crate::catalog::legacy_alias(id)
+            && self.colors.iter().any(|c| c.id == target)
+        {
+            return target;
+        }
+        id
+    }
+
     pub fn color(&self, id: &str) -> Option<&BoardColor> {
         if id.is_empty() {
             return None;
         }
-        self.colors.iter().find(|c| c.id == id)
+        self.colors
+            .iter()
+            .find(|c| c.id == id)
+            .or_else(|| crate::catalog::legacy_alias(id).and_then(|t| self.colors.iter().find(|c| c.id == t)))
     }
 
-    /// Tên hiển thị của mã màu (ưu tiên danh mục màu hãng trong Bảng giá, dự phòng bảng 47 màu gốc).
+    /// Tên hiển thị của mã màu (ưu tiên danh mục màu hãng trong Bảng giá + ánh xạ mã cũ, dự phòng bảng 47 màu gốc).
     pub fn color_label(&self, id: &str) -> Option<String> {
         if id.is_empty() {
             return None;
@@ -658,9 +714,88 @@ impl PriceBook {
             .or_else(|| crate::scene::finish_name(id).map(str::to_string))
     }
 
-    /// Kiểm tra mã màu có tồn tại (trong bảng màu của xưởng hoặc bảng màu chuẩn).
+    /// Kiểm tra mã màu có tồn tại (trong bảng màu của xưởng, ánh xạ mã cũ, danh mục hãng nhúng sẵn hoặc bảng màu gốc).
     pub fn has_color(&self, id: &str) -> bool {
-        self.color(id).is_some() || crate::scene::finish_name(id).is_some()
+        if id.is_empty() {
+            return false;
+        }
+        self.color(id).is_some()
+            || crate::catalog::legacy_alias(id).is_some()
+            || crate::catalog::has_builtin_id(id)
+            || crate::scene::finish_name(id).is_some()
+    }
+
+    fn color_surface_kind(s: &str) -> Option<BoardSurface> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("melamine") {
+            Some(BoardSurface::Melamine)
+        } else if s.eq_ignore_ascii_case("laminate") {
+            Some(BoardSurface::Laminate)
+        } else if s.eq_ignore_ascii_case("acrylic") {
+            Some(BoardSurface::Acrylic)
+        } else if s.eq_ignore_ascii_case("veneer") {
+            Some(BoardSurface::Veneer)
+        } else {
+            None
+        }
+    }
+
+    /// Loại ván tương ứng khi chọn `col` trên bề mặt hiện tại `cur_board_id`.
+    /// - Nếu `col.board` được gán đích danh và tồn tại → trả về `col.board`.
+    /// - Nếu `col.board` rỗng nhưng `col.surface` mâu thuẫn với bề mặt tấm phủ sẵn hiện tại
+    ///   (`Melamine`/`Laminate`/`Acrylic`/`Veneer`) → tự chuyển về ván mặc định cùng bề mặt
+    ///   (giữ nguyên ván nếu đã cùng bề mặt như `mfc18`/`ply17`/`mdf15`, hoặc đang dùng ván sơn `son18` / kính `kinh`).
+    pub fn board_for_color(&self, col: &BoardColor, cur_board_id: &str) -> Option<String> {
+        if !col.board.is_empty() && self.board(&col.board).is_some() {
+            return Some(col.board.clone());
+        }
+        let want = Self::color_surface_kind(&col.surface)?;
+        let cur = self.board(cur_board_id)?.surface_kind();
+        if cur == want
+            || !matches!(
+                cur,
+                BoardSurface::Melamine
+                    | BoardSurface::Laminate
+                    | BoardSurface::Acrylic
+                    | BoardSurface::Veneer
+            )
+        {
+            return None;
+        }
+        let wood = col.grain.unwrap_or_else(|| col.is_wood_pattern());
+        let preferred = match want {
+            BoardSurface::Melamine => {
+                if wood {
+                    "mdf17v"
+                } else {
+                    "mdf17t"
+                }
+            }
+            BoardSurface::Laminate => "lam18",
+            BoardSurface::Acrylic => "acr18",
+            BoardSurface::Veneer => "ven18",
+            _ => "",
+        };
+        if !preferred.is_empty()
+            && self
+                .board(preferred)
+                .is_some_and(|b| !b.by_area && b.surface_kind() == want)
+        {
+            return Some(preferred.to_string());
+        }
+        self.boards
+            .iter()
+            .find(|b| !b.by_area && b.thickness >= 15 && b.surface_kind() == want && b.grain == wood)
+            .or_else(|| {
+                self.boards
+                    .iter()
+                    .find(|b| !b.by_area && b.thickness >= 15 && b.surface_kind() == want)
+            })
+            .map(|b| b.id.clone())
+    }
+
+    fn surface_matches_board(c: &BoardColor, b: &Board) -> bool {
+        Self::color_surface_kind(&c.surface).is_none_or(|want| b.surface_kind() == want)
     }
 
     /// Mã màu `color_id` có áp dụng giá riêng cho loại ván `b` hay không.
@@ -669,11 +804,27 @@ impl PriceBook {
             return None;
         }
         let c = self.color(color_id)?;
-        // Nếu mã màu gắn đích danh loại ván này → áp dụng; nếu không gắn ván riêng → chỉ áp dụng cho ván chính (≥ 15 mm), không đè lên hậu 9 mm.
-        if c.board == b.id || (c.board.is_empty() && b.thickness >= 15) {
+        // Nếu mã màu gắn đích danh loại ván này → áp dụng; nếu không gắn ván riêng → chỉ áp dụng cho ván chính (≥ 15 mm) cùng bề mặt, không đè lên hậu 9 mm hay ván khác bề mặt (sơn 2K, Acrylic, Laminate, Veneer).
+        if c.board == b.id || (c.board.is_empty() && b.thickness >= 15 && Self::surface_matches_board(c, b)) {
             Some(c)
         } else {
             None
+        }
+    }
+
+    /// Mã màu có gắn vào tấm ván `b` khi gom sơ đồ cắt & in bản vẽ hay không.
+    /// Giống `color_applies_to_board`: ván mỏng (< 15 mm như hậu 9 mm) chỉ nhận màu khi mã màu gắn đích danh loại ván đó,
+    /// và mã màu không gắn ván riêng chỉ áp dụng cho loại ván cùng bề mặt.
+    pub fn board_uses_color(&self, b: &Board, color_id: &str) -> bool {
+        if b.by_area || color_id.is_empty() {
+            return false;
+        }
+        match self.color(color_id) {
+            Some(col) => {
+                col.board == b.id
+                    || (col.board.is_empty() && b.thickness >= 15 && Self::surface_matches_board(col, b))
+            }
+            None => b.thickness >= 15,
         }
     }
 
@@ -746,7 +897,9 @@ impl PriceBook {
     pub fn edge_for_board(&self, board_id: &str, color_id: &str, fallback: &str) -> String {
         if let Some(c) = self.color(color_id)
             && !c.edge.is_empty()
-            && (c.board.is_empty() || c.board == board_id)
+            && (c.board == board_id
+                || (c.board.is_empty()
+                    && self.board(board_id).is_none_or(|b| Self::surface_matches_board(c, b))))
             && self.edge(&c.edge).is_some()
         {
             return c.edge.clone();
@@ -784,17 +937,29 @@ impl PriceBook {
                 self.hardware.push(h.clone());
             }
         }
-        for c in &lib.colors {
-            if self.color(&c.id).is_none() {
-                self.colors.push(c.clone());
-            }
-        }
+        let missing_colors: Vec<BoardColor> = {
+            let mut have: HashSet<&str> = self.colors.iter().map(|c| c.id.as_str()).collect();
+            lib.colors
+                .iter()
+                .filter(|c| have.insert(c.id.as_str()))
+                .cloned()
+                .collect()
+        };
+        self.colors.extend(missing_colors);
     }
 
     /// Chi tiết sai khác giữa bản chụp này và Bảng giá `lib`.
     pub fn diff_against(&self, lib: &PriceBook) -> PriceDiff {
+        let mut lib_colors: HashMap<&str, &BoardColor> = HashMap::with_capacity(lib.colors.len());
+        for c in &lib.colors {
+            lib_colors.entry(c.id.as_str()).or_insert(c);
+        }
         let b = self.boards.iter().filter(|b| lib.board(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
-        let c = self.colors.iter().filter(|c| lib.color(&c.id).is_some_and(|n| n != *c)).map(|c| format!("Màu {}", c.short_label()));
+        let c = self
+            .colors
+            .iter()
+            .filter(|c| lib_colors.get(c.id.as_str()).is_some_and(|n| *n != *c))
+            .map(|c| format!("Màu {}", c.short_label()));
         let e = self.edges.iter().filter(|b| lib.edge(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
         let h = self.hardware.iter().filter(|b| lib.hw(&b.id).is_some_and(|n| n != *b)).map(|b| b.name.clone());
         PriceDiff {
@@ -822,9 +987,13 @@ impl PriceBook {
                 *b = n.clone();
             }
         }
+        let mut lib_colors: HashMap<&str, &BoardColor> = HashMap::with_capacity(lib.colors.len());
+        for c in &lib.colors {
+            lib_colors.entry(c.id.as_str()).or_insert(c);
+        }
         for c in &mut self.colors {
-            if let Some(n) = lib.color(&c.id) {
-                *c = n.clone();
+            if let Some(n) = lib_colors.get(c.id.as_str()) {
+                *c = (*n).clone();
             }
         }
         for e in &mut self.edges {

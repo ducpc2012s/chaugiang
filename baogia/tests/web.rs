@@ -278,7 +278,7 @@ async fn design_to_quote_and_back() {
     assert_eq!(get(&e.local, "/bao-gia/1/in").await.1, before);
 
     let (s, page) = get(&e.local, "/thiet-ke/1/vat-tu").await;
-    assert!(s == 200 && page.contains("Ván cần mua") && page.contains("xanh rêu"));
+    assert!(s == 200 && page.contains("Ván cần mua") && page.contains("MS 216 ZN"));
     let (r, b) = call(&e.local, "GET", "/thiet-ke/1/vat-tu/excel", &[], "").await;
     assert!(r.status() == 200 && b.starts_with(b"PK"));
 }

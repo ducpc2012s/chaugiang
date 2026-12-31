@@ -218,29 +218,35 @@ pub fn plan(q: &Quote, c: &QuoteCalc) -> Production {
                 without_spec.push(format!("{} – {}", s.name, i.name));
                 continue;
             };
+            let color_ids = [0, 1].map(|k| q.book.resolve_color_id(&i.colors[k]).to_string());
             let unit = Cabinet {
                 code: format!("T{}", units.len() + 1),
                 item: format!("{} · {}. {}", s.name, n + 1, i.name),
                 count: i.count,
                 size: [i.w, i.d, i.h],
                 src: i.src.clone(),
-                color_ids: i.colors.clone(),
-                colors: [0, 1].map(|k| q.book.color_label(&i.colors[k])),
+                colors: [0, 1].map(|k| q.book.color_label(&color_ids[k])),
+                color_ids,
                 exploded: x.clone(),
                 drilled: drill(x, &q.book),
             };
             for (k, blank) in unit.drilled.blanks.iter().enumerate() {
                 let p = blank.part();
-                let part = Part { qty: p.qty * i.count, ..p.clone() };
-                let sheet = q.book.board(&p.board).is_some_and(|b| !b.by_area);
-                let raw_cid = if !p.color.is_empty() { &p.color } else { &unit.color_ids[if p.front { 0 } else { 1 }] };
-                let cid = if !sheet
-                    || raw_cid.is_empty()
-                    || q.book.color(raw_cid).is_some_and(|col| !col.board.is_empty() && col.board != p.board)
-                {
-                    String::new()
+                let mut part = Part { qty: p.qty * i.count, ..p.clone() };
+                if !part.color.is_empty() {
+                    part.color = q.book.resolve_color_id(&part.color).to_string();
+                }
+                let board_ref = q.book.board(&p.board);
+                let sheet = board_ref.is_some_and(|b| !b.by_area);
+                let raw_cid = if !part.color.is_empty() {
+                    part.color.as_str()
                 } else {
-                    raw_cid.clone()
+                    unit.color_ids[usize::from(!part.front)].as_str()
+                };
+                let cid = if board_ref.is_some_and(|b| q.book.board_uses_color(b, raw_cid)) {
+                    raw_cid.to_string()
+                } else {
+                    String::new()
                 };
                 if part.edge_mm() > 0 && sheet {
                     *edges.entry((p.edge.clone(), cid.clone())).or_default() += part.edge_mm();
